@@ -24,6 +24,8 @@ Upbeater は実行の制御をすべて自前で持ち、GitHub には「Webhook
 3. Runner が Hub からジョブを取りに行き、実行する（Runner 側から接続する方式。受け口を外部に開けない）
 4. ログを逐次 Hub へ送る。成果物とキャッシュは R2 へ保存する
 5. 結果を GitHub に表示する（Checks。GitHub App に Checks の権限が無い時はコミットの状態で代わりに表示する。PR に成功／失敗が出る）
+   - 権限が無いことのお知らせ（operations の kind `checks`・stage `report`・`detail.fallback = "statuses"`・needs_human）は、**リポジトリごとに 1 件**にまとめる。2 回目からは新しい行を足さず、その 1 件の回数（`detail.count`）・最新の対象（`detail.target`）・時刻を更新する
+   - そのリポジトリで Checks の表示に成功したら（権限が付いた）、そのお知らせの needs_human を外す（記録は消さない）
 6. 失敗時は通知し、MCP・管理画面から再実行できる
 
 ## 定義ファイル（各リポジトリの `.upbeater/*.yml`）

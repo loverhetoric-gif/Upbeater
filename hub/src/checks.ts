@@ -48,6 +48,7 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
     .all<UpdateRow>();
   let sent = 0;
   let failed = 0;
+  const cleared = new Set<string>();
   for (const u of rows.results) {
     const repo = await env.DB.prepare("SELECT full_name FROM repos WHERE id = ?").bind(u.repo_id).first<{ full_name: string }>();
     if (!repo) {
@@ -64,6 +65,11 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
       }
       // 送っている間に新しい表示が積まれていれば、それは残す
       await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
+      // Checks で表示できた＝権限がある。このリポジトリの「権限が無い」お知らせは要対応から外す（1 回の処理でリポジトリごとに 1 度）
+      if (!cleared.has(u.repo_id)) {
+        cleared.add(u.repo_id);
+        await clearFallbackNotice(env, u.owner_id, u.repo_id);
+      }
       sent++;
     } catch (e0) {
       let e = e0;
@@ -71,19 +77,8 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
         try {
           await gh.setCommitStatus(parseRepo(repo.full_name), payload.head_sha, toCommitStatus(payload));
           await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
-          // 権限の不足は人の判断が要るので、対象ごとに 1 度だけ記録する（完了の時）
-          if (payload.status === "completed") {
-            await recordOperation(env, {
-              owner_id: u.owner_id,
-              repo_id: u.repo_id,
-              kind: "checks",
-              stage: "report",
-              status: "ok",
-              reason: "GitHub App に Checks の権限が無いため、コミットの状態で表示しました（Checks の読み書きを許可すると、詳しい表示になります）",
-              needs_human: true,
-              detail: { target: u.target, fallback: "statuses" },
-            });
-          }
+          // 権限の不足は人の判断が要る。実行のたびに積まず、リポジトリごとに 1 件へまとめる（完了の時）
+          if (payload.status === "completed") await noteFallback(env, u.owner_id, u.repo_id, u.target);
           sent++;
           continue;
         } catch (e1) {
@@ -114,4 +109,51 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
     }
   }
   return { sent, failed };
+}
+
+export const FALLBACK_REASON = "GitHub App に Checks の権限が無いため、コミットの状態で表示しました（Checks の読み書きを許可すると、詳しい表示になります）";
+
+/** 要対応のまま残っている「Checks の権限が無い」お知らせ（リポジトリごとに 1 件だけ持つ） */
+const OPEN_FALLBACK = `owner_id = ? AND repo_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
+  AND json_extract(detail, '$.fallback') = 'statuses'`;
+
+/** 権限の不足のお知らせを、リポジトリごとに 1 件へまとめて残す。あれば回数・最新の対象・時刻を更新し、無ければ足す */
+export async function noteFallback(env: Env, ownerId: string, repoId: string, target: string, now = Date.now()): Promise<void> {
+  try {
+    const cur = await env.DB.prepare(`SELECT id, detail FROM operations WHERE ${OPEN_FALLBACK} ORDER BY id DESC LIMIT 1`)
+      .bind(ownerId, repoId)
+      .first<{ id: number; detail: string | null }>();
+    if (cur) {
+      let prev: { count?: number; first_at?: number } = {};
+      try {
+        prev = cur.detail ? (JSON.parse(cur.detail) as typeof prev) : {};
+      } catch {
+        prev = {};
+      }
+      const detail = { target, fallback: "statuses", count: (prev.count ?? 1) + 1, first_at: prev.first_at ?? now };
+      await env.DB.prepare("UPDATE operations SET detail = ?, created_at = ? WHERE id = ?").bind(JSON.stringify(detail), now, cur.id).run();
+      return;
+    }
+  } catch {
+    console.error("権限の不足のお知らせをまとめられませんでした");
+  }
+  await recordOperation(env, {
+    owner_id: ownerId,
+    repo_id: repoId,
+    kind: "checks",
+    stage: "report",
+    status: "ok",
+    reason: FALLBACK_REASON,
+    needs_human: true,
+    detail: { target, fallback: "statuses", count: 1, first_at: now },
+  });
+}
+
+/** Checks で表示できたリポジトリの「権限が無い」お知らせを要対応から外す（記録は残す）。失敗しても表示の処理は止めない */
+export async function clearFallbackNotice(env: Env, ownerId: string, repoId: string): Promise<void> {
+  try {
+    await env.DB.prepare(`UPDATE operations SET needs_human = 0 WHERE ${OPEN_FALLBACK}`).bind(ownerId, repoId).run();
+  } catch {
+    console.error("権限の不足のお知らせを外せませんでした");
+  }
 }

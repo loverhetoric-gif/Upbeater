@@ -34,6 +34,31 @@ describe("GitHub への結果表示", () => {
     expect(ops.results).toEqual([{ status: "ok", needs_human: 1 }]);
   });
 
+  it("権限が無いお知らせは実行のたびに積まず、リポジトリごとに 1 件へまとめ、権限が付いて Checks で表示できたら要対応から外す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await mock("fail", { count: 100, status: 403, path: "/check-runs" });
+    await pushAndRun("a", { ".upbeater/ci.yml": ONE });
+    await finish(t, (await claim(t)).body);
+    await flushChecks(env, { now: Date.now() + 60 * 60_000 });
+    await pushAndRun("b", { ".upbeater/ci.yml": ONE + "# 2\n" });
+    await finish(t, (await claim(t)).body);
+    await flushChecks(env, { now: Date.now() + 60 * 60_000 });
+    const open = async () =>
+      (await env.DB.prepare("SELECT detail FROM operations WHERE kind = 'checks' AND needs_human = 1").all<{ detail: string }>()).results.map((r) => JSON.parse(r.detail));
+    const ops = await open();
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({ fallback: "statuses", count: 2 });
+    // 権限が付いた：次の実行は Checks で表示でき、お知らせは要対応から外れる（記録は残る）
+    await env.GITHUB_API!.fetch("https://github-mock.test/__mock/reset", { method: "POST" });
+    await env.GITHUB_API!.fetch("https://github-mock.test/__mock/app", { method: "POST", body: JSON.stringify({ app_id: env.GITHUB_APP_ID, public_jwk: JSON.parse(env.TEST_APP_PUBLIC_JWK) }) });
+    await pushAndRun("c", { ".upbeater/ci.yml": ONE + "# 3\n" });
+    await finish(t, (await claim(t)).body);
+    await flushChecks(env, { now: Date.now() + 60 * 60_000 });
+    expect(await open()).toHaveLength(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM operations WHERE kind = 'checks' AND status = 'ok'").first<{ n: number }>())!.n).toBe(1);
+  });
+
   it("表示に失敗しても実行は止めず、間隔を広げて再試行し、最新の状態だけを送る", async () => {
     await registerRepo();
     const t = await registerRunner(["linux"]);
