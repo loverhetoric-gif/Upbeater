@@ -76,7 +76,7 @@ Upbeater は GitHub Actions の代替（`docs/DESIGN.md`）。開発順序は DE
 | Runner | 未：利用者の Mac で組み立てて登録する（`runner/README.md`） |
 | D1 | 作成済み：`upbeater`（APAC、ID は `hub/wrangler.jsonc`）。スキーマは公開の手順で適用する |
 | R2 | 済み：`upbeater-blobs` |
-| 公開・Secret の投入・Webhook の設定 | 済み：`https://upbeater-hub.twilight-star-9d9d.workers.dev`（`hub/scripts/deploy.mjs` を利用者の Mac で実行。秘密情報は `~/.upbeater/hub-secrets.json`） |
+| 公開・Secret の投入・Webhook の設定 | 済み：`https://upbeater.loverhetoric.com`（2026-11-19 に独自ドメインへ移した。旧 `https://upbeater-hub.twilight-star-9d9d.workers.dev` も止めるまで同じく動く。`hub/scripts/deploy.mjs` を利用者の Mac で実行。秘密情報は `~/.upbeater/hub-secrets.json`） |
 
 ## 残り（hub）
 
@@ -122,7 +122,7 @@ LIFElive の main に `.upbeater/build.yml`・`deploy.yml` が入り、`.github/
 
 ### 残り
 
-- GitHub App の Client secret を作り、Secret `GITHUB_APP_CLIENT_SECRET` に入れる。`wrangler.jsonc` の `GITHUB_APP_CLIENT_ID` を App の Client ID にする。App の Callback URL に `https://upbeater-hub.twilight-star-9d9d.workers.dev/oauth/github/callback` を入れる。済めば claude.ai のコネクタに `https://upbeater-hub.twilight-star-9d9d.workers.dev/mcp` を足せる
+- GitHub App の Client secret を作り、Secret `GITHUB_APP_CLIENT_SECRET` に入れる。`wrangler.jsonc` の `GITHUB_APP_CLIENT_ID` を App の Client ID にする。App の Callback URL に `https://upbeater.loverhetoric.com/oauth/github/callback` を入れる（旧 workers.dev の分も止めるまで残す。Callback URL は複数登録できる）。済めば claude.ai のコネクタに `https://upbeater.loverhetoric.com/mcp` を足せる
 
 ## 終わったこと：開発順序5「クラウド Runner」（コード）
 
@@ -138,7 +138,7 @@ Hub（`src/cloud.ts`・テスト `test/cloud.test.ts`、計 103 件）、Runner�
 
 ### 残り
 
-- 本番の署名鍵（Secret `MANIFEST_SIGNING_KEYS`）を入れる。入れるまで、照合は「署名が設定されていません」（503）を返す
+- 本番の署名鍵（Secret `MANIFEST_SIGNING_KEYS`）を入れる。入れるまで、照合は「署名が設定されていません」（503）を返す。手順は `hub/scripts/signing-key.mjs`（Mac の実行役で `.upbeater/hub-signing-key.yml` を手動実行。無ければ作って入れ、あれば変えない。秘密の部分は `~/.upbeater/hub-secrets.json` だけ）
 - 端末アプリの組み立てに公開鍵を埋め込む（`--dart-define UPBEATER_PUBLIC_KEYS='{"1":"<x>"}'`。値は `GET /v1/keys`）。Linux のアプリ（AppImage）は未実装
 
 ## 終わったこと：iPhone へのワイヤレス導入（install-ios）
