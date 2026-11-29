@@ -2,7 +2,7 @@
  * MCP の道具（ツール）。すべて呼び出した利用者（owner_id）のデータだけを扱う
  */
 import { cancelAutoMerge } from "./automerge";
-import { coordinatorCall, type EventOutcome } from "./coordinator";
+import { coordinatorCall, syncDefaultBranchDefinitions, type EventOutcome } from "./coordinator";
 import type { Env, JobRow, RepoRow, RunRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
 import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
@@ -145,6 +145,16 @@ function opCtx(ctx: ToolContext): OpContext {
   return { env: ctx.env, gh: gh(ctx), owner_id: ctx.owner_id };
 }
 
+/** 既定ブランチの定義を読み込む。読めなくても登録は成功させ、理由を返す */
+async function syncDefinitions(ctx: ToolContext, repo: RepoRow): Promise<{ synced: true; workflows: number; sha: string } | { synced: false; sync_error?: string }> {
+  try {
+    const r = await syncDefaultBranchDefinitions(ctx.env, repo, gh(ctx));
+    return r ? { synced: true, ...r } : { synced: false, sync_error: "既定ブランチが見つかりません" };
+  } catch (e) {
+    return { synced: false, sync_error: e instanceof Error ? e.message : "定義を読み込めませんでした" };
+  }
+}
+
 const parseJson = <T>(s: string | null): T | null => (s ? (JSON.parse(s) as T) : null);
 
 /** ログの末尾 n 行（長すぎる時は文字数でも切る） */
@@ -205,7 +215,7 @@ export const TOOLS: Tool[] = [
   {
     name: "register_repo",
     title: "リポジトリの登録",
-    description: "リポジトリを Upbeater に登録する。GitHub App が入っているかを確かめ、既定ブランチを GitHub から読む。登録すると、更新の合図で .upbeater/*.yml が実行され、GitHub 操作もできるようになる",
+    description: "リポジトリを Upbeater に登録する。GitHub App が入っているかを確かめ、既定ブランチを GitHub から読み、その定義（.upbeater/*.yml）と定期実行を取り込む（実行は作らない）。登録済みなら定義を読み直す（リポジトリ名の変更後などの復旧用）。登録すると、更新の合図で .upbeater/*.yml が実行され、GitHub 操作もできるようになる",
     inputSchema: {
       type: "object",
       properties: { repo: repoArg, trigger_on_own_commits: { type: "boolean", description: "Upbeater 自身のコミットも合図にする（既定は false。無限の連鎖に注意）" } },
@@ -216,7 +226,12 @@ export const TOOLS: Tool[] = [
       const ref = checkRepoName(a.repo as string);
       const full = `${ref.owner}/${ref.name}`;
       const existing = await ctx.env.DB.prepare("SELECT id, default_branch FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ id: string; default_branch: string }>();
-      if (existing) return { ok: true, repo: full, default_branch: existing.default_branch, already_registered: true };
+      if (existing) {
+        // 登録済みでも定義を読み直す（リポジトリ名の変更などで定義が空の時の復旧用）
+        const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(existing.id).first<RepoRow>();
+        const sync = row ? await syncDefinitions(ctx, row) : { synced: false as const };
+        return { ok: true, repo: full, default_branch: existing.default_branch, already_registered: true, ...sync };
+      }
       let def: string;
       try {
         def = await gh(ctx).getDefaultBranch(ref);
@@ -231,7 +246,9 @@ export const TOOLS: Tool[] = [
         .bind(id, ctx.owner_id, full, def, a.trigger_on_own_commits === true ? 1 : 0, Date.now())
         .run();
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id, kind: "repo", stage: "register", status: "ok", detail: { repo: full } });
-      return { ok: true, repo: full, default_branch: def, note: "次の更新から実行されます（既定ブランチの定義は 10 分以内の照合でも読み込みます）" };
+      const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(id).first<RepoRow>();
+      const sync = row ? await syncDefinitions(ctx, row) : { synced: false as const };
+      return { ok: true, repo: full, default_branch: def, ...sync, note: "既定ブランチの定義と定期実行を読み込みました（実行は作りません）。以後は更新の合図で実行されます" };
     },
   },
   {

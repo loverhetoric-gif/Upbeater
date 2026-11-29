@@ -123,4 +123,22 @@ describe("配布の道具", () => {
     expect(await tool(me.access, "push_update", { repo: REPO, platform: "android" })).toMatchObject({ ok: true, latest_seq: 1 });
     expect((await tool(me.access, "get_install_status", { repo: REPO })).settings[0]).toMatchObject({ pinned_seq: null, paused: 0, staged: 1 });
   });
+
+  it("登録時と再登録時に既定ブランチの定義と定期実行を取り込む（実行は作らない）", async () => {
+    const SCHED = "on:\n  schedule:\n    - cron: \"17 19 * * *\"\n  manual: {}\njobs:\n  t:\n    runs-on: linux\n    steps:\n      - run: echo ok\n";
+    const c = await connect();
+    await mockCall("seed", { repo: "acme/renamed.", branch: "main", files: { ".upbeater/ci.yml": CI, ".upbeater/lch.yml": SCHED }, default: true });
+    const r = await tool(c.access, "register_repo", { repo: "acme/renamed." });
+    expect(r).toMatchObject({ ok: true, synced: true, workflows: 2 });
+    const count = async (sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+    expect(await count("SELECT COUNT(*) AS n FROM workflows")).toBe(2);
+    expect(await count("SELECT COUNT(*) AS n FROM schedules")).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM runs")).toBe(0);
+    // 登録済みでも読み直せる：定義が増えたら取り込まれ、消えたら消える
+    await mockCall("seed", { repo: "acme/renamed.", branch: "main", files: { ".upbeater/lch.yml": null } });
+    const again = await tool(c.access, "register_repo", { repo: "acme/renamed." });
+    expect(again).toMatchObject({ ok: true, already_registered: true, synced: true, workflows: 1 });
+    expect(await count("SELECT COUNT(*) AS n FROM schedules")).toBe(0);
+    expect(await count("SELECT COUNT(*) AS n FROM runs")).toBe(0);
+  });
 });

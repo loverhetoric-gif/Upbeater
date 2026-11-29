@@ -7,7 +7,7 @@ import { DurableObject } from "cloudflare:workers";
 import { autoMergeAfterRun } from "./automerge";
 import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
-import { createGitHubClient, GitHubError, parseRepo, type WorkflowFile } from "./github";
+import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
 import { advanceRun, afterJobFinished, cancelRun, createRuns, rerunFailed, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
@@ -60,6 +60,20 @@ export async function syncWorkflows(env: Env, repo: RepoRow, sha: string, files:
     if (seen.has(w.file)) continue;
     await env.DB.batch([env.DB.prepare("DELETE FROM schedules WHERE workflow_id = ?").bind(w.id), env.DB.prepare("DELETE FROM workflows WHERE id = ?").bind(w.id)]);
   }
+}
+
+/**
+ * 既定ブランチの最新の定義を読み込み、定義と定期実行の写しだけを更新する（run は作らない）。
+ * 登録時・再登録時に使う。GitHub への問い合わせは 1 回（ブランチの先頭 + 定義ファイルの取得）だけ
+ */
+export async function syncDefaultBranchDefinitions(env: Env, repo: RepoRow, gh: Pick<GitHubClient, "getBranchHead" | "listWorkflowFiles">): Promise<{ sha: string; workflows: number } | null> {
+  const ref = parseRepo(repo.full_name);
+  const sha = await gh.getBranchHead(ref, repo.default_branch);
+  if (!sha) return null;
+  const files = await gh.listWorkflowFiles(ref, sha);
+  await syncWorkflows(env, repo, sha, files);
+  await env.DB.prepare("UPDATE repos SET last_seen_sha = ? WHERE id = ?").bind(sha, repo.id).run();
+  return { sha, workflows: files.length };
 }
 
 export class RepoCoordinator extends DurableObject<Env> {
