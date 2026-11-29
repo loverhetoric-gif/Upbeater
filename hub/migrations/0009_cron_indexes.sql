@@ -10,3 +10,7 @@ CREATE INDEX IF NOT EXISTS runners_ephemeral_expires ON runners (expires_at) WHE
 
 -- 認可コードの片付け（expires_at < ?）
 CREATE INDEX IF NOT EXISTS oauth_codes_expires ON oauth_codes (expires_at);
+
+-- クラウド Runner の起動前に「受け取れる常駐 Runner がいるか」を探す（owner_id = ? AND ephemeral = 0 AND last_seen_at > ?）。
+-- 使い捨て Runner（7 日分たまる）を読まないよう、常駐だけの部分索引にする
+CREATE INDEX IF NOT EXISTS runners_owner_online ON runners (owner_id, last_seen_at) WHERE ephemeral = 0;

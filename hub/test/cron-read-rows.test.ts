@@ -1,0 +1,83 @@
+// 定期処理（5 分ごと）の D1 読み取り行数（meta.rows_read）を測る。全件走査に戻ったらここで気づく
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+const DAY = 86_400_000;
+
+async function seed(now: number) {
+  const st: D1PreparedStatement[] = [];
+  st.push(env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, created_at) VALUES ('r1', 'o1', 'a/b', 'main', 1)"));
+  st.push(
+    env.DB.prepare(
+      "INSERT INTO runs (id, owner_id, repo_id, number, workflow_file, workflow_name, event, sha, status, created_at, updated_at) VALUES ('run1', 'o1', 'r1', 1, 'w.yml', 'w', 'push', 's', 'completed', 1, 1)",
+    ),
+  );
+  const job = "INSERT INTO jobs (id, owner_id, run_id, repo_id, job_key, name, runs_on, spec, status, created_at, updated_at) VALUES (?, 'o1', 'run1', 'r1', 'j', 'j', '[\"ubuntu-latest\"]', '{}', ?, ?, ?)";
+  // 終わったジョブが大量にある状態（本番で増え続ける部分）
+  for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(job).bind(`done${i}`, "succeeded", now - i, now - i));
+  // 待ち 2 件・実行中 1 件
+  for (let i = 0; i < 2; i++) st.push(env.DB.prepare(job).bind(`q${i}`, "queued", now - 3_600_000, now - 3_600_000));
+  st.push(env.DB.prepare(job).bind("c1", "claimed", now, now));
+  // 使い捨て Runner（7 日分）・常駐 Runner
+  const runner = "INSERT INTO runners (id, owner_id, name, labels, token_hash, ephemeral, created_at, last_seen_at, expires_at) VALUES (?, 'o1', 'r', ?, ?, ?, 1, 1, ?)";
+  for (let i = 0; i < 1500; i++) st.push(env.DB.prepare(runner).bind(`e${i}`, '["ubuntu-latest"]', `th${i}`, 1, now - i));
+  for (let i = 0; i < 5; i++) st.push(env.DB.prepare(runner).bind(`p${i}`, '["macos"]', `thp${i}`, 0, null));
+  for (let i = 0; i < 20; i++)
+    st.push(
+      env.DB.prepare("INSERT INTO oauth_codes (code_hash, owner_id, grant_id, client_id, redirect_uri, code_challenge, expires_at, created_at) VALUES (?, 'o1', 'g', 'c', 'u', 'x', ?, 1)").bind(`code${i}`, now + 10 * DAY),
+    );
+  for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));
+}
+
+const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: number }> => ({
+  "sweepJobs: claimed": { sql: "SELECT * FROM jobs WHERE status = 'claimed'", binds: [], limit: 3 },
+  "noticeWaitingJobs: queued": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?", binds: [now], limit: 6 },
+  "dispatchCloudRunners: queued": {
+    sql: `SELECT j.* FROM jobs j WHERE j.status = 'queued' AND j.updated_at < ? AND (j.cloud_dispatched_at IS NULL OR j.cloud_dispatched_at < ?)
+       AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?))) ORDER BY j.created_at LIMIT 10`,
+    binds: [now, now, '["ubuntu-latest"]'],
+    limit: 12, // json_each の展開分を含む。待ちは 2 件なので、終わったジョブの件数（3,000）には比例しない
+  },
+  "dispatchCloudRunners: 常駐 Runner": {
+    sql: `SELECT 1 FROM runners n WHERE n.owner_id = ? AND n.ephemeral = 0 AND n.revoked_at IS NULL AND n.last_seen_at > ?
+       AND NOT EXISTS (SELECT 1 FROM json_each(?) l WHERE l.value NOT IN (SELECT value FROM json_each(n.labels)))`,
+    binds: ["o1", 0, '["macos"]'],
+    limit: 40, // 常駐 5 台分（json_each の展開を含む）。使い捨て 1,500 台は読まない
+  },
+  "cleanup: runners": { sql: "DELETE FROM runners WHERE ephemeral = 1 AND expires_at < ?", binds: [now - 7 * DAY], limit: 2 },
+  "cleanup: oauth_codes": { sql: "DELETE FROM oauth_codes WHERE expires_at < ?", binds: [now - DAY], limit: 2 },
+  "cleanup: oauth_tokens": { sql: "DELETE FROM oauth_tokens WHERE expires_at < ?", binds: [now - DAY], limit: 2 },
+  "cleanup: oauth_requests": { sql: "DELETE FROM oauth_requests WHERE expires_at < ?", binds: [now], limit: 2 },
+  "cleanup: webhook_deliveries": { sql: "DELETE FROM webhook_deliveries WHERE received_at < ?", binds: [now - 7 * DAY], limit: 2 },
+  "cleanup: requested_refs": { sql: "DELETE FROM requested_refs WHERE created_at < ?", binds: [now - 30 * DAY], limit: 2 },
+  "checks: check_updates": { sql: "SELECT id FROM check_updates WHERE next_at <= ? ORDER BY id LIMIT 20", binds: [now], limit: 2 },
+});
+
+async function measure(now: number): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  for (const [k, q] of Object.entries(Q(now))) {
+    const r = await env.DB.prepare(q.sql).bind(...q.binds).all();
+    out[k] = (r.meta as { rows_read?: number }).rows_read ?? 999999;
+  }
+  return out;
+}
+
+describe("定期処理の読み取り行数", () => {
+  it("索引があれば、終わったジョブ・使い捨て Runner の件数に比例しない", async () => {
+    const now = Date.now();
+    await seed(now);
+    const after = await measure(now);
+    for (const [k, q] of Object.entries(Q(now))) expect(after[k], k).toBeLessThanOrEqual(q.limit);
+    // 比較用：この変更の索引を外した状態（全件走査になることを確かめ、試験が索引の有無を見分けられるようにする）
+    await env.DB.batch([
+      env.DB.prepare("DROP INDEX jobs_status"),
+      env.DB.prepare("DROP INDEX runners_ephemeral_expires"),
+      env.DB.prepare("DROP INDEX oauth_codes_expires"),
+      env.DB.prepare("DROP INDEX runners_owner_online"),
+    ]);
+    const before = await measure(now);
+    console.log("CRONROWS " + JSON.stringify({ before, after }, null, 1));
+    expect(before["sweepJobs: claimed"]).toBeGreaterThan(1000);
+    expect(before["cleanup: runners"]).toBeGreaterThan(1000);
+  });
+});
