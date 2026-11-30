@@ -26,6 +26,14 @@ async function seed(now: number) {
     st.push(
       env.DB.prepare("INSERT INTO oauth_codes (code_hash, owner_id, grant_id, client_id, redirect_uri, code_challenge, expires_at, created_at) VALUES (?, 'o1', 'g', 'c', 'u', 'x', ?, 1)").bind(`code${i}`, now + 10 * DAY),
     );
+  // 記録（operations）が大量にある状態と、要対応のお知らせ 1 件
+  const op = "INSERT INTO operations (owner_id, repo_id, kind, stage, status, needs_human, detail, created_at) VALUES ('o1', ?, ?, 'report', 'ok', ?, ?, ?)";
+  for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(op).bind("r1", "job", 0, null, now - i));
+  st.push(env.DB.prepare(op).bind("r1", "checks", 1, '{"fallback":"statuses","count":1}', now));
+  // 終わった実行が大量にある状態（古い失敗）と、最近の失敗 2 件
+  const runIns = "INSERT INTO runs (id, owner_id, repo_id, number, workflow_file, workflow_name, event, sha, status, conclusion, created_at, updated_at) VALUES (?, 'o1', 'r1', ?, 'w.yml', 'w', 'push', 's', 'completed', ?, 1, ?)";
+  for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(runIns).bind(`old${i}`, 100 + i, "failure", now - 10 * DAY - i));
+  for (let i = 0; i < 2; i++) st.push(env.DB.prepare(runIns).bind(`new${i}`, 5000 + i, "failure", now - i));
   for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));
 }
 
@@ -50,6 +58,20 @@ const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: 
   "cleanup: oauth_requests": { sql: "DELETE FROM oauth_requests WHERE expires_at < ?", binds: [now], limit: 2 },
   "cleanup: webhook_deliveries": { sql: "DELETE FROM webhook_deliveries WHERE received_at < ?", binds: [now - 7 * DAY], limit: 2 },
   "cleanup: requested_refs": { sql: "DELETE FROM requested_refs WHERE created_at < ?", binds: [now - 30 * DAY], limit: 2 },
+  "checks: 権限が無いお知らせの更新": {
+    sql: `UPDATE operations SET needs_human = 0 WHERE owner_id = ? AND repo_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
+  AND json_extract(detail, '$.fallback') = 'statuses'`,
+    binds: ["o1", "r1"],
+    limit: 6,
+  },
+  "hubout: 失敗した実行": {
+    sql: `SELECT x.id, x.number, x.workflow_file, x.conclusion, x.problems, x.updated_at, r.full_name AS repo
+       FROM runs x JOIN repos r ON r.id = x.repo_id
+      WHERE x.status = 'completed' AND x.conclusion IN ('failure', 'definition_error') AND x.updated_at >= ?
+      ORDER BY x.updated_at LIMIT 100`,
+    binds: [now - DAY],
+    limit: 12,
+  },
   "checks: check_updates": { sql: "SELECT id FROM check_updates WHERE next_at <= ? ORDER BY id LIMIT 20", binds: [now], limit: 2 },
 });
 
@@ -74,10 +96,13 @@ describe("定期処理の読み取り行数", () => {
       env.DB.prepare("DROP INDEX runners_ephemeral_expires"),
       env.DB.prepare("DROP INDEX oauth_codes_expires"),
       env.DB.prepare("DROP INDEX runners_owner_online"),
+      env.DB.prepare("DROP INDEX operations_open_checks"),
+      env.DB.prepare("DROP INDEX runs_updated"),
     ]);
     const before = await measure(now);
     console.log("CRONROWS " + JSON.stringify({ before, after }, null, 1));
     expect(before["sweepJobs: claimed"]).toBeGreaterThan(1000);
     expect(before["cleanup: runners"]).toBeGreaterThan(1000);
+    expect(before["hubout: 失敗した実行"]).toBeGreaterThan(1000);
   });
 });
