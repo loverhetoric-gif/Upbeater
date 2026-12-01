@@ -94,7 +94,9 @@ void main() {
       expect(repoMonogram('loverhetoric-gif/Upbeater'), 'Up');
       expect(repoMonogram('PLEATS-web'), 'PL');
       expect(repoMonogram('o/r'), 'R');
-      expect(repoMonogram(''), '?');
+      expect(repoMonogram(''), '・');
+      expect(repoMonogram('o/交通費GAS'), '交');
+      expect(repoMonogram('o/---'), '・');
       expect(repoShortName('loverhetoric-gif/Upbeater'), 'Upbeater');
     });
 
@@ -110,14 +112,18 @@ void main() {
       }
     });
 
-    testWidgets('同じ repo のバッジは同じグラデーションで描かれる', (t) async {
+    testWidgets('同じ repo のバッジは同じ見た目で描かれ、文字が無い名前でも空白にならない', (t) async {
       await t.pumpWidget(const MaterialApp(home: Scaffold(body: Row(children: [AppBadge(repo: 'o/r'), AppBadge(repo: 'o/r')]))));
       final containers = t.widgetList<Container>(find.byType(Container)).where((c) => c.decoration is BoxDecoration).toList();
       expect(containers.length, 2);
-      final a = (containers[0].decoration as BoxDecoration).gradient as LinearGradient;
-      final b = (containers[1].decoration as BoxDecoration).gradient as LinearGradient;
-      expect(a.colors, b.colors);
+      final a = (containers[0].decoration as BoxDecoration).color;
+      final b = (containers[1].decoration as BoxDecoration).color;
+      expect(a, b);
       expect(find.text('R'), findsNWidgets(2));
+      await t.pumpWidget(const MaterialApp(home: Scaffold(body: AppBadge(repo: 'o/交通費GAS'))));
+      expect(find.text('交'), findsOneWidget);
+      await t.pumpWidget(const MaterialApp(home: Scaffold(body: AppBadge(repo: null))));
+      expect(find.text('・'), findsOneWidget);
     });
   });
 

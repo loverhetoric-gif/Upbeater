@@ -4,7 +4,7 @@ import '../core/app_badge_logic.dart';
 import '../core/operation_labels.dart';
 
 /// リポジトリ（アプリ）のアイコンバッジ。
-/// 名前から決まる色のグラデーション＋頭文字モノグラムで、同じ repo は常に同じ見た目になる。
+/// 生成り地＋頭文字モノグラム（英数字は2文字、日本語などは1文字、無い時は「・」）。同じ repo は常に同じ見た目になる。
 /// 実行一覧・詳細・履歴・配布・要対応のすべてで repo 表示には必ずこれを付ける
 class AppBadge extends StatelessWidget {
   const AppBadge({super.key, required this.repo, this.size = 40});
@@ -16,23 +16,21 @@ class AppBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = repo ?? '';
-    final hue = repoHue(name);
-    final base = HSLColor.fromAHSL(1, hue, 0.62, 0.42).toColor();
-    final deep = HSLColor.fromAHSL(1, (hue + 24) % 360, 0.66, 0.27).toColor();
+    final scheme = Theme.of(context).colorScheme;
     final radius = size * 0.28;
+    // ブランド準拠：生成り（黒地では墨より一段明るい面）に墨（黒地では生成り）の頭文字。色の散らしはやめ、細い線で縁取る
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [base, deep]),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.22), width: 1),
-        boxShadow: [BoxShadow(color: deep.withValues(alpha: 0.45), blurRadius: 6, offset: const Offset(0, 2))],
+        color: scheme.primaryContainer,
+        border: Border.all(color: scheme.outlineVariant, width: 1),
       ),
       alignment: Alignment.center,
       child: Text(
         repoMonogram(name),
-        style: TextStyle(color: Colors.white, fontSize: size * 0.38, fontWeight: FontWeight.w700, letterSpacing: 0.5, height: 1),
+        style: TextStyle(color: scheme.onPrimaryContainer, fontSize: size * 0.38, fontWeight: FontWeight.w300, letterSpacing: 0.6, height: 1),
       ),
     );
   }

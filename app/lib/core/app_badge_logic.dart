@@ -10,13 +10,18 @@ String repoShortName(String repo) {
   return trimmed.substring(i + 1);
 }
 
-/// モノグラム（最大2文字）。区切り記号を除いた先頭2文字で、1文字目だけ大文字にする
-/// 例：Upbeater → Up、PLEATS-web → PL、loverhetoric-gif/Upbeater → Up
+/// モノグラム。区切り記号を除いた先頭の文字で作る。空白の代わりに必ず何か出す
+/// - 英数字：先頭2文字（1文字目だけ大文字）。例：Upbeater → Up、PLEATS-web → PL
+/// - 日本語など英数字以外の文字：先頭の1文字（幅が広いので1文字）。例：交通費GAS → 交
+/// - 文字が1つも無い（空・記号だけ）：「・」
 String repoMonogram(String repo) {
-  final letters = repoShortName(repo).replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
-  if (letters.isEmpty) return '?';
-  if (letters.length == 1) return letters.toUpperCase();
-  return letters[0].toUpperCase() + letters[1];
+  final letters = repoShortName(repo).replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '');
+  if (letters.isEmpty) return '・';
+  final chars = letters.runes.map(String.fromCharCode).toList();
+  final first = chars.first;
+  if (!RegExp(r'^[A-Za-z0-9]$').hasMatch(first)) return first;
+  if (chars.length == 1 || !RegExp(r'^[A-Za-z0-9]$').hasMatch(chars[1])) return first.toUpperCase();
+  return first.toUpperCase() + chars[1];
 }
 
 /// 名前のハッシュから色相（0〜360）を決める。名前が違えば色が十分に散るよう、
