@@ -1,10 +1,37 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { MAX_ATTEMPTS } from "../src/routes/runner";
+import { MAX_ATTEMPTS, RUNNER_ONLINE_MS, RUNNER_SEEN_INTERVAL_MS } from "../src/routes/runner";
 import { noticeWaitingJobs, sweepJobs } from "../src/scheduled";
 import { claim, finish, jobCall, jobsOf, ORIGIN, pushAndRun, registerRepo, registerRunner } from "./helpers";
 
 const one = (extra = "") => `on: { push: { branches: [main] } }\njobs:\n  build:\n    runs-on: linux\n${extra}    steps: [{ run: make }]\n`;
+
+describe("Runner の生存確認（D1 の書き込みを減らす）", () => {
+  const seen = async () => (await env.DB.prepare("SELECT last_seen_at, labels FROM runners").first<{ last_seen_at: number; labels: string }>())!;
+
+  it("書き直す間隔はオンライン判定のしきい値の半分以下", () => {
+    expect(RUNNER_SEEN_INTERVAL_MS).toBeLessThanOrEqual(RUNNER_ONLINE_MS / 2);
+  });
+
+  it("間隔内の受け取りでは last_seen_at を書き直さず、間隔を過ぎれば書く", async () => {
+    const t = await registerRunner(["linux"]);
+    await claim(t);
+    const a = await seen();
+    await claim(t);
+    expect((await seen()).last_seen_at).toBe(a.last_seen_at);
+    await env.DB.prepare("UPDATE runners SET last_seen_at = ?").bind(a.last_seen_at - RUNNER_SEEN_INTERVAL_MS - 1000).run();
+    await claim(t);
+    expect((await seen()).last_seen_at).toBeGreaterThanOrEqual(a.last_seen_at);
+  });
+
+  it("ラベルが変わった時は間隔内でも書く", async () => {
+    const t = await registerRunner(["linux"]);
+    await claim(t);
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ labels: ["linux", "gpu"] }) });
+    expect(r.status).toBe(204);
+    expect(JSON.parse((await seen()).labels)).toEqual(["linux", "gpu"]);
+  });
+});
 
 describe("Runner の登録と受け取り", () => {
   it("登録コードは一回限りで、Hub はトークンのハッシュだけを保存する", async () => {

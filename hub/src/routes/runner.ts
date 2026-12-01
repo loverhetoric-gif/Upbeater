@@ -22,6 +22,17 @@ export const HEARTBEAT_INTERVAL_MS = 30_000;
 /** 心拍がこの時間途絶えたら、Runner が落ちたとみなす */
 export const HEARTBEAT_TIMEOUT_MS = 2 * 60_000;
 export const MAX_ATTEMPTS = 3;
+/** Runner が「オンライン」とみなされる、最後の生存確認からの時間（受け取り判定・一覧の表示で共通） */
+export const RUNNER_ONLINE_MS = 2 * 60_000;
+/** last_seen_at を書き直す最短の間隔。オンライン判定のしきい値の半分（D1 の書き込み行数を減らす。判定は変わらない） */
+export const RUNNER_SEEN_INTERVAL_MS = RUNNER_ONLINE_MS / 2;
+
+/** 生存確認の記録。前回から間隔がたった時・ラベルが変わった時だけ書く（5 秒ごとの受け取りで毎回書かない） */
+export function touchRunner(env: Env, runnerId: string, now: number, labelsJson?: string): D1PreparedStatement {
+  return env.DB.prepare(
+    "UPDATE runners SET last_seen_at = ?1, labels = COALESCE(?2, labels) WHERE id = ?3 AND (last_seen_at IS NULL OR last_seen_at <= ?4 OR (?2 IS NOT NULL AND labels != ?2))",
+  ).bind(now, labelsJson ?? null, runnerId, now - RUNNER_SEEN_INTERVAL_MS);
+}
 const MAX_CHUNK = 256 * 1024;
 
 interface RunnerRow {
@@ -79,7 +90,7 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
   const labels = Array.isArray(b.labels) && b.labels.length ? b.labels.filter((l): l is string => typeof l === "string") : (JSON.parse(runner.labels) as string[]);
   const now = Date.now();
-  await env.DB.prepare("UPDATE runners SET last_seen_at = ?, labels = ? WHERE id = ?").bind(now, JSON.stringify(labels), runner.id).run();
+  await touchRunner(env, runner.id, now, JSON.stringify(labels)).run();
   const token = randomToken("upb_j_");
   // runs-on のラベルがすべてこの Runner にあるジョブを、古い順に 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）
   const job = await env.DB.prepare(
@@ -159,7 +170,7 @@ export async function handleHeartbeat(req: Request, env: Env, id: string): Promi
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("UPDATE jobs SET heartbeat_at = ?, updated_at = ? WHERE id = ? AND status = 'claimed'").bind(now, now, id),
-    env.DB.prepare("UPDATE runners SET last_seen_at = ? WHERE id = ?").bind(now, runner.id),
+    touchRunner(env, runner.id, now),
   ]);
   return json({ continue: job.cancel_requested === 0, cancel: job.cancel_requested === 1 });
 }
