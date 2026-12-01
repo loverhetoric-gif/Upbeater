@@ -1,53 +1,71 @@
 import 'package:flutter/material.dart';
 
-const _seed = Color(0xFF2F5BEA);
+/// LOVE rhetoric のブランド色（正本：love-rhetoric-brand の tokens/brand.json）
+/// 墨・白・生成り・朱 2 色。朱は白地用と黒地用で明るさを変え、句点・印の丸・強調の 1 点にだけ使う
+class Brand {
+  static const ink = Color(0xFF141414);
+  static const white = Color(0xFFFAFAFA);
+  static const paper = Color(0xFFF4F2EE);
+  static const vermilionLight = Color(0xFFC8321E);
+  static const vermilionDark = Color(0xFFD3341F);
+}
 
-ThemeData buildTheme(Brightness b) {
-  // fidelity：指定した色をそのまま主要色に使う（同意の画面と同じ青）
-  final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.fidelity);
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
-    scaffoldBackgroundColor: b == Brightness.light ? const Color(0xFFF4F5F7) : const Color(0xFF0F1115),
-    cardTheme: CardThemeData(
-      elevation: 0,
-      color: scheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: scheme.outlineVariant)),
-      margin: EdgeInsets.zero,
-    ),
-    inputDecorationTheme: InputDecorationTheme(
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      filled: true,
-      fillColor: scheme.surfaceContainerLow,
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-    ),
+ColorScheme _brandScheme(Brightness b) {
+  final dark = b == Brightness.dark;
+  final fg = dark ? Brand.paper : Brand.ink;
+  final bg = dark ? Brand.ink : Brand.white;
+  final accent = dark ? Brand.vermilionDark : Brand.vermilionLight;
+  return ColorScheme(
+    brightness: b,
+    primary: fg,
+    onPrimary: bg,
+    primaryContainer: dark ? const Color(0xFF2A2A2A) : Brand.paper,
+    onPrimaryContainer: fg,
+    secondary: accent,
+    onSecondary: Brand.white,
+    secondaryContainer: dark ? const Color(0xFF3A1B15) : const Color(0xFFF6DDD7),
+    onSecondaryContainer: dark ? Brand.paper : const Color(0xFF5A130A),
+    tertiary: accent,
+    onTertiary: Brand.white,
+    error: accent,
+    onError: Brand.white,
+    surface: bg,
+    onSurface: fg,
+    onSurfaceVariant: dark ? const Color(0xFFB4B1AB) : const Color(0xFF5E5C58),
+    surfaceContainerLowest: dark ? const Color(0xFF1B1B1B) : Brand.white,
+    surfaceContainerLow: dark ? const Color(0xFF202020) : Brand.paper,
+    surfaceContainer: dark ? const Color(0xFF262626) : const Color(0xFFEDEAE4),
+    outline: dark ? const Color(0xFF6B6963) : const Color(0xFF8C8981),
+    outlineVariant: dark ? const Color(0xFF2E2E2E) : const Color(0xFFE2DED6),
   );
 }
 
-/// 管理画面（コンソール）専用のテーマ。ダーク基調で作り込む：
-/// 深い背景に一段浮いたカード、細い境界線、状態色は彩度を上げて暗所でも読めるようにする
-ThemeData buildConsoleTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: Brightness.dark, dynamicSchemeVariant: DynamicSchemeVariant.fidelity).copyWith(
-    surface: const Color(0xFF12161E),
-    surfaceContainerLowest: const Color(0xFF171C26),
-    surfaceContainerLow: const Color(0xFF1B212E),
-    surfaceContainer: const Color(0xFF202836),
-    onSurface: const Color(0xFFF2F4F8),
-    onSurfaceVariant: const Color(0xFFA7B0C0),
-    outline: const Color(0xFF3A4356),
-    outlineVariant: const Color(0xFF262E3D),
-  );
+ThemeData _brandTheme(Brightness b, {double cardRadius = 16}) {
+  final scheme = _brandScheme(b);
+  final dark = b == Brightness.dark;
+  final bg = dark ? Brand.ink : Brand.white;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: const Color(0xFF0C0F14),
-    appBarTheme: AppBarTheme(backgroundColor: const Color(0xFF0C0F14), foregroundColor: scheme.onSurface, elevation: 0, scrolledUnderElevation: 0),
+    scaffoldBackgroundColor: bg,
+    appBarTheme: AppBarTheme(
+      backgroundColor: bg,
+      foregroundColor: scheme.onSurface,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      titleTextStyle: TextStyle(color: scheme.onSurface, fontSize: 18, fontWeight: FontWeight.w300, letterSpacing: 1.6),
+    ),
+    // 細く軽い字面（rhetoric の極細に寄せる）。見出しだけ字間をわずかに開ける
+    textTheme: ThemeData(brightness: b).textTheme.apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface).copyWith(
+          titleLarge: TextStyle(fontWeight: FontWeight.w300, letterSpacing: 0.6, color: scheme.onSurface),
+          titleMedium: TextStyle(fontWeight: FontWeight.w400, letterSpacing: 0.3, color: scheme.onSurface),
+          titleSmall: TextStyle(fontWeight: FontWeight.w500, letterSpacing: 0.2, color: scheme.onSurface),
+        ),
     cardTheme: CardThemeData(
       elevation: 0,
       color: scheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: scheme.outlineVariant)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(cardRadius), side: BorderSide(color: scheme.outlineVariant)),
       margin: EdgeInsets.zero,
     ),
     chipTheme: ChipThemeData(
@@ -59,9 +77,9 @@ ThemeData buildConsoleTheme() {
       secondaryLabelStyle: TextStyle(color: scheme.onPrimaryContainer, fontSize: 13),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: const Color(0xFF10141B),
+      backgroundColor: bg,
       indicatorColor: scheme.primaryContainer,
-      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11, color: scheme.onSurface)),
+      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11, color: scheme.onSurface, letterSpacing: 0.4)),
       iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(color: states.contains(WidgetState.selected) ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -73,9 +91,14 @@ ThemeData buildConsoleTheme() {
       style: FilledButton.styleFrom(minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
     ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1, space: 1),
-    listTileTheme: const ListTileThemeData(iconColor: Color(0xFFA7B0C0)),
+    listTileTheme: ListTileThemeData(iconColor: scheme.onSurfaceVariant),
   );
 }
+
+ThemeData buildTheme(Brightness b) => _brandTheme(b);
+
+/// 管理画面（コンソール）専用のテーマ。墨の地に生成りの文字、朱（黒地用）は 1 点の強調にだけ使う
+ThemeData buildConsoleTheme() => _brandTheme(Brightness.dark, cardRadius: 18);
 
 /// 状態ごとの表示（短く、分析向けの言い方にする）
 class StatusStyle {
