@@ -1,4 +1,4 @@
-/** 定義ファイルの部品（Workers に依存しない） */
+/** 定義ファイルのモジュール（Workers に依存しない） */
 export * from "./types";
 export { parseWorkflow, topoOrder } from "./parse";
 export { compileExpr, evaluateIf, ExprError, type ExprContext, type Value } from "./expr";

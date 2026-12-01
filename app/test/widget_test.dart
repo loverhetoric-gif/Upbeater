@@ -51,7 +51,7 @@ void main() {
           ..kept = [KeptVersion(seq: 12, sha256: 's', file: 'f', commitSha: 'c'), KeptVersion(seq: 11, sha256: 's', file: 'f', commitSha: 'c')];
         s.state.apps['b'] = AppState(name: 'とても長い名前のアプリケーションで折り返しを確かめる', status: 'deferred', message: '空き容量が足りません（必要 350 MB、空き 120 MB）');
         s.state.apps['c'] = AppState(name: 'Docs', status: 'failed', message: '成果物の照合に失敗しました');
-        s.lastError = 'Hub に接続できません。現在の版のまま動作を続けます';
+        s.lastError = 'Hub に接続できません。現在のバージョンのまま動作を続けます';
         await pump(t, HomeScreen(service: s), e.value, b);
         expect(find.text('Widget'), findsOneWidget);
         expect(find.text('保留'), findsOneWidget);

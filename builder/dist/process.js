@@ -48,7 +48,7 @@ export function run(command, args, opts) {
         });
     });
 }
-/** 道具が使えるか（PATH 上にあるか） */
+/** ツールが使えるか（PATH 上にあるか） */
 export async function hasTool(name, env) {
     if (!/^[A-Za-z0-9._+-]+$/.test(name))
         return false;

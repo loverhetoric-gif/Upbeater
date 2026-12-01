@@ -311,8 +311,8 @@ func TestSetupToolChecksVersion(t *testing.T) {
 	major := strings.Join(strings.Split(gov, ".")[:2], ".")
 	ok := e.exec(e.job("job-go", hub.Step{Kind: "uses", Uses: "setup-go", With: map[string]string{"go-version": major + ".x"}}))
 	ng := e.exec(e.job("job-go-ng", hub.Step{Kind: "uses", Uses: "setup-go", With: map[string]string{"go-version": "1.2"}}))
-	if ok.Conclusion != "success" || ng.Conclusion != "failure" || !strings.Contains(ng.Reason, "版が合いません") {
-		t.Fatalf("版の確認：%+v %+v", ok, ng)
+	if ok.Conclusion != "success" || ng.Conclusion != "failure" || !strings.Contains(ng.Reason, "バージョンが合いません") {
+		t.Fatalf("バージョンの確認：%+v %+v", ok, ng)
 	}
 	for _, c := range []struct {
 		got, want string

@@ -69,7 +69,7 @@ void main() {
     expect(calls, isNot(contains('install')));
   });
 
-  test('版が同じでも中身が違えば、導入しない', () async {
+  test('バージョンが同じでも中身が違えば、導入しない', () async {
     installed = {'package': 'com.example.app', 'versionCode': 7, 'signers': ['k1']};
     installedSha = 'ff' * 32;
     final r = await AndroidInstaller().install(apk, body());
@@ -86,7 +86,7 @@ void main() {
     expect(r.message, contains('署名鍵'));
   });
 
-  test('古い版が入っていれば更新する', () async {
+  test('古いバージョンが入っていれば更新する', () async {
     installed = {'package': 'com.example.app', 'versionCode': 6, 'signers': ['k1']};
     installedSha = 'ff' * 32;
     final r = await AndroidInstaller().install(apk, body());

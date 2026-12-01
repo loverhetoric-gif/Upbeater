@@ -3,10 +3,10 @@
  * Upbeater は通知サービスを持たない（失敗は GitHub のコミットの状態に出るだけ）ので、利用者の iPhone に届く経路をここで足す。
  *
  * - 規格：LOVE connect HUB 規格書 第4・5・19・20章。受ける側の決まりは WORLD ruler. 設計書 9.3
- * - 実行時の外部部品は入れない。署名は Web Crypto（HMAC-SHA256）だけ。love-connect-hub のパッケージは別のリポジトリ（private・TypeScript のソースのまま）で、
- *   この Hub から取り込む道が無いため、封筒の検査に要る最小の部分（項目名を並べ替えた JSON と署名）をここに自前で書く。規格の版が上がったらこのファイルを差し替える
- * - 署名の鍵は会社ごとに 1 本（env:HUB_KEY_LOVERHETORIC。Worker の秘密情報）。値は書かない・出さない。無い間は何もしない（失敗は GitHub の表示に出るまま）
- * - 送り損ねても失わない：封筒を作って預け（hub_outbox）、Cron で送る。再送は同じ封筒（番号・時刻・署名）のまま。受け口が DUPLICATE を返したら届いたとみなす
+ * - 実行時の外部ライブラリは入れない。署名は Web Crypto（HMAC-SHA256）だけ。love-connect-hub のパッケージは別のリポジトリ（private・TypeScript のソースのまま）で、
+ *   この Hub から取り込む道が無いため、封筒の検査に要る最小の部分（項目名を並べ替えた JSON と署名）をここに自前で書く。規格のバージョンが上がったらこのファイルを差し替える
+ * - 署名鍵は会社ごとに 1 本（env:HUB_KEY_LOVERHETORIC。Worker の秘密情報）。値は書かない・出さない。無い間は何もしない（失敗は GitHub の表示に出るまま）
+ * - 送り損ねても失わない：封筒を作って保存し（hub_outbox）、Cron で送る。再送は同じ封筒（番号・時刻・署名）のまま。エンドポイントが DUPLICATE を返したら届いたとみなす
  * - 本文は最小：repo・workflow・run・reason・at。ログの本文は入れない
  */
 import type { Env } from "./env";
@@ -14,7 +14,7 @@ import type { Env } from "./env";
 export const HUB_ID = "upbeater";
 export const COMPANY = "loverhetoric";
 export const FORMAT = "event.upbeater.run.failed";
-/** 1 回の Cron で送る数の上限（受け口は送り手ごとに 1 分 60 回まで） */
+/** 1 回の Cron で送る数の上限（エンドポイントは送り手ごとに 1 分 60 回まで） */
 export const SEND_PER_CRON = 20;
 /** 送り直しの上限と間隔（最初は 5 分、倍々で、最長 1 時間）。超えたら諦めて理由を残す */
 export const MAX_ATTEMPTS = 12;
@@ -55,7 +55,7 @@ export function canonicalJson(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
 }
 
-/** 署名（HMAC-SHA256。sig を除く封筒全体の正規の JSON）。鍵は base64url の 32 バイト以上。読めなければ null */
+/** 署名（HMAC-SHA256。sig を除く封筒全体の正規の JSON）。署名鍵は base64url の 32 バイト以上。読めなければ null */
 export async function signEnvelope(keyText: string | undefined, envelope: Record<string, unknown>): Promise<string | null> {
   const raw = keyText ? b64uDecode(keyText.trim()) : null;
   if (!raw || raw.byteLength < 32) return null;
@@ -111,7 +111,7 @@ export async function buildEnvelope(env: Env, r: FailedRun, now: number): Promis
   return sig ? { id, text: JSON.stringify({ ...env1, sig }) } : null;
 }
 
-/** 失敗した実行を、読み進めた位置から先だけ拾って預ける。最初の 1 回は位置を決めるだけ（過去の失敗を一度に送らない） */
+/** 失敗した実行を、読み進めた位置から先だけ拾って保存する。最初の 1 回は位置を決めるだけ（過去の失敗を一度に送らない） */
 export async function collectFailures(env: Env, now: number): Promise<number> {
   const st = await env.DB.prepare("SELECT v FROM hub_out_state WHERE k = ?").bind(WATERMARK).first<{ v: number }>();
   if (!st) {
@@ -130,7 +130,7 @@ export async function collectFailures(env: Env, now: number): Promise<number> {
   let last = st.v;
   for (const r of rows.results) {
     const e = await buildEnvelope(env, r, now);
-    if (!e) return queued; // 鍵が読めない：位置を進めない（鍵が置かれてから、改めて拾う）
+    if (!e) return queued; // 署名鍵が読めない：位置を進めない（署名鍵が置かれてから、改めて拾う）
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO hub_outbox (id, envelope, next_at, created_at) VALUES (?, ?, ?, ?)").bind(e.id, e.text, now, now).run();
     queued += ins.meta.changes ?? 0;
     last = Math.max(last, r.updated_at);
@@ -141,7 +141,7 @@ export async function collectFailures(env: Env, now: number): Promise<number> {
 
 type Send = (url: string, init: RequestInit) => Promise<Response>;
 
-/** 預けた封筒を送る。届いた（200・DUPLICATE）・通らないと分かった（4xx）・また送る（5xx・通信の失敗） */
+/** 保存した封筒を送る。届いた（200・DUPLICATE）・通らないと分かった（4xx）・また送る（5xx・通信の失敗） */
 export async function flushOutbox(env: Env, opts: { now?: number; send?: Send } = {}): Promise<{ sent: number; dead: number; retry: number }> {
   const now = opts.now ?? Date.now();
   const send: Send = opts.send ?? ((u, i) => fetch(u, i));
@@ -164,7 +164,7 @@ export async function flushOutbox(env: Env, opts: { now?: number; send?: Send } 
       await env.DB.prepare("UPDATE hub_outbox SET sent_at = ?, attempts = attempts + 1 WHERE id = ?").bind(now, r.id).run();
       out.sent++;
     } else if (status >= 400 && status < 500 && status !== 429) {
-      // 鍵の誤り（BAD_SIGNATURE・NO_KEY）・形の誤り・許可されていない：送り直しても通らない。理由の符号だけ残す（本文は残さない）
+      // 署名鍵の誤り（BAD_SIGNATURE・NO_KEY）・形の誤り・許可されていない：送り直しても通らない。理由の符号だけ残す（本文は残さない）
       await env.DB.prepare("UPDATE hub_outbox SET dead_reason = ?, attempts = attempts + 1 WHERE id = ?").bind(`${status} ${code}`.trim().slice(0, 100), r.id).run();
       out.dead++;
     } else if (r.attempts + 1 >= MAX_ATTEMPTS) {
@@ -179,7 +179,7 @@ export async function flushOutbox(env: Env, opts: { now?: number; send?: Send } 
   return out;
 }
 
-/** Cron から：鍵と送り先がそろっている時だけ動く（無ければ何もしない） */
+/** Cron から：署名鍵と送り先がそろっている時だけ動く（無ければ何もしない） */
 export async function runHubOut(env: Env, now = Date.now(), send?: Send): Promise<{ queued: number; sent: number; dead: number; retry: number } | null> {
   if (!env.HUB_KEY_LOVERHETORIC || !env.HUB_WORLDRULERS_URL) return null;
   const queued = await collectFailures(env, now);

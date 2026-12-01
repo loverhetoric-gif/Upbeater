@@ -14,7 +14,7 @@ import 'console_settings_screen.dart';
 import 'theme.dart';
 
 /// 管理画面の入口。Face ID（生体認証）で開く。
-/// 認証の部品が無い・登録が無い端末では、その旨を出してから入る（v1 の割り切り。
+/// 認証のモジュールが無い・登録が無い端末では、その旨を出してから入る（v1 の割り切り。
 /// トークン自体は OS の安全な保管場所にあり、認証なしでは取り出せない端末が大半）
 class ConsoleLockGate extends StatefulWidget {
   const ConsoleLockGate({super.key, required this.service, this.authenticator, this.notifier});

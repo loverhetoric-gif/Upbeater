@@ -128,7 +128,7 @@ class MacosInstaller implements Installer {
       try {
         await _move(staged, target);
       } catch (e) {
-        // 入れ替えに失敗：元の版を戻す
+        // 入れ替えに失敗：元のバージョンを戻す
         if (await target.exists()) await target.delete(recursive: true);
         if (hadOld) await old.rename(target.path);
         return InstallResult.failed('入れ替えに失敗しました：$e');
@@ -164,7 +164,7 @@ class MacosInstaller implements Installer {
     if (await _isRunning(bundle)) await _run('/usr/bin/pkill', ['-f', '$applicationsDir/$bundle/Contents/MacOS/']);
   }
 
-  /// Upbeater 自身の更新：別プロセスが終了を待って入れ替え、起動を確かめる。起動しなければ前の版に戻して起動する
+  /// Upbeater 自身の更新：別プロセスが終了を待って入れ替え、起動を確かめる。起動しなければ前のバージョンに戻して起動する
   Future<InstallResult> _selfUpdate(Directory staged, String bundle) async {
     final keep = Directory('${workDir.path}/self-${DateTime.now().millisecondsSinceEpoch}.app');
     await staged.rename(keep.path);

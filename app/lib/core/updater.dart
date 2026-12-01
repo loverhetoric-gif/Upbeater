@@ -1,5 +1,5 @@
 /// 更新の手順（照合 → 検証 → 事前確認 → 取得 → 照合 → 導入 → 起動の確認 → 報告）。
-/// どの段階で失敗しても、端末には動く版が残るようにする。
+/// どのフェーズで失敗しても、端末には動くバージョンが残るようにする。
 library;
 
 import 'dart:io';
@@ -38,10 +38,10 @@ class Updater {
   final Downloader downloader;
   final DateTime Function() _now;
 
-  /// 同じ版の検証の失敗がこの回数に達したら、その版は試さない（Hub 側でも配信を止める）
+  /// 同じバージョンの検証の失敗がこの回数に達したら、そのバージョンは試さない（Hub 側でも配信を止める）
   static const maxFailuresPerSeq = 2;
 
-  /// 導入に必要な空き容量の目安（成果物・展開・ひとつ前の版の保持）
+  /// 導入に必要な空き容量の目安（成果物・展開・ひとつ前のバージョンの保持）
   static int requiredSpace(int size) => size * 3 + 50 * 1024 * 1024;
 
   bool _running = false;
@@ -56,7 +56,7 @@ class Updater {
       try {
         apps = await hub.apps();
       } on HubException {
-        // Hub が止まっていても、端末は現行版のまま動き続ける
+        // Hub が止まっていても、端末は現行バージョンのまま動き続ける
         return {for (final id in state.apps.keys) id: Outcome.hubUnreachable};
       }
       for (final a in apps) {
@@ -168,7 +168,7 @@ class Updater {
       return _restoreOrFail(appId, s, body, '導入に失敗しました：${result.message ?? '理由不明'}');
     }
 
-    // 起動の確認。できなければ戻し、その版は二度と試さない
+    // 起動の確認。できなければ戻し、そのバージョンは二度と試さない
     var healthy = false;
     try {
       healthy = await installer.healthCheck(body);
@@ -178,7 +178,7 @@ class Updater {
       return _restoreOrFail(appId, s, body, '入れ替え後の起動を確認できませんでした');
     }
 
-    // 成功：直近 2 つの版を保持し、それより古いものは消す
+    // 成功：直近 2 つのバージョンを保持し、それより古いものは消す
     final kept = [KeptVersion(seq: body.seq, sha256: body.sha256, file: file.path, commitSha: body.commitSha, install: body.install), ...s.kept.where((k) => k.seq != body.seq)];
     for (final old in kept.skip(2)) {
       final f = File(old.file);
@@ -187,7 +187,7 @@ class Updater {
     s.kept = kept.take(2).toList();
     s.currentSeq = body.seq;
     s.failures.remove(body.seq);
-    await _set(s, 'installed', body.rollbackToSeq != null ? '通番 ${body.seq} に戻しました（巻き戻しの指示）' : '通番 ${body.seq} を導入しました');
+    await _set(s, 'installed', body.rollbackToSeq != null ? '通番 ${body.seq} に戻しました（ロールバックの指示）' : '通番 ${body.seq} を導入しました');
     await _report(appId, body.seq, 'installed', stage: body.rollbackToSeq != null ? 'rollback' : 'installed');
     return Outcome.installed;
   }
@@ -204,7 +204,7 @@ class Updater {
     return Outcome.failed;
   }
 
-  /// 失敗したら、保持しているひとつ前の版（いま動いていた版）に戻す
+  /// 失敗したら、保持しているひとつ前のバージョン（いま動いていたバージョン）に戻す
   Future<Outcome> _restoreOrFail(String appId, AppState s, ManifestBody body, String reason) async {
     final previous = s.kept.isEmpty ? null : s.kept.first;
     if (previous != null && installer.canRestore && await File(previous.file).exists()) {

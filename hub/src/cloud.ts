@@ -31,7 +31,7 @@ const gcpFetch = (env: Env) => (u: string, i?: RequestInit) => (env.GCP_API ? en
 
 let cachedToken: { token: string; exp: number } | null = null;
 
-/** サービスアカウントの鍵で Google のアクセストークンを得る（1 時間。少し前に取り直す） */
+/** サービスアカウントキーで Google のアクセストークンを得る（1 時間。少し前に取り直す） */
 async function googleToken(env: Env, now: number): Promise<string> {
   if (cachedToken && cachedToken.exp > now + 5 * 60_000) return cachedToken.token;
   const key = JSON.parse(env.GCP_SERVICE_ACCOUNT_KEY!) as { client_email: string; private_key: string; token_uri?: string };

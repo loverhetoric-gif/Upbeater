@@ -1,7 +1,7 @@
 #!/bin/sh
 # Upbeater Runner を入れる（1 回実行するだけ。何度実行してもよい）
 #   sh runner/install.sh
-# Go が無ければ ~/.upbeater/go に取得し（SHA-256 を照合）、Runner を組み立て、Hub に登録し、常駐させる。
+# Go が無ければ ~/.upbeater/go に取得し（SHA-256 を照合）、Runner をビルド、Hub に登録し、常駐させる。
 set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -28,7 +28,7 @@ esac
 
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'; else sha256sum "$1" | awk '{print $1}'; fi; }
 
-# 1. Go（組み立てにだけ使う。既に入っていて版が足りていればそれを使う）
+# 1. Go（ビルドにだけ使う。既に入っていてバージョンが足りていればそれを使う）
 NEED=$(awk '/^go /{print $2}' "$DIR/go.mod")
 GO=""
 if command -v go >/dev/null 2>&1 && node "$HELP" atleast "$(go env GOVERSION)" "$NEED"; then
@@ -36,7 +36,7 @@ if command -v go >/dev/null 2>&1 && node "$HELP" atleast "$(go env GOVERSION)" "
 elif [ -x "$HOME/.upbeater/go/bin/go" ] && node "$HELP" atleast "$("$HOME/.upbeater/go/bin/go" env GOVERSION)" "$NEED"; then
   GO="$HOME/.upbeater/go/bin/go"
 else
-  say "Go を取得します（Runner の組み立てに使います。~/.upbeater/go に置き、ほかには影響しません）"
+  say "Go を取得します（Runner のビルドに使います。~/.upbeater/go に置き、ほかには影響しません）"
   INFO=$(curl -fsSL "https://go.dev/dl/?mode=json" | node "$HELP" pick "$OS" "$ARCH") || die "Go の配布一覧を読めませんでした"
   FILE=${INFO% *}
   SUM=${INFO#* }
@@ -51,10 +51,10 @@ else
 fi
 say "Go：$("$GO" env GOVERSION)"
 
-# 2. 組み立て
+# 2. ビルド
 cd "$DIR"
-CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o upbeater-runner . || die "Runner を組み立てられませんでした"
-say "Runner を組み立てました"
+CGO_ENABLED=0 "$GO" build -trimpath -ldflags "-s -w" -o upbeater-runner . || die "Runner をビルドできませんでした"
+say "Runner をビルドしました"
 
 # 3. 登録（済んでいれば飛ばす）
 if [ -f "$CONFIG" ]; then
@@ -67,13 +67,13 @@ else
 fi
 
 # 4. 常駐（ログイン時に起動し、落ちたら起動し直す）
-#    Runner 専用の道具（~/.upbeater/tools/<名前>/）があれば、その bin を Runner の PATH の先頭に足す
-#    （普段使いの道具の版を変えずに、定義が求める版を Runner にだけ用意できる）
+#    Runner 専用のツール（~/.upbeater/tools/<名前>/）があれば、その bin を Runner の PATH の先頭に足す
+#    （普段使いのツールのバージョンを変えずに、定義が求めるバージョンを Runner にだけ用意できる）
 TOOLS=""
 for b in "$HOME"/.upbeater/tools/*/bin "$HOME"/.upbeater/tools/*/Contents/Home/bin; do
   [ -d "$b" ] && TOOLS="$TOOLS$b:"
 done
-[ -n "$TOOLS" ] && say "Runner 専用の道具：$(printf '%s' "$TOOLS" | tr ':' '\n' | sed -n 's#.*/tools/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')"
+[ -n "$TOOLS" ] && say "Runner 専用のツール：$(printf '%s' "$TOOLS" | tr ':' '\n' | sed -n 's#.*/tools/\([^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')"
 PATH="$TOOLS$PATH" ./upbeater-runner service install >/dev/null || die "常駐の設定に失敗しました"
 say "常駐させました"
 

@@ -25,7 +25,7 @@ interface Payload {
   pull_request?: { number?: number; merged?: boolean; draft?: boolean; head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }; base?: { ref?: string; repo?: { full_name?: string } } };
 }
 
-/** Webhook の中身を合図にする。扱わないものは null */
+/** Webhook の中身をイベントとして扱う。扱わないものは null */
 export function toEvent(event: string, p: Payload): { info: Omit<EventInfo, "sha"> & { sha: string | null }; useDefaultBranch: boolean } | null {
   const actor = p.sender?.login ?? null;
   if (event === "push") {
@@ -76,7 +76,7 @@ export async function isRequestedChange(env: Env, full: string, event: string, p
   try {
     for (const n of await gh.listCommitPulls(parseRepo(full), p.after)) if (await has("pull", String(n))) return true;
   } catch {
-    // GitHub に聞けない時は合図にしない（無限の連鎖を防ぐ側に倒す）
+    // GitHub に聞けない時はイベントとして扱わない（無限の連鎖を防ぐ側に倒す）
   }
   return false;
 }
@@ -108,7 +108,7 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   // LIFElive にも渡す（登録していないリポジトリ・ここで扱わない PR の閉じも含めて）
   await forwardToLifelive(env, event, delivery, raw, req.headers.get("x-hub-signature-256") ?? "");
 
-  // 自動マージの予約への反映（新しいコミット・クローズ・準備完了）。run の作成の合図とは別に、Upbeater 自身の書き込みでも反映する
+  // 自動マージの予約への反映（新しいコミット・クローズ・準備完了）。run の作成のイベントとは別に、Upbeater 自身の書き込みでも反映する
   if (event === "pull_request") {
     const regs = (await env.DB.prepare("SELECT id FROM repos WHERE full_name = ?").bind((payload.repository?.full_name ?? "").toLowerCase()).all<{ id: string }>()).results;
     if (regs.length > 0) {
@@ -133,9 +133,9 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   const outcomes: Record<string, EventOutcome["status"]> = {};
   try {
     for (const repo of repos) {
-      // 無限の連鎖を防ぐ：Upbeater 自身のコミットは、設定しない限り合図にしない
+      // 無限の連鎖を防ぐ：Upbeater 自身のコミットは、設定しない限りイベントとして扱わない
       if (isOwnCommit(env, payload) && !repo.trigger_on_own_commits && !(await isRequestedChange(env, full, event, payload))) {
-        await recordOperation(env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "own_commit", status: "ok", reason: "Upbeater 自身のコミットのため合図にしません" });
+        await recordOperation(env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "own_commit", status: "ok", reason: "Upbeater 自身のコミットのためイベントとして扱いません" });
         // 定期照合が「取りこぼし」として拾わないよう、処理済みにしておく
         if (event === "push" && ev.info.branch === repo.default_branch && ev.info.sha) {
           await env.DB.prepare("UPDATE repos SET last_seen_sha = ? WHERE id = ?").bind(ev.info.sha, repo.id).run();

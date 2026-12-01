@@ -1,7 +1,7 @@
 /**
  * RepoCoordinator（Durable Object、リポジトリごとに 1 つ）
- * - 合図の処理（定義ファイルの取得 → run の作成）と、ジョブの状態の遷移を直列に行う
- * - GitHub の障害・回数制限で定義ファイルを取れない時は、合図を待ち行列（DO の永続領域）に残して間隔を広げて再試行する
+ * - イベントの処理（定義ファイルの取得 → run の作成）と、ジョブの状態の遷移を直列に行う
+ * - GitHub の障害・回数制限で定義ファイルを取れない時は、イベントを待ち行列（DO の永続領域）に残して間隔を広げて再試行する
  */
 import { DurableObject } from "cloudflare:workers";
 import { autoMergeAfterRun } from "./automerge";
@@ -97,7 +97,7 @@ export class RepoCoordinator extends DurableObject<Env> {
       case "/advance":
         await this.serial(() => afterJobFinished(this.env, repo, String(body.job_id)));
         await flushChecks(this.env).catch(() => undefined);
-        // 検査が済んだコミットの自動マージを評価する（結果表示の後。直列の処理の外で行い、他の合図を止めない）
+        // 検査が済んだコミットの自動マージを評価する（結果表示の後。直列の処理の外で行い、他のイベントを止めない）
         await autoMergeAfterRun(this.env, createGitHubClient(this.env), repo.id, { job_id: String(body.job_id) }).catch(() => undefined);
         return Response.json({ ok: true });
       case "/advance-run":
@@ -127,7 +127,7 @@ export class RepoCoordinator extends DurableObject<Env> {
   }
 
   private async handleEvent(p: PendingEvent, repo: RepoRow, fromAlarm = false): Promise<EventOutcome> {
-    // 一時停止中は合図を受け付けない（手動実行は除く）。再開後の定期照合で、既定ブランチの最新に追いつく
+    // 一時停止中はイベントを受け付けない（手動実行は除く）。再開後の定期照合で、既定ブランチの最新に追いつく
     if (repo.paused && p.event.kind !== "manual") {
       await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "paused", status: "ok", reason: "一時停止中のため実行しません", detail: { kind: p.event.kind, sha: p.event.sha } });
       return { status: "skipped", reason: "一時停止中です" };
@@ -144,13 +144,13 @@ export class RepoCoordinator extends DurableObject<Env> {
       } else {
         if (!sha) return { status: "skipped", reason: "コミットがありません" };
         if (p.event.kind === "push" && p.event.branch) {
-          // 到着順を信用しない：既に新しいコミットを処理していれば、遅れて届いた古い合図は実行しない
+          // 到着順を信用しない：既に新しいコミットを処理していれば、遅れて届いた古いイベントは実行しない
           const head = await gh.getBranchHead(ref, p.event.branch);
           if (head === null) return { status: "skipped", reason: "ブランチが削除されています" };
           if (head !== sha) {
             const newer = await this.env.DB.prepare("SELECT 1 FROM runs WHERE repo_id = ? AND sha = ? AND event = 'push' LIMIT 1").bind(repo.id, head).first();
-            // マージ直後は GitHub が古い先頭を返すことがある（先頭が、この合図のコミットより古い）。
-            // その古い先頭の実行があるだけで「新しいコミットを処理済み」とみなすと、新しい合図を捨ててしまう（2026-11-24 に実際に起きた）。
+            // マージ直後は GitHub が古い先頭を返すことがある（先頭が、このイベントのコミットより古い）。
+            // その古い先頭の実行があるだけで「新しいコミットを処理済み」とみなすと、新しいイベントを捨ててしまう（2026-11-24 に実際に起きた）。
             // 先頭が本当に新しい（または枝分かれ）と確かめられた時だけ捨てる。確かめられない時は、捨てずに実行する
             const stale = newer ? (await gh.compareStatus(ref, sha, head).catch(() => "behind" as const)) : null;
             if (newer && stale !== "behind" && stale !== "identical") {

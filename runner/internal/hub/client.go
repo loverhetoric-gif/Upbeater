@@ -1,5 +1,5 @@
 // Package hub は Hub の Runner 用 API（hub/src/routes/runner.ts）を呼ぶ。
-// Runner から Hub へ取りに行く方式で、Runner 側に受け口は開けない。
+// Runner から Hub へ取りに行く方式で、Runner 側にエンドポイントは開けない。
 package hub
 
 import (

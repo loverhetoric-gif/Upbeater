@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// 模擬のコンテナの道具：引数を記録し、exec はこの端末で実行する
+// 模擬のコンテナエンジン：引数を記録し、exec はこの端末で実行する
 const fakeEngine = `#!/bin/sh
 echo "$*" >> "$FAKE_ENGINE_LOG"
 cmd=$1; shift

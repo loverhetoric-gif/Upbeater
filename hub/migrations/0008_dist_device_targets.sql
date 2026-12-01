@@ -10,5 +10,5 @@ CREATE TABLE dist_targets (
 );
 CREATE INDEX dist_targets_device ON dist_targets (device_id);
 
--- 端末の鍵（LOVE connect HUB 規格 第21章：ECDSA P-256 の公開鍵。非圧縮 65 バイトの base64url）。登録時に送ったときだけ入る（任意）
+-- 端末の公開鍵（LOVE connect HUB 規格 第21章：ECDSA P-256 の公開鍵。非圧縮 65 バイトの base64url）。登録時に送ったときだけ入る（任意）
 ALTER TABLE devices ADD COLUMN pub TEXT;

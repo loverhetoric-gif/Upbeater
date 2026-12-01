@@ -34,18 +34,18 @@ void main() {
         'bad_signature');
   });
 
-  test('鍵の世代交代：複数世代を受け入れ、失効した世代と知らない世代は拒否する', () async {
+  test('署名鍵の世代交代：複数世代を受け入れ、失効した世代と知らない世代は拒否する', () async {
     expect(await accept('update_gen1_seq5'), isA<ManifestAccepted>());
     expect(((await accept('update_gen1_seq5', revoked: {1})) as ManifestRejected).reason, 'revoked_key');
     expect(await accept('update_gen2_seq5', revoked: {1}), isA<ManifestAccepted>());
     expect(((await accept('update_gen3_seq6')) as ManifestRejected).reason, 'unknown_key');
-    // Hub が知らせる失効は加えるだけで、新しい鍵は増やさない
+    // Hub が知らせる失効は加えるだけで、新しい公開鍵は増やさない
     final k = TrustedKeys({2: pub[2]!}).withRevoked({2});
     expect(k.revoked, {2});
     expect(k.keys.keys, [2]);
   });
 
-  test('古い版へのすり替えは、署名付きの巻き戻し指示がない限り拒否する', () async {
+  test('古いバージョンへのすり替えは、署名付きのロールバック指示がない限り拒否する', () async {
     expect(((await accept('old_gen2_seq3', current: 5)) as ManifestRejected).reason, 'downgrade');
     expect(((await accept('old_gen2_seq3', current: 3)) as ManifestRejected).reason, 'same_version');
     final rb = await accept('rollback_gen2_seq3', current: 5);

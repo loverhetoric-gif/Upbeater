@@ -18,11 +18,11 @@ describe("GitHub 操作（MCP 経由）", () => {
     const r = await tool(t, "ship_change", { repo: REPO, branch: "feat/doc", title: "文書を追加", files: [...files, { path: "src/a.ts", delete: true }] });
     expect(r).toMatchObject({ ok: true, result: { merged: true, pr_number: 1 } });
     const main = await tree("main");
-    expect(main.files).toEqual({ "README.md": "初版\n", "docs/new.md": "新しい文書\n" });
+    expect(main.files).toEqual({ "README.md": "最初のバージョン\n", "docs/new.md": "新しい文書\n" });
     expect(main.sha).toBe(r.result.merge_commit_sha);
   });
 
-  it("個別の道具でも同じ流れを実行でき、既にあるブランチ・PR はそのまま使う", async () => {
+  it("個別のツールでも同じ流れを実行でき、既にあるブランチ・PR はそのまま使う", async () => {
     const t = await setup();
     expect(await tool(t, "create_branch", { repo: REPO, branch: "work" })).toMatchObject({ ok: true, result: { created: true } });
     expect(await tool(t, "create_branch", { repo: REPO, branch: "work", request_id: "again" })).toMatchObject({ ok: true, result: { created: false } });
@@ -57,7 +57,7 @@ describe("GitHub 操作（MCP 経由）", () => {
     expect(await tool(t, "ship_change", b)).toMatchObject({ ok: true, duplicate: true });
   });
 
-  it("途中の段階で失敗したら段階と理由を返し、同じ依頼 ID で失敗した段階から再開する", async () => {
+  it("途中のフェーズで失敗したらフェーズと理由を返し、同じ依頼 ID で失敗したフェーズから再開する", async () => {
     const t = await setup();
     await mockCall("fail", { count: 1, status: 503, path: "/pulls", method: "POST" });
     const a = { repo: REPO, branch: "feat/resume", title: "再開", files, request_id: "req-resume" };

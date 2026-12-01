@@ -41,7 +41,7 @@ async function setup() {
 }
 
 describe("端末への配布", () => {
-  it("既定ブランチのジョブが成功したら版にし、署名つきのマニフェストで届け、続きから取得できる", async () => {
+  it("既定ブランチのジョブが成功したらバージョンにし、署名つきのマニフェストで届け、続きから取得できる", async () => {
     const { repoId, t } = await setup();
     await pushAndRun("a", { ".upbeater/ci.yml": WF });
     const data = await build(t, "APK の中身 1");
@@ -61,7 +61,7 @@ describe("端末への配布", () => {
     expect(part.status).toBe(206);
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(data.slice(4));
     expect((await SELF.fetch(body.url.replace(/t=[^&]+/, "t=bad"))).status).toBe(403);
-    // 入れ終えた版より新しい版が無ければ何もしない
+    // 入れ終えたバージョンより新しいバージョンが無ければ何もしない
     expect((await call(d, "/v1/devices/check", { app_id: repoId, current_seq: 1 })).body.update).toBe(false);
   });
 
@@ -78,14 +78,14 @@ describe("端末への配布", () => {
     expect(st).toEqual(["discarded", "discarded"]);
   });
 
-  it("途中の版は飛ばして最新を届け、同じ版が 2 台で失敗したら配布を止めて前の版に戻す", async () => {
+  it("途中のバージョンは飛ばして最新を届け、同じバージョンが 2 台で失敗したら配布を止めて前のバージョンに戻す", async () => {
     const { repoId, t } = await setup();
     await pushAndRun("a", { ".upbeater/ci.yml": WF });
-    await build(t, "版 1");
+    await build(t, "バージョン 1");
     await pushAndRun("b", { ".upbeater/ci.yml": WF });
-    await build(t, "版 2");
+    await build(t, "バージョン 2");
     await pushAndRun("c", { ".upbeater/ci.yml": WF });
-    await build(t, "版 3");
+    await build(t, "バージョン 3");
     const d1 = await device("a");
     const d2 = await device("b");
     expect((await call(d1, "/v1/devices/check", { app_id: repoId, current_seq: 0 })).body.latest_seq).toBe(3);
@@ -99,22 +99,22 @@ describe("端末への配布", () => {
     expect((v as any).body.seq).toBe(2);
   });
 
-  it("一時停止・巻き戻し・段階配信（先行する 1 台で入れ終えてから残り全台）", async () => {
+  it("一時停止・ロールバック・段階的ロールアウト（先行する 1 台で入れ終えてから残り全台）", async () => {
     const { repoId, t } = await setup();
     await pushAndRun("a", { ".upbeater/ci.yml": WF });
-    await build(t, "版 1");
+    await build(t, "バージョン 1");
     await pushAndRun("b", { ".upbeater/ci.yml": WF });
-    await build(t, "版 2");
+    await build(t, "バージョン 2");
     const first = await device("first");
     const second = await device("second");
     const now = Date.now();
     await env.DB.prepare("INSERT INTO dist_settings (owner_id, repo_id, platform, paused, updated_at) VALUES (?, ?, 'android', 1, ?)").bind(OWNER, repoId, now).run();
     expect((await call(first, "/v1/devices/check", { app_id: repoId, current_seq: 1 })).body).toMatchObject({ update: false, paused: true });
-    // 巻き戻し：新しい版を入れた端末にも、署名つきの巻き戻しの指示を出す
+    // ロールバック：新しいバージョンを入れた端末にも、署名つきのロールバックの指示を出す
     await env.DB.prepare("UPDATE dist_settings SET paused = 0, pinned_seq = 1").run();
     const rb = await call(first, "/v1/devices/check", { app_id: repoId, current_seq: 2 });
     expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(rb.body.manifest.payload.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))))).toMatchObject({ seq: 1, rollback: { to_seq: 1 } });
-    // 段階配信
+    // 段階的ロールアウト
     await env.DB.prepare("UPDATE dist_settings SET pinned_seq = NULL, staged = 1").run();
     expect((await call(second, "/v1/devices/check", { app_id: repoId, current_seq: 1 })).body).toMatchObject({ update: false, staged: true });
     expect((await call(first, "/v1/devices/check", { app_id: repoId, current_seq: 1 })).body.update).toBe(true);

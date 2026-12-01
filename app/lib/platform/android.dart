@@ -17,8 +17,8 @@ class AndroidInstaller implements Installer {
   @override
   String get os => 'android';
 
-  /// Android は版（versionCode）を下げられないため、ひとつ前の版への入れ直しはできない。
-  /// 導入の失敗は OS が元の版のまま残すので、端末は壊れない
+  /// Android はバージョン（versionCode）を下げられないため、ひとつ前のバージョンへの入れ直しはできない。
+  /// 導入の失敗は OS が元のバージョンのまま残すので、端末は壊れない
   @override
   bool get canRestore => false;
 
@@ -55,13 +55,13 @@ class AndroidInstaller implements Installer {
       // 同じ署名鍵でなければ導入しない（利用者データを守るため。OS も拒否する）
       final a = Set<String>.from(apk['signers'] as List);
       final b = Set<String>.from(installed['signers'] as List);
-      if (a.intersection(b).isEmpty) return const InstallResult.failed('署名鍵が導入済みの版と異なるため、導入しません');
+      if (a.intersection(b).isEmpty) return const InstallResult.failed('署名鍵が導入済みのバージョンと異なるため、導入しません');
       // この成果物そのものがすでに入っている：導入済みとして扱う
       // （Upbeater 自身の更新でアプリが入れ替え中に終了した後や、最初の 1 回を Mac から入れた後）
       final current = await _ch.invokeMethod<String>('installedSha256', {'package': pkg});
       if (current != null && current.toLowerCase() == body.sha256.toLowerCase()) return const InstallResult.ok('すでに導入済みです');
       if ((installed['versionCode'] as num) >= (apk['versionCode'] as num)) {
-        return InstallResult.failed('versionCode が上がっていません（導入済み ${installed['versionCode']}、新しい版 ${apk['versionCode']}）');
+        return InstallResult.failed('versionCode が上がっていません（導入済み ${installed['versionCode']}、新しいバージョン ${apk['versionCode']}）');
       }
     }
     final r = await _info('install', {'path': artifact.path});
@@ -80,7 +80,7 @@ class AndroidInstaller implements Installer {
   }
 
   @override
-  Future<InstallResult> restore(File artifact, Map<String, dynamic> install) async => const InstallResult.failed('Android では前の版に戻せません');
+  Future<InstallResult> restore(File artifact, Map<String, dynamic> install) async => const InstallResult.failed('Android では前のバージョンに戻せません');
 }
 
 class AndroidDiskSpace implements DiskSpace {

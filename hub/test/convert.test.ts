@@ -87,7 +87,7 @@ describe("移行ツール（Actions → Upbeater）", () => {
     expect(p.ok).toBe(true);
   });
 
-  it("合図を変換する（workflow_dispatch → manual、paths-ignore → ! の型、cron）", () => {
+  it("イベントを変換する（workflow_dispatch → manual、paths-ignore → ! の型、cron）", () => {
     expect(w.on.push).toEqual({ branches: ["main"], paths: ["**", "!**.md", "!docs/**", "!.upbeater/build.yml"] });
     expect(w.on.manual).toEqual({ inputs: { level: { description: "強さ", default: "low" } } });
     expect(w.on.schedule).toEqual(["0 3 * * *"]);
@@ -127,18 +127,18 @@ describe("移行ツール（Actions → Upbeater）", () => {
     ]);
   });
 
-  it("変換できない部品・式は行番号つきで報告し、その手順は失敗させる（黙って抜け落ちない）", () => {
+  it("変換できないアクション・式は行番号つきで報告し、その手順は失敗させる（黙って抜け落ちない）", () => {
     expect(errors).toEqual([
-      expect.stringMatching(/^68 部品「some\/unknown-action@v1」/),
+      expect.stringMatching(/^68 アクション「some\/unknown-action@v1」/),
       expect.stringMatching(/^69 式の関数 toJSON\(\)/),
       expect.stringMatching(/^69 式の「github\.event」/),
     ]);
     const fail = w.jobs.release.steps[3];
-    expect(fail.run).toMatch(/移行ツール：部品「some\/unknown-action@v1」は変換できません/);
+    expect(fail.run).toMatch(/移行ツール：アクション「some\/unknown-action@v1」は変換できません/);
     expect(fail.run).toMatch(/exit 1$/);
   });
 
-  it("注意：Linux 用の台本を macOS で動かす時の書き方の違い・permissions・cache", () => {
+  it("注意：Linux 用のスクリプトを macOS で動かす時の書き方の違い・permissions・cache", () => {
     expect(warnings).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/sed -i/),
@@ -157,7 +157,7 @@ describe("移行ツール（Actions → Upbeater）", () => {
     expect(bad.notes[0]).toMatchObject({ level: "error", line: expect.any(Number) });
   });
 
-  it("使えない合図・再利用のワークフロー・Windows は「変換できません」", () => {
+  it("使えないイベント・再利用のワークフロー・Windows は「変換できません」", () => {
     const x = convertWorkflow(
       ".github/workflows/x.yml",
       `on: [push, release]
@@ -170,7 +170,7 @@ jobs:
     );
     const msgs = x.notes.filter((n) => n.level === "error").map((n) => n.message);
     expect(msgs).toEqual(
-      expect.arrayContaining([expect.stringMatching(/合図「release」/), expect.stringMatching(/再利用のワークフロー/), expect.stringMatching(/Windows/), expect.stringMatching(/shell「pwsh」/)]),
+      expect.arrayContaining([expect.stringMatching(/イベント「release」/), expect.stringMatching(/再利用のワークフロー/), expect.stringMatching(/Windows/), expect.stringMatching(/shell「pwsh」/)]),
     );
     expect(parse(x.text).jobs.a.steps[0].run).toMatch(/exit 1/);
   });

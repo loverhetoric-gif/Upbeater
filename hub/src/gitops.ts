@@ -1,10 +1,10 @@
 /**
  * GitHub 操作（ブランチ作成 → コミット → PR → マージ）
- * - 各段階は冪等。途中結果を github_requests に保存し、失敗した段階から再開する
+ * - 各フェーズは冪等。途中結果を github_requests に保存し、失敗したフェーズから再開する
  * - 依頼 ID で重複を検知し、完了済みなら既存の結果を返す
  * - Hub に登録したリポジトリだけを操作する。既定ブランチ（main）への直接書き込みは禁止し、PR 経由のみとする
- * - 失敗は「段階・理由・再試行の可否・人の判断の要否・具体的な内容」として返す。確認画面は介さない
- * - 作ったコミットと PR は requested_refs に記録し、Upbeater 自身の書き込みでも合図にする（利用者の依頼のため）
+ * - 失敗は「フェーズ・理由・再試行の可否・人の判断の要否・具体的な内容」として返す。確認画面は介さない
+ * - 作ったコミットと PR は requested_refs に記録し、Upbeater 自身の書き込みでもイベントとして扱う（利用者の依頼のため）
  */
 import { sha256Hex } from "./crypto";
 import type { Env } from "./env";
@@ -39,7 +39,7 @@ export interface OpSuccess {
   result: Record<string, unknown>;
   /** 同じ依頼が完了済みだったため、既存の結果を返した */
   duplicate?: boolean;
-  /** 前回失敗した段階から再開した */
+  /** 前回失敗したフェーズから再開した */
   resumed?: boolean;
 }
 export type OpResult = OpSuccess | OpFailure;
@@ -56,9 +56,9 @@ type State = Record<string, unknown>;
 
 interface Stages {
   state: State;
-  /** 段階の完了を保存する（同じ依頼の再実行ではこの段階を飛ばす） */
+  /** フェーズの完了を保存する（同じ依頼の再実行ではこのフェーズを飛ばす） */
   done(stage: string, patch: State): Promise<void>;
-  /** いま実行中の段階（失敗の報告に使う） */
+  /** いま実行中のフェーズ（失敗の報告に使う） */
   stage: string;
   /** この依頼の ID（自動マージの予約と結びつける） */
   request_id: string;
@@ -221,7 +221,7 @@ async function assertAutoMergeEnabled(ctx: OpContext, repo: RepoRef): Promise<Re
   return row;
 }
 
-/** 利用者の依頼で作ったコミット・PR を記録する（Upbeater 自身の書き込みでも合図にするため） */
+/** 利用者の依頼で作ったコミット・PR を記録する（Upbeater 自身の書き込みでもイベントとして扱うため） */
 async function markRequested(ctx: OpContext, repo: RepoRef, kind: "commit" | "pull", value: string): Promise<void> {
   await ctx.env.DB.prepare("INSERT OR IGNORE INTO requested_refs (owner_id, repo_full_name, kind, value, created_at) VALUES (?, ?, ?, ?, ?)")
     .bind(ctx.owner_id, `${repo.owner}/${repo.name}`, kind, value, (ctx.now ?? Date.now)())
@@ -234,7 +234,7 @@ function toBase64Utf8(text: string): string {
   return btoa(s);
 }
 
-// ───────── 各段階（冪等） ─────────
+// ───────── 各フェーズ（冪等） ─────────
 
 async function stageBranch(ctx: OpContext, r: Stages, repo: RepoRef, branch: string, from?: string): Promise<void> {
   if (r.state.branch_ready) return;
@@ -270,7 +270,7 @@ async function stageCommit(ctx: OpContext, r: Stages, repo: RepoRef, branch: str
       }
       const tree = await ctx.gh.createTree(repo, baseTree, entries);
       const commit = await ctx.gh.createCommit(repo, message, tree, [head]);
-      // ブランチを進める前に記録する（push の合図より先に記録が済んでいるように）
+      // ブランチを進める前に記録する（push のイベントより先に記録が済んでいるように）
       await markRequested(ctx, repo, "commit", commit);
       await r.done("commit_created", { commit_sha: commit, commit_parent: head });
     }
@@ -309,7 +309,7 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
   const sleep = ctx.sleep ?? ((ms: number) => new Promise((res) => setTimeout(res, ms)));
   // GitHub に短い間隔で問い合わせ続けない（2026-11 に自動の連続アクセスでアカウントが止められた）。5 秒・10 秒…と間をあける
   const poll = Number(ctx.env.GITHUB_POLL_MS ?? "5000") || 5000;
-  // マージの push を合図にできるように、先に PR を記録する
+  // マージの push をイベントとして扱えるように、先に PR を記録する
   await markRequested(ctx, repo, "pull", String(n));
   let updatedOnce = false;
 
@@ -459,7 +459,7 @@ export interface ShipInput {
   request_id?: string;
 }
 
-/** ブランチ作成 → コミット → PR → マージを一続きで行う。失敗しても同じ依頼 ID で再実行すれば、失敗した段階から続ける */
+/** ブランチ作成 → コミット → PR → マージを一続きで行う。失敗しても同じ依頼 ID で再実行すれば、失敗したフェーズから続ける */
 export async function shipChangeOp(ctx: OpContext, a: ShipInput, tool = "ship_change"): Promise<OpResult> {
   const input = { ...a, repo: a.repo.toLowerCase(), request_id: undefined };
   return runRequest(ctx, tool, a.request_id, input, async (r) => {

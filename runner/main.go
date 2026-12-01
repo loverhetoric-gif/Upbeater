@@ -85,7 +85,7 @@ func cmdRegister(args []string) error {
 	labels := fs.String("labels", strings.Join(config.DefaultLabels(), ","), "ラベル（, 区切り）")
 	isolation := fs.String("isolation", "auto", "作業場所の隔離（auto・container・dir）")
 	image := fs.String("image", config.DefaultImage, "コンテナのイメージ")
-	engine := fs.String("engine", "", "コンテナの道具（docker・podman。空なら自動）")
+	engine := fs.String("engine", "", "コンテナエンジン（docker・podman。空なら自動）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

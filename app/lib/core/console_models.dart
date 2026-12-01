@@ -1,4 +1,4 @@
-/// 管理画面が使う Hub の道具の返り値のモデル。フィールドは hub/src/tools.ts の実装に合わせる。
+/// 管理画面が使う Hub のツールの返り値のモデル。フィールドは hub/src/tools.ts の実装に合わせる。
 /// 時刻はすべてミリ秒（Unix epoch ms）
 library;
 
@@ -160,7 +160,7 @@ class DeviceItem {
   final String? deviceKey;
 }
 
-/// get_install_status の配布できる版
+/// get_install_status の配布できるバージョン
 class ReleaseItem {
   ReleaseItem.fromJson(Map<String, dynamic> j)
       : platform = _s(j['platform']),
@@ -220,7 +220,7 @@ class InstallStatus {
   final List<DistSetting> settings;
   final List<InstallItem> devices;
 
-  /// OS ごとの最新の ready な版
+  /// OS ごとの最新の ready なバージョン
   ReleaseItem? latestReady(String platform) {
     for (final r in releases) {
       if (r.platform == platform && r.status == 'ready') return r;
@@ -262,7 +262,7 @@ class OperationItem {
   final bool retryable;
   final bool needsHuman;
 
-  /// 詳細（ワークフロー名・版・ビルド番号など。Hub が JSON で持つ）
+  /// 詳細（ワークフロー名・バージョン・ビルド番号など。Hub が JSON で持つ）
   final Map<String, dynamic> detail;
   final DateTime? createdAt;
 }

@@ -1,5 +1,5 @@
 /**
- * Runner 用 API（Runner から Hub へ取りに来る方式。受け口を外部に開けない）
+ * Runner 用 API（Runner から Hub へ取りに来る方式。エンドポイントを外部に開けない）
  * - POST /v1/runners/register             登録コード → Runner トークン（Hub はハッシュのみ保存）
  * - POST /v1/runners/claim                ラベルに合うジョブを 1 件受け取る（同じジョブを二重に渡さない）
  * - POST /v1/runners/jobs/:id/heartbeat   心拍。取り消し・時間超過なら中断を指示する

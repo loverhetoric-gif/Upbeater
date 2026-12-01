@@ -48,7 +48,7 @@ export function isMergeMethod(v: unknown): v is MergeMethod {
   return v === "merge" || v === "squash" || v === "rebase";
 }
 
-/** マージの push を合図にできるように、PR・コミットを記録する（gitops.ts の markRequested と同じ） */
+/** マージの push をイベントとして扱えるように、PR・コミットを記録する（gitops.ts の markRequested と同じ） */
 async function markRequested(env: Env, owner_id: string, full: string, kind: "commit" | "pull", value: string, now: number): Promise<void> {
   await env.DB.prepare("INSERT OR IGNORE INTO requested_refs (owner_id, repo_full_name, kind, value, created_at) VALUES (?, ?, ?, ?, ?)").bind(owner_id, full, kind, value, now).run();
 }

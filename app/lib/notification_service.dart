@@ -26,7 +26,7 @@ const consoleRefreshTaskId = 'com.upbeater.console.refresh';
 const consoleRefreshTaskName = 'consoleRefresh';
 
 /// 通知の設定（分類ごとのオン／オフ）と透かしの保存先。
-/// 接続の控えと同じ SecretStore（OS の安全な保管場所）に寄せる
+/// 接続トークンと同じ SecretStore（OS の安全な保管場所）に寄せる
 class NotificationSettings extends ChangeNotifier {
   NotificationSettings(this.store);
 

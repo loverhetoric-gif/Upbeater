@@ -2,7 +2,7 @@
  * 移行ツール：GitHub Actions の定義（.github/workflows/*.yml）を Upbeater の定義（.upbeater/*.yml）に変換する。
  * Workers に依存しない（利用者の PC の migrate.mjs と、開発順序4の MCP の migrate_workflows で使う）。
  *
- * 報告は 2 段階：
+ * 報告は 2 フェーズ：
  *   error   … そのままでは同じ動きにならない。定義では、その手順を失敗させる run に置き換える（黙って抜け落ちない）
  *   warning … 動きは変わらないか、差が小さい
  */
@@ -35,7 +35,7 @@ export interface ConvertOptions {
 
 type J = Record<string, unknown>;
 
-/** Actions の部品 → 組み込み部品と、引き継ぐ with の名前（それ以外の with は注意として報告） */
+/** Actions のアクション → 組み込みアクションと、引き継ぐ with の名前（それ以外の with は注意として報告） */
 const COMPONENTS: Record<string, { to: string; keep: string[]; warn?: Record<string, string> }> = {
   "actions/checkout": { to: "checkout", keep: ["fetch-depth", "path"] },
   "actions/setup-node": { to: "setup-node", keep: ["node-version"], warn: { cache: "setup-node の cache は使いません（毎回取得します）", "cache-dependency-path": "" } },
@@ -57,7 +57,7 @@ class Converter {
   notes: ConvertNote[] = [];
   private readonly lc = new LineCounter();
   private doc!: ReturnType<typeof parseDocument>;
-  /** 部品の行（同じ行への同じ報告を重ねない） */
+  /** モジュールの行（同じ行への同じ報告を重ねない） */
   private seen = new Set<string>();
 
   constructor(
@@ -215,11 +215,11 @@ class Converter {
         }
         case "delete": {
           on.delete = {};
-          this.note(node, "warning", "delete はブランチの削除だけを合図にします（タグの削除では動きません）");
+          this.note(node, "warning", "delete はブランチの削除だけをイベントとして扱います（タグの削除では動きません）");
           break;
         }
         default:
-          this.note(node, "error", `合図「${name}」は Upbeater にありません（使えるもの：push・pull_request・workflow_dispatch・schedule・delete）`);
+          this.note(node, "error", `イベント「${name}」は Upbeater にありません（使えるもの：push・pull_request・workflow_dispatch・schedule・delete）`);
       }
     };
     if (isScalar(n)) add(String(n.value), n, null);
@@ -324,7 +324,7 @@ class Converter {
     return order(out, ["name", "runs-on", "needs", "if", "timeout", "concurrency", "matrix", "secrets", "rerun", "env", "steps"]);
   }
 
-  /** Linux 用の台本を macOS で動かす時に、書き方が違うコマンドを知らせる */
+  /** Linux 用のスクリプトを macOS で動かす時に、書き方が違うコマンドを知らせる */
   private linuxOnMac(stepsNode: Node, id: string): void {
     const rules: [RegExp, string][] = [
       [/\bsed\s+(-[A-Za-z]*\s+)*-i\s+(?!['"]?\.)/, "sed -i（macOS では -i の後に拡張子が要ります。どちらでも動く書き方：sed -i.bak … && rm ….bak）"],
@@ -448,8 +448,8 @@ class Converter {
     const base = uses.split("@")[0]!.toLowerCase();
     const comp = COMPONENTS[base];
     if (!comp) {
-      this.note(usesNode, "error", `部品「${uses}」は Upbeater にありません。同じことをする run の手順に書き換えてください`);
-      return [this.failStep(`部品「${uses}」は変換できません`, out)];
+      this.note(usesNode, "error", `アクション「${uses}」は Upbeater にありません。同じことをする run の手順に書き換えてください`);
+      return [this.failStep(`アクション「${uses}」は変換できません`, out)];
     }
     const withNode = get(n, "with");
     const w: J = {};
@@ -527,7 +527,7 @@ class Converter {
     const parts = text.split(/('(?:[^']|'')*')/);
     for (let i = 0; i < parts.length; i++) {
       if (i % 2 === 1) {
-        // 文字列：event と比べている時は、Actions の合図の名前を Upbeater の名前にする
+        // 文字列：event と比べている時は、Actions のイベントの名前を Upbeater の名前にする
         const lit = parts[i]!.slice(1, -1);
         if (mentionsEvent && lit in EVENT_NAMES) parts[i] = `'${EVENT_NAMES[lit]}'`;
         continue;

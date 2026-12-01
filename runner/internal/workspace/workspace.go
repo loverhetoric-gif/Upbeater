@@ -4,7 +4,7 @@
 //   - container：コンテナ（Linux の既定）。作業場所のディレクトリを同じパスでコンテナに入れ、手順はコンテナの中で実行する。
 //     終わったらコンテナごと消す
 //
-// 作業場所の構成：<root>/work（リポジトリ）・<root>/tmp（一時ファイル・手順の台本）・<root>/home（コンテナの HOME）
+// 作業場所の構成：<root>/work（リポジトリ）・<root>/tmp（一時ファイル・手順のスクリプト）・<root>/home（コンテナの HOME）
 package workspace
 
 import (
@@ -35,7 +35,7 @@ type Manager struct {
 }
 
 // Resolve は設定の隔離の方式（auto・dir・container）を実際の方式に決める。
-// auto は Linux でコンテナの道具が使えればコンテナ、それ以外は一時ディレクトリ。理由も返す。
+// auto は Linux でコンテナエンジンが使えればコンテナ、それ以外は一時ディレクトリ。理由も返す。
 func Resolve(isolation, engine string) (mode, eng, note string) {
 	if isolation == "dir" {
 		return "dir", "", "作業場所：専用の一時ディレクトリ"
@@ -127,7 +127,7 @@ func (m *Manager) Create(ctx context.Context, jobID string, attempt int, marker 
 	if m.Mode == "container" {
 		if m.Engine == "" {
 			_ = os.RemoveAll(root)
-			return nil, fmt.Errorf("コンテナの道具（docker・podman）が見つかりません")
+			return nil, fmt.Errorf("コンテナエンジン（docker・podman）が見つかりません")
 		}
 		name := "upbeater-" + shortID(jobID) + "-" + randHex(4)
 		args := []string{"run", "-d", "--name", name,
@@ -159,7 +159,7 @@ func shortID(id string) string {
 
 const launcher = `if command -v bash >/dev/null 2>&1; then exec bash --noprofile --norc -eo pipefail "$0"; else exec sh -e "$0"; fi`
 
-// Command は台本 script を作業場所で実行するコマンドを作る。env は手順の環境変数（秘密情報を含む）。
+// Command はスクリプト script を作業場所で実行するコマンドを作る。env は手順の環境変数（秘密情報を含む）。
 // 秘密情報をコマンドの引数に載せないよう、値は常に環境変数で渡す。
 func (w *Workspace) Command(script, dir string, env map[string]string) *exec.Cmd {
 	keys := make([]string, 0, len(env))

@@ -68,7 +68,7 @@ function validRedirect(uri: string): boolean {
     const u = new URL(uri);
     if (u.hash) return false;
     if (u.protocol === "https:") return true;
-    // ローカルの道具（MCP Inspector など）のみ http を許す
+    // ローカルのツール（MCP Inspector など）のみ http を許す
     return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]");
   } catch {
     return false;

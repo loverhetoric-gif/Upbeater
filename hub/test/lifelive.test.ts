@@ -25,7 +25,7 @@ describe("LIFElive への受け渡し", () => {
     expect(got[0]!.headers).toMatchObject({ "x-github-event": "push", "x-github-delivery": "d-push", "x-hub-signature-256": "sha256=abc" });
   });
 
-  it("送り先が無い・扱わない合図は渡さない。失敗しても止まらない", async () => {
+  it("送り先が無い・扱わないイベントは渡さない。失敗しても止まらない", async () => {
     const { got, fetcher } = recorder(500);
     expect(await forwardToLifelive({ ...env, LIFELIVE_EVENTS_URL: "", LIFELIVE_API: fetcher }, "push", "d", raw, "s")).toBe(false);
     const e = { ...env, LIFELIVE_EVENTS_URL: "https://lifelive.test/github-events", LIFELIVE_API: fetcher };

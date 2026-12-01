@@ -136,7 +136,7 @@ switch (cmd) {
     const res = await fetch(url, { method: "POST", headers: { authorization: `Bearer ${r.token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     const tools = res.ok ? ((await res.json()).result?.tools ?? []).length : 0;
     if (!tools) fail(`登録しましたが、Hub の MCP に接続できません（${res.status}）`);
-    console.log(`Claude Code に Upbeater の MCP を登録しました（道具 ${tools} 個）。新しい会話から使えます`);
+    console.log(`Claude Code に Upbeater の MCP を登録しました（ツール ${tools} 個）。新しい会話から使えます`);
     break;
   }
   default:

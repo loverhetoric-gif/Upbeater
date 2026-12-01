@@ -1,5 +1,5 @@
 /**
- * MCP の道具（ツール）。すべて呼び出した利用者（owner_id）のデータだけを扱う
+ * MCP のツール（ツール）。すべて呼び出した利用者（owner_id）のデータだけを扱う
  */
 import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type EventOutcome } from "./coordinator";
@@ -61,7 +61,7 @@ export function validate(schema: Schema, v: unknown, path = "引数"): unknown {
   }
 }
 
-// ───────── 道具の定義 ─────────
+// ───────── ツールの定義 ─────────
 
 export type ToolResult = { ok: boolean; [k: string]: unknown } | OpResult;
 
@@ -86,7 +86,7 @@ const str = (description: string, maxLength = 200): Schema => ({ type: "string",
 const int = (description: string, minimum = 0, maximum?: number): Schema => ({ type: "integer", description, minimum, ...(maximum !== undefined ? { maximum } : {}) });
 const repoArg = str("リポジトリ（owner/name）");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const requestId: Schema = { type: "string", description: "依頼 ID（任意）。同じ ID で再実行すると、完了済みなら結果を返し、失敗していればその段階から続ける", maxLength: 100 };
+const requestId: Schema = { type: "string", description: "依頼 ID（任意）。同じ ID で再実行すると、完了済みなら結果を返し、失敗していればそのフェーズから続ける", maxLength: 100 };
 const fileSchema: Schema = {
   type: "array",
   description: "書き込む・削除するファイル",
@@ -215,10 +215,10 @@ export const TOOLS: Tool[] = [
   {
     name: "register_repo",
     title: "リポジトリの登録",
-    description: "リポジトリを Upbeater に登録する。GitHub App が入っているかを確かめ、既定ブランチを GitHub から読み、その定義（.upbeater/*.yml）と定期実行を取り込む（実行は作らない）。登録済みなら定義を読み直す（リポジトリ名の変更後などの復旧用）。登録すると、更新の合図で .upbeater/*.yml が実行され、GitHub 操作もできるようになる",
+    description: "リポジトリを Upbeater に登録する。GitHub App が入っているかを確かめ、既定ブランチを GitHub から読み、その定義（.upbeater/*.yml）と定期実行を取り込む（実行は作らない）。登録済みなら定義を読み直す（リポジトリ名の変更後などの復旧用）。登録すると、更新のイベントで .upbeater/*.yml が実行され、GitHub 操作もできるようになる",
     inputSchema: {
       type: "object",
-      properties: { repo: repoArg, trigger_on_own_commits: { type: "boolean", description: "Upbeater 自身のコミットも合図にする（既定は false。無限の連鎖に注意）" } },
+      properties: { repo: repoArg, trigger_on_own_commits: { type: "boolean", description: "Upbeater 自身のコミットもイベントとして扱う（既定は false。無限の連鎖に注意）" } },
       required: ["repo"],
     },
     annotations: { idempotentHint: true },
@@ -248,13 +248,13 @@ export const TOOLS: Tool[] = [
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id, kind: "repo", stage: "register", status: "ok", detail: { repo: full } });
       const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(id).first<RepoRow>();
       const sync = row ? await syncDefinitions(ctx, row) : { synced: false as const };
-      return { ok: true, repo: full, default_branch: def, ...sync, note: "既定ブランチの定義と定期実行を読み込みました（実行は作りません）。以後は更新の合図で実行されます" };
+      return { ok: true, repo: full, default_branch: def, ...sync, note: "既定ブランチの定義と定期実行を読み込みました（実行は作りません）。以後は更新のイベントで実行されます" };
     },
   },
   {
     name: "pause",
     title: "一時停止・再開",
-    description: "リポジトリの合図（push・PR・定期実行）での実行を止める／再開する。手動実行は止めない。再開すると、既定ブランチの最新に照合で追いつく",
+    description: "リポジトリのイベント（push・PR・定期実行）での実行を止める／再開する。手動実行は止めない。再開すると、既定ブランチの最新に照合で追いつく",
     inputSchema: { type: "object", properties: { repo: repoArg, paused: { type: "boolean", description: "true で停止、false で再開（既定は true）" } }, required: ["repo"] },
     annotations: { idempotentHint: true },
     async run(ctx, a) {
@@ -455,7 +455,7 @@ export const TOOLS: Tool[] = [
   {
     name: "list_operations",
     title: "操作の記録",
-    description: "すべての操作の段階・結果・理由（新しい順）。needs_human_only で人の判断が要る失敗だけに絞れる",
+    description: "すべての操作のフェーズ・結果・理由（新しい順）。needs_human_only で人の判断が要る失敗だけに絞れる",
     inputSchema: {
       type: "object",
       properties: { repo: repoArg, needs_human_only: { type: "boolean", description: "人の判断が要る失敗だけ" }, kind: str("種類（event・run・job・github・repo など）", 40), limit: int("件数（既定 30、最大 200）", 1, 200) },
@@ -592,7 +592,7 @@ export const TOOLS: Tool[] = [
   {
     name: "get_install_status",
     title: "配布の状況",
-    description: "OS ごとの配布できる最新の版・止めた版・巻き戻しの固定・一時停止と、端末ごとのいまの版と最後の結果",
+    description: "OS ごとの配布できる最新のバージョン・止めたバージョン・ロールバックの固定・一時停止と、端末ごとのいまのバージョンと最後の結果",
     inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
     annotations: { readOnlyHint: true },
     async run(ctx, a) {
@@ -630,15 +630,15 @@ export const TOOLS: Tool[] = [
   {
     name: "push_update",
     title: "配布の再開",
-    description: "OS の配布を最新の版で再開する：巻き戻しの固定と一時停止を外す。seq を指定すると、失敗で止めた版をもう一度配れるようにする。端末は次の照合（起動時・復帰時・15 分ごと）で受け取る",
-    inputSchema: { type: "object", properties: { repo: repoArg, platform: { type: "string", enum: ["android", "ios", "macos", "linux"], description: "OS" }, seq: int("止めた版を配り直す時の通番", 1) }, required: ["repo", "platform"] },
+    description: "OS の配布を最新のバージョンで再開する：ロールバックの固定と一時停止を外す。seq を指定すると、失敗で止めたバージョンをもう一度配れるようにする。端末は次の照合（起動時・復帰時・15 分ごと）で受け取る",
+    inputSchema: { type: "object", properties: { repo: repoArg, platform: { type: "string", enum: ["android", "ios", "macos", "linux"], description: "OS" }, seq: int("止めたバージョンを配り直す時の通番", 1) }, required: ["repo", "platform"] },
     async run(ctx, a) {
       const repo = await ownedRepo(ctx, a.repo as string);
       const platform = a.platform as string;
       const now = Date.now();
       if (a.seq !== undefined) {
         const r = await ctx.env.DB.prepare("UPDATE releases SET status = 'ready', updated_at = ? WHERE repo_id = ? AND platform = ? AND seq = ? AND status IN ('ready', 'halted')").bind(now, repo.id, platform, a.seq).run();
-        if ((r.meta.changes ?? 0) === 0) throw new OpError("release_not_found", `版 ${a.seq}（${platform}）はありません`);
+        if ((r.meta.changes ?? 0) === 0) throw new OpError("release_not_found", `バージョン ${a.seq}（${platform}）はありません`);
       }
       await ctx.env.DB.prepare(
         `INSERT INTO dist_settings (owner_id, repo_id, platform, paused, pinned_seq, updated_at) VALUES (?, ?, ?, 0, NULL, ?)
@@ -648,19 +648,19 @@ export const TOOLS: Tool[] = [
         .run();
       const latest = await ctx.env.DB.prepare("SELECT MAX(seq) AS seq FROM releases WHERE repo_id = ? AND platform = ? AND status = 'ready'").bind(repo.id, platform).first<{ seq: number | null }>();
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: repo.id, kind: "release", stage: "push_update", status: "ok", detail: { platform, seq: latest?.seq } });
-      return { ok: true, repo: repo.full_name, platform, latest_seq: latest?.seq ?? null, note: latest?.seq ? "端末は次の照合で最新の版を受け取ります" : "配布できる版がまだありません（distribute の手順のある実行が成功すると版ができます）" };
+      return { ok: true, repo: repo.full_name, platform, latest_seq: latest?.seq ?? null, note: latest?.seq ? "端末は次の照合で最新のバージョンを受け取ります" : "配布できるバージョンがまだありません（distribute の手順のある実行が成功するとバージョンができます）" };
     },
   },
   {
     name: "rollback",
-    title: "巻き戻し",
-    description: "OS の配布を指定の版に固定する。新しい版を入れた端末にも、署名つきの巻き戻しの指示で、その版を入れ直させる。push_update で解除する",
-    inputSchema: { type: "object", properties: { repo: repoArg, platform: { type: "string", enum: ["android", "ios", "macos", "linux"], description: "OS" }, seq: int("戻す先の版の通番", 1) }, required: ["repo", "platform", "seq"] },
+    title: "ロールバック",
+    description: "OS の配布を指定のバージョンに固定する。新しいバージョンを入れた端末にも、署名つきのロールバックの指示で、そのバージョンを入れ直させる。push_update で解除する",
+    inputSchema: { type: "object", properties: { repo: repoArg, platform: { type: "string", enum: ["android", "ios", "macos", "linux"], description: "OS" }, seq: int("戻す先のバージョンの通番", 1) }, required: ["repo", "platform", "seq"] },
     annotations: { destructiveHint: true, idempotentHint: true },
     async run(ctx, a) {
       const repo = await ownedRepo(ctx, a.repo as string);
       const ok = await ctx.env.DB.prepare("SELECT 1 FROM releases WHERE repo_id = ? AND platform = ? AND seq = ? AND status = 'ready'").bind(repo.id, a.platform, a.seq).first();
-      if (!ok) throw new OpError("release_not_found", `配布できる版 ${a.seq}（${a.platform}）はありません`);
+      if (!ok) throw new OpError("release_not_found", `配布できるバージョン ${a.seq}（${a.platform}）はありません`);
       await ctx.env.DB.prepare(
         `INSERT INTO dist_settings (owner_id, repo_id, platform, pinned_seq, updated_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (repo_id, platform) DO UPDATE SET pinned_seq = excluded.pinned_seq, updated_at = excluded.updated_at`,
@@ -675,7 +675,7 @@ export const TOOLS: Tool[] = [
     name: "set_distribution",
     title: "配布の設定",
     description:
-      "OS ごとの配布の一時停止・段階配信（先行する 1 台で入れ終えてから残り全台）・配布先の端末の指定を設定する。" +
+      "OS ごとの配布の一時停止・段階的ロールアウト（先行する 1 台で入れ終えてから残り全台）・配布先の端末の指定を設定する。" +
       "devices に端末名（list_devices の名前か id）の配列を渡すと、その端末だけに配る（同じ OS の端末だけ。空配列 [] で指定を解除して、その OS の登録端末すべてに戻す。省くと今のまま）。" +
       "指定した端末の台数が少ないときは、失敗で止める台数もその台数に下がる（1 台だけなら、その 1 台の失敗で止まる）",
     inputSchema: {
@@ -684,7 +684,7 @@ export const TOOLS: Tool[] = [
         repo: repoArg,
         platform: { type: "string", enum: ["android", "ios", "macos", "linux"], description: "OS" },
         paused: { type: "boolean", description: "配布を止める" },
-        staged: { type: "boolean", description: "段階配信にする" },
+        staged: { type: "boolean", description: "段階的ロールアウトにする" },
         canary_device: str("先行する端末の名前（省くと、その OS で最初に登録した端末。配布先の指定があれば、その中で最初に登録した端末）。配布先の指定の中から選ぶ", 100),
         devices: { type: "array", items: { type: "string", maxLength: 100 }, maxItems: 100, description: "配布先の端末の名前（または id）の配列。[] で解除" },
       },
@@ -742,12 +742,12 @@ export const TOOLS: Tool[] = [
   {
     name: "list_devices",
     title: "端末の一覧",
-    description: "登録した端末（id・名前・OS・最後の照合・端末の鍵の指紋）。set_distribution の devices には、この名前（同じ名前が複数あるときは id）を渡す",
+    description: "登録した端末（id・名前・OS・最後の照合・端末の公開鍵の指紋）。set_distribution の devices には、この名前（同じ名前が複数あるときは id）を渡す",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
     async run(ctx) {
       const r = await ctx.env.DB.prepare("SELECT id, name, os, created_at, last_seen_at, pub FROM devices WHERE owner_id = ? ORDER BY name, created_at").bind(ctx.owner_id).all<{ pub: string | null } & Record<string, unknown>>();
-      // 端末の鍵は公開鍵なので出してよいが、長いので SHA-256 の先頭 16 字（指紋）で見せる。鍵を登録していない端末は null
+      // 端末の公開鍵は公開してよい値なので出してよいが、長いので SHA-256 の先頭 16 字（指紋）で見せる。公開鍵を登録していない端末は null
       const devices = await Promise.all(r.results.map(async ({ pub, ...d }) => ({ ...d, device_key: pub ? (await sha256Hex(pub)).slice(0, 16) : null })));
       return { ok: true, devices };
     },
@@ -834,7 +834,7 @@ export const TOOLS: Tool[] = [
     name: "ship_change",
     title: "変更を一続きで反映",
     description:
-      "ブランチ作成 → コミット → PR → マージを一続きで行う。失敗した場合は段階・理由・再試行の可否を返し、同じ request_id で呼び直すと失敗した段階から続ける。マージ後は .upbeater の定義に従って自動処理が始まる。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
+      "ブランチ作成 → コミット → PR → マージを一続きで行う。失敗した場合はフェーズ・理由・再試行の可否を返し、同じ request_id で呼び直すと失敗したフェーズから続ける。マージ後は .upbeater の定義に従って自動処理が始まる。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -890,7 +890,7 @@ export const TOOLS: Tool[] = [
   {
     name: "get_request",
     title: "GitHub 操作の状況",
-    description: "依頼 ID の GitHub 操作の状況（実行中・成功・失敗、最後の段階、結果または失敗の理由）",
+    description: "依頼 ID の GitHub 操作の状況（実行中・成功・失敗、最後のフェーズ、結果または失敗の理由）",
     inputSchema: { type: "object", properties: { request_id: str("依頼 ID", 100) }, required: ["request_id"] },
     annotations: { readOnlyHint: true },
     async run(ctx, a) {
@@ -919,10 +919,10 @@ export const TOOLS: Tool[] = [
   },
 ];
 
-/** 道具を実行する。失敗は例外にせず、段階・理由・再試行の可否として返す */
+/** ツールを実行する。失敗は例外にせず、フェーズ・理由・再試行の可否として返す */
 export async function callTool(ctx: ToolContext, name: string, rawArgs: unknown): Promise<ToolResult> {
   const tool = TOOLS.find((t) => t.name === name);
-  if (!tool) throw new InvalidParams(`道具「${name}」はありません`);
+  if (!tool) throw new InvalidParams(`ツール「${name}」はありません`);
   const args = validate(tool.inputSchema, rawArgs) as Record<string, unknown>;
   try {
     return await tool.run(ctx, args);
@@ -930,7 +930,7 @@ export async function callTool(ctx: ToolContext, name: string, rawArgs: unknown)
     if (e instanceof OpError) return { ok: false, stage: name, code: e.code, reason: e.message, retryable: e.opts.retryable ?? false, needs_human: e.opts.needsHuman ?? false, ...(e.opts.details ? { details: e.opts.details } : {}) };
     if (e instanceof GitHubError) return { ok: false, stage: name, code: "github_error", reason: e.message, retryable: e.retryable, needs_human: e.needsHuman };
     if (e instanceof HttpError) return { ok: false, stage: name, code: e.code, reason: e.message, retryable: false, needs_human: false };
-    console.error("道具の実行に失敗", name);
+    console.error("ツールの実行に失敗", name);
     return { ok: false, stage: name, code: "internal_error", reason: "一時的な内部エラー", retryable: true, needs_human: false };
   }
 }

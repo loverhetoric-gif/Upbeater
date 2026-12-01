@@ -39,7 +39,7 @@ const ops = async () => (await env.DB.prepare("SELECT stage, status, needs_human
 const mergedFiles = async () => (await mockCall("tree", { repo: REPO, branch: "main" })).files as Record<string, string>;
 const prMerged = async () => (await mockCall("pulls", { repo: REPO }))[0].merged as boolean;
 
-/** 予約つきで PR を作り、PR の合図で検査（run）を起こす */
+/** 予約つきで PR を作り、PR のイベントで検査（run）を起こす */
 async function reserve(t: string, extra: Record<string, unknown> = {}) {
   const r = await tool(t, "ship_change", { repo: REPO, branch: "feat/x", title: "追加", files: files(), auto_merge: true, request_id: "rq-1", ...extra });
   expect(r.ok, JSON.stringify(r)).toBe(true);

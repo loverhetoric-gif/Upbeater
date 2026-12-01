@@ -5,8 +5,8 @@ import '../core/notification_logic.dart';
 import '../notification_service.dart';
 
 /// 管理の設定：Hub の URL と接続コード（一回限り・15 分）。
-/// コードは Claude（MCP の道具 create_console_code）か管理 API で発行する。
-/// 引き換えで得た接続の控えは端末の安全な保管場所に保存され、画面には出ない。
+/// コードは Claude（MCP のツール create_console_code）か管理 API で発行する。
+/// 引き換えで得た接続トークンは端末の安全な保管場所に保存され、画面には出ない。
 /// 通知の設定（分類ごとのオン／オフ、テスト通知）もここに置く
 class ConsoleSettingsScreen extends StatefulWidget {
   const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink});
@@ -176,7 +176,7 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
       ),
       SwitchListTile(
         title: const Text('配布の完了'),
-        subtitle: const Text('新しい版の用意・端末への導入・TestFlight 送信'),
+        subtitle: const Text('新しいバージョンの用意・端末への導入・TestFlight 送信'),
         value: _notifications.distribution,
         onChanged: (v) async {
           await _notifications.setCategory(NotifyCategory.distribution, v);

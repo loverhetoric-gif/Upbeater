@@ -36,7 +36,7 @@ async function seed(now: number) {
   const runIns = "INSERT INTO runs (id, owner_id, repo_id, number, workflow_file, workflow_name, event, sha, status, conclusion, created_at, updated_at) VALUES (?, 'o1', 'r1', ?, 'w.yml', 'w', 'push', 's', 'completed', ?, 1, ?)";
   for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(runIns).bind(`old${i}`, 100 + i, "failure", now - 10 * DAY - i));
   for (let i = 0; i < 2; i++) st.push(env.DB.prepare(runIns).bind(`new${i}`, 5000 + i, "failure", now - i));
-  // 成功した実行が大量にある状態（見張りの位置より後の分）と、古い失敗のジョブ・要対応の操作
+  // 成功した実行が大量にある状態（走査位置より後の分）と、古い失敗のジョブ・要対応の操作
   for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(runIns).bind(`ok${i}`, 9000 + i, "success", now - i));
   for (let i = 0; i < 300; i++) st.push(env.DB.prepare(job.replace("'run1'", `'old${i}'`)).bind(`failed${i}`, "failed", now - i, now - i));
   for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));

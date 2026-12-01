@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * install.sh の補助（JSON の読み取りと版の比較）
- *   pick <os> <arch>        標準入力の go.dev の配布一覧から、最新の安定版の書庫を選ぶ →「ファイル名 SHA-256」
- *   atleast <goversion> <必要な版>   例 atleast go1.25.3 1.24 → 足りていれば終了コード 0
+ * install.sh の補助（JSON の読み取りとバージョンの比較）
+ *   pick <os> <arch>        標準入力の go.dev の配布一覧から、最新の安定バージョンの書庫を選ぶ →「ファイル名 SHA-256」
+ *   atleast <goversion> <必要なバージョン>   例 atleast go1.25.3 1.24 → 足りていれば終了コード 0
  *   hub <hub-secrets.json>  Hub のアドレス
  *   code                    標準入力（admin.mjs runner-code の出力）から登録コードを取り出す
  */

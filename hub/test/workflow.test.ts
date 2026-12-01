@@ -92,7 +92,7 @@ jobs:
     expect(problems("on: push\njobs:\n  a: [\n")[0]!.message).toContain("YAML");
   });
 
-  it("if の式・cron・組み込み部品・秘密情報の名前の誤りを、その位置で知らせる", () => {
+  it("if の式・cron・組み込みアクション・秘密情報の名前の誤りを、その位置で知らせる", () => {
     const p = problems(`on:
   schedule: ["61 * * * *"]
 jobs:
@@ -106,7 +106,7 @@ jobs:
     expect(p.map((x) => x.line)).toEqual([2, 6, 7, 9]);
     expect(p[0]!.message).toContain("分 の範囲は 0〜59");
     expect(p[1]!.message).toContain("式が正しくありません");
-    expect(p[3]!.message).toContain("組み込み部品「actions/checkout@v4」はありません");
+    expect(p[3]!.message).toContain("組み込みアクション「actions/checkout@v4」はありません");
   });
 
   it("needs の循環を見つける", () => {
@@ -132,13 +132,13 @@ jobs:
   });
 });
 
-describe("matrix・式・合図・cron", () => {
+describe("matrix・式・イベント・cron", () => {
   it("matrix を展開する（exclude・include を含む）", () => {
     const c = expandMatrix({ axes: { os: ["linux", "macos"], node: [20, 22] }, exclude: [{ os: "macos", node: 20 }], include: [{ os: "linux", node: 22, experimental: true }, { os: "windows", node: 22 }] });
     expect(c.map(comboLabel)).toEqual(["os=linux, node=20", "os=linux, node=22, experimental=true", "os=macos, node=22", "os=windows, node=22"]);
   });
 
-  it("if は依存先の結果と合図の内容で評価する", () => {
+  it("if は依存先の結果とイベントの内容で評価する", () => {
     const ctx = (vars: Record<string, string>, failed = false) => ({ vars, status: { anyFailed: failed, anyCancelled: false } });
     expect(evaluateIf("event == 'push' && branch == 'main'", ctx({ event: "push", branch: "main" }))).toBe(true);
     expect(evaluateIf("${{ event == 'push' }}", ctx({ event: "pull_request" }))).toBe(false);
@@ -148,7 +148,7 @@ describe("matrix・式・合図・cron", () => {
     expect(evaluateIf("always() && startsWith(branch, 'release/')", ctx({ branch: "release/1" }, true))).toBe(true);
   });
 
-  it("合図が on に合うか（ブランチ・タグ・パス・除外）", () => {
+  it("イベントが on に合うか（ブランチ・タグ・パス・除外）", () => {
     const on = ok("on:\n  push:\n    branches: ['main', 'release/**', '!release/old']\n    paths: ['src/**']\njobs:\n  a: {runs-on: linux, steps: [{run: x}]}\n").on;
     expect(triggerMatches(on, { kind: "push", branch: "main", changedFiles: ["src/a.ts"] })).toBe(true);
     expect(triggerMatches(on, { kind: "push", branch: "main", changedFiles: ["docs/a.md"] })).toBe(false);
@@ -169,7 +169,7 @@ describe("matrix・式・合図・cron", () => {
 });
 
 describe("install-ios", () => {
-  it("iPhone へのワイヤレス導入を組み込み部品として受け付ける", async () => {
+  it("iPhone へのワイヤレス導入を組み込みアクションとして受け付ける", async () => {
     const { parseWorkflow } = await import("../src/workflow/parse");
     const r = parseWorkflow(".upbeater/ios.yml", "on: { push: {}, schedule: ['0 3 */3 * *'] }\njobs:\n  ios:\n    runs-on: macos\n    steps:\n      - uses: install-ios\n        with: { app: build/ios/iphoneos/Runner.app }\n");
     expect(r.ok).toBe(true);

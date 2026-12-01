@@ -47,7 +47,7 @@ void main() {
 
   List<String> statuses() => hub.reports.map((r) => '${r['seq']}:${r['status']}').toList();
 
-  test('長期間オフラインでも、途中の版を飛ばして最新版へ直接更新し、結果を報告する', () async {
+  test('長期間オフラインでも、途中のバージョンを飛ばして最新バージョンへ直接更新し、結果を報告する', () async {
     for (var i = 1; i <= 5; i++) {
       hub.publish('app1', i, List.filled(100 + i, i));
     }
@@ -61,7 +61,7 @@ void main() {
     expect(await up.checkAll(), {'app1': Outcome.upToDate});
   });
 
-  test('導入に失敗したら、直前の版へ自動で戻す', () async {
+  test('導入に失敗したら、直前のバージョンへ自動で戻す', () async {
     hub.publish('app1', 1, [1, 1, 1]);
     await up.checkAll();
     hub.publish('app1', 2, [2, 2, 2]);
@@ -72,7 +72,7 @@ void main() {
     expect(statuses().last, '1:rolled_back');
   });
 
-  test('入れ替え後に起動しなければ戻し、その版は二度と試さない', () async {
+  test('入れ替え後に起動しなければ戻し、そのバージョンは二度と試さない', () async {
     hub.publish('app1', 1, [1]);
     await up.checkAll();
     hub.publish('app1', 2, [2]);
@@ -85,7 +85,7 @@ void main() {
     expect(hub.downloads, downloads);
   });
 
-  test('端末には直近 2 つの版を保持し、それより古いものは消す', () async {
+  test('端末には直近 2 つのバージョンを保持し、それより古いものは消す', () async {
     for (var i = 1; i <= 3; i++) {
       hub.publish('app1', i, List.filled(10, i));
       await up.checkApp('app1');
@@ -97,7 +97,7 @@ void main() {
     expect(files.any((f) => f.startsWith('1-')), isFalse);
   });
 
-  test('SHA-256 の不一致は破棄して再取得し、繰り返す場合はその版を試さない', () async {
+  test('SHA-256 の不一致は破棄して再取得し、繰り返す場合はそのバージョンを試さない', () async {
     hub.publish('app1', 1, [9, 9, 9]);
     hub.corrupt = true;
     expect(await up.checkApp('app1'), Outcome.failed);
@@ -105,15 +105,15 @@ void main() {
     expect(await up.checkApp('app1'), Outcome.skipped);
     expect(inst.installed, isEmpty);
     expect(hub.reports.where((r) => r['stage'] == 'verifying'), hasLength(2));
-    expect(state.app('app1').currentSeq, 0); // 動いていた版のまま
+    expect(state.app('app1').currentSeq, 0); // 動いていたバージョンのまま
   });
 
-  test('古い版へのすり替えは拒否し、署名付きの巻き戻し指示なら戻す', () async {
+  test('古いバージョンへのすり替えは拒否し、署名付きのロールバック指示なら戻す', () async {
     hub.publish('app1', 1, [1]);
     hub.publish('app1', 2, [2]);
     await up.checkApp('app1');
     expect(state.app('app1').currentSeq, 2);
-    hub.pinned = 1; // Hub が巻き戻しを指示
+    hub.pinned = 1; // Hub がロールバックを指示
     expect(await up.checkApp('app1'), Outcome.installed);
     expect(state.app('app1').currentSeq, 1);
     expect(hub.reports.last['stage'], 'rollback');
@@ -160,7 +160,7 @@ void main() {
     expect(hub.reports.last['stage'], 'permission');
   });
 
-  test('Hub が止まっていても落ちず、現行版のまま。復旧後に追いつく', () async {
+  test('Hub が止まっていても落ちず、現行バージョンのまま。復旧後に追いつく', () async {
     hub.publish('app1', 1, [1]);
     await up.checkAll();
     hub.publish('app1', 2, [2]);
@@ -178,7 +178,7 @@ void main() {
     expect(await up.checkApp('app1'), Outcome.installed);
   });
 
-  test('前の版に戻せない OS（Android）では、導入の失敗で現行版をそのまま残す', () async {
+  test('前のバージョンに戻せない OS（Android）では、導入の失敗で現行バージョンをそのまま残す', () async {
     final android = FakeInstaller(restorable: false);
     final u = make(installer: android);
     hub.publish('app1', 1, [1]);

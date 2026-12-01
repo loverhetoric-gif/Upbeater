@@ -7,7 +7,7 @@ const REPO = "acme/widget";
 const CI = "on:\n  push: {}\n  manual: {}\njobs:\n  test:\n    runs-on: linux\n    steps:\n      - run: echo ok\n";
 
 describe("MCP サーバー", () => {
-  it("プロトコルの版の交渉・道具の一覧・誤りの扱い", async () => {
+  it("プロトコルのバージョンの交渉・ツールの一覧・誤りの扱い", async () => {
     const { access } = await connect();
     expect((await rpc(access, "initialize", { protocolVersion: "2025-03-26" })).body.result.protocolVersion).toBe("2025-03-26");
     const names = (await rpc(access, "tools/list")).body.result.tools.map((t: any) => t.name);
@@ -56,7 +56,7 @@ describe("MCP サーバー", () => {
     expect((await tool(me.access, "list_repos")).repos[0].paused).toBe(false);
   });
 
-  it("MCP で依頼した変更は Upbeater のコミットでも合図にし、それ以外の自分のコミットは照合でも拾わない", async () => {
+  it("MCP で依頼した変更は Upbeater のコミットでもイベントとして扱い、それ以外の自分のコミットは照合でも拾わない", async () => {
     const me = await connectWithRepo(REPO);
     await mockCall("seed", { repo: REPO, branch: "main", files: { ".upbeater/ci.yml": CI } });
     const s = await tool(me.access, "ship_change", { repo: REPO, branch: "feat/x", title: "変更", files: [{ path: "a.txt", content: "1" }] });
@@ -109,8 +109,8 @@ describe("直接登録する接続用トークン", () => {
   });
 });
 
-describe("配布の道具", () => {
-  it("登録コード・状況・巻き戻し・再開・設定", async () => {
+describe("配布のツール", () => {
+  it("登録コード・状況・ロールバック・再開・設定", async () => {
     const me = await connectWithRepo(REPO);
     const c = await tool(me.access, "create_device_code");
     expect(c.code).toBeTruthy();

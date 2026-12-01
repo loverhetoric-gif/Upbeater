@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// iOS の実機へのワイヤレス導入（組み込み部品 install-ios）。
+// iOS の実機へのワイヤレス導入（組み込みアクション install-ios）。
 // Mac とペアリング済みで、同じ Wi-Fi にいる iPhone・iPad に、Wi-Fi 越しに .app を入れる（xcrun devicectl）。
 // 署名は Xcode の Apple ID（無料でもよい）で行う。無料の Apple ID の署名は 7 日で切れるため、定期実行で入れ直す。
 
@@ -151,7 +151,7 @@ func installFailReason(out string) string {
 	case strings.Contains(out, "MIFreeProfileValidatedAppTracker"):
 		return "無料の Apple ID の署名で入れられるアプリは、1 台に 3 つまでです。すでに上限に達しています。使わないアプリを iPhone から消すと入れられます（" + strings.TrimSpace(lastLines(out, 2)) + "）"
 	case strings.Contains(out, "0xe8008012") || strings.Contains(out, "cannot be installed on this device"):
-		return "この端末は、アプリの署名の対象に入っていません。xcodebuild に -allowProvisioningDeviceRegistration と、この端末を -destination id=<UDID> で渡して一度組み立てると対象に加わります。入れる端末を絞るなら with の device で指定してください（" + strings.TrimSpace(lastLines(out, 2)) + "）"
+		return "この端末は、アプリの署名の対象に入っていません。xcodebuild に -allowProvisioningDeviceRegistration と、この端末を -destination id=<UDID> で渡して一度ビルドすると対象に加わります。入れる端末を絞るなら with の device で指定してください（" + strings.TrimSpace(lastLines(out, 2)) + "）"
 	case strings.Contains(out, "ApplicationVerificationFailed"):
 		return "iPhone が署名を受け入れませんでした。署名の期限切れか、この iPhone がプロファイルに入っていない可能性があります（" + strings.TrimSpace(lastLines(out, 2)) + "）"
 	}

@@ -1,5 +1,5 @@
 /**
- * 実行の管理：合図から run と job を作り、needs の順に待ち行列へ入れる。
+ * 実行の管理：イベントから run と job を作り、needs の順に待ち行列へ入れる。
  * concurrency の同じ group では古いジョブを取り消し、同時に動くのは常に 1 つ（公開系の直列化）。
  * 状態の遷移は RepoCoordinator（リポジトリごとの Durable Object）の中で直列に行う。
  */
@@ -65,7 +65,7 @@ function problemsSummary(problems: Problem[]): string {
   return problems.map((p) => `${p.file}:${p.line}:${p.column} ${p.message}`).join("\n");
 }
 
-/** 定義ファイルの一覧と合図から run を作る */
+/** 定義ファイルの一覧とイベントから run を作る */
 export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now()): Promise<CreatedRun[]> {
   const created: CreatedRun[] = [];
   for (const f of files) {

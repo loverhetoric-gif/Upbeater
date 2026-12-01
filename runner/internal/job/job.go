@@ -515,7 +515,7 @@ func (r *runner) baseEnv() map[string]string {
 	}
 	env["TMPDIR"] = r.ws.Tmp
 	env["RUNNER_TEMP"] = r.ws.Tmp
-	env["GITHUB_WORKSPACE"] = r.ws.Work // Actions の台本との互換
+	env["GITHUB_WORKSPACE"] = r.ws.Work // Actions のスクリプトとの互換
 	env[proc.MarkerEnv] = r.marker
 	if r.ws.Mode == "container" {
 		env["HOME"] = r.ws.Home
@@ -526,7 +526,7 @@ func (r *runner) baseEnv() map[string]string {
 var substRe = regexp.MustCompile(`\$\{\{\s*([\s\S]*?)\s*\}\}`)
 var refRe = regexp.MustCompile(`^(secrets|env)\.([A-Za-z_][A-Za-z0-9_]*)$`)
 
-// subst は ${{ … }} を置き換える。shell なら秘密情報と env は環境変数の参照にする（台本のファイルに値を書かない）。
+// subst は ${{ … }} を置き換える。shell なら秘密情報と env は環境変数の参照にする（スクリプトのファイルに値を書かない）。
 func (r *runner) subst(s string, shell bool, env map[string]string) (string, error) {
 	var firstErr error
 	out := substRe.ReplaceAllStringFunc(s, func(m string) string {
@@ -629,7 +629,7 @@ func (r *runner) runStep(ctx context.Context, i int, st hub.Step) (int, error) {
 	return -1, fmt.Errorf("知らない種類の手順です：%s", st.Kind)
 }
 
-// shell は台本を作業場所で実行する。出力は伏せてからログへ送る。
+// shell はスクリプトを作業場所で実行する。出力は伏せてからログへ送る。
 func (r *runner) shell(ctx context.Context, name, script, dir string, env map[string]string) (int, error) {
 	path := filepath.Join(r.ws.Tmp, name)
 	if err := os.WriteFile(path, []byte(script+"\n"), 0o700); err != nil {

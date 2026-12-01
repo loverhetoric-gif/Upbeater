@@ -30,7 +30,7 @@ class _ConsoleRunDetailScreenState extends State<ConsoleRunDetailScreen> with Lo
 
   Future<void> _reload() => load(() async {
         _detail = await widget.service.fetchRun(widget.runId);
-        // 紐づく操作の記録（道具側に run_id の絞り込みが無いため、取得分から寄せる）
+        // 紐づく操作の記録（ツール側に run_id の絞り込みが無いため、取得分から寄せる）
         final ops = await widget.service.fetchOperations(limit: 100);
         _operations = ops.where((o) => o.runId == widget.runId).toList();
       });

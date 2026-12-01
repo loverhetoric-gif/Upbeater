@@ -78,7 +78,7 @@ void main() {
   });
   tearDown(() => root.delete(recursive: true));
 
-  test('既存の .app を差し替え、隔離属性を外す。古い版の残りは残さない', () async {
+  test('既存の .app を差し替え、隔離属性を外す。古いバージョンの残りは残さない', () async {
     final i = installer();
     expect((await i.install(await archive('Foo.app', 'com.example.foo', 'v1'), body({'bundle': 'Foo.app'}))).ok, isTrue);
     expect((await i.install(await archive('Foo.app', 'com.example.foo', 'v2'), body({'bundle': 'Foo.app', 'bundle_id': 'com.example.foo'}))).ok, isTrue);
@@ -88,7 +88,7 @@ void main() {
     expect(work.listSync().where((e) => e.path.contains('staging-')), isEmpty);
   });
 
-  test('バンドル ID が違う成果物は入れず、導入済みの版を残す', () async {
+  test('バンドル ID が違う成果物は入れず、導入済みのバージョンを残す', () async {
     final i = installer();
     await i.install(await archive('Foo.app', 'com.example.foo', 'v1'), body({'bundle': 'Foo.app'}));
     final r = await i.install(await archive('Foo.app', 'com.evil.app', 'v2'), body({'bundle': 'Foo.app', 'bundle_id': 'com.example.foo'}));
@@ -110,7 +110,7 @@ void main() {
     expect(installedVersion(), 'v2');
   });
 
-  test('起動を確かめ、起動しなければ false を返す。保持していた版で元に戻せる', () async {
+  test('起動を確かめ、起動しなければ false を返す。保持していたバージョンで元に戻せる', () async {
     final i = installer();
     final v1 = await archive('Foo.app', 'com.example.foo', 'v1');
     await i.install(v1, body({'bundle': 'Foo.app'}));

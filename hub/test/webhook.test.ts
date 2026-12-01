@@ -12,7 +12,7 @@ jobs:
     steps: [{ run: npm test }]
 `;
 
-describe("合図の受信（Webhook）", () => {
+describe("イベントの受信（Webhook）", () => {
   it("署名不一致は 401 で拒否し、何も記録しない", async () => {
     await registerRepo();
     const s = await commit("a", { ".upbeater/ci.yml": CI });
@@ -34,7 +34,7 @@ describe("合図の受信（Webhook）", () => {
     expect(await runs()).toHaveLength(1);
   });
 
-  it("Upbeater 自身のコミットは、既定では合図にしない（設定で変えられる）", async () => {
+  it("Upbeater 自身のコミットは、既定ではイベントとして扱わない（設定で変えられる）", async () => {
     await registerRepo();
     const s = await commit("a", { ".upbeater/ci.yml": CI });
     const r = await webhook("push", push(s, { sender: env.UPBEATER_BOT_LOGIN! }));
@@ -62,7 +62,7 @@ describe("合図の受信（Webhook）", () => {
     expect(ping.status).toBe(200);
   });
 
-  it("到着順を信用しない：新しいコミットを処理済みなら、遅れて届いた古い合図は実行しない", async () => {
+  it("到着順を信用しない：新しいコミットを処理済みなら、遅れて届いた古いイベントは実行しない", async () => {
     await registerRepo();
     const a = await commit("a", { ".upbeater/ci.yml": CI }, { branch: null });
     const b = await commit("b", { ".upbeater/ci.yml": CI }); // main の先頭は b
@@ -72,13 +72,13 @@ describe("合図の受信（Webhook）", () => {
     expect((await runs()).map((r) => r.sha)).toEqual([b]);
   });
 
-  it("マージ直後に GitHub が古い先頭を返しても、新しい合図を捨てない（2026-11-24 の取りこぼし）", async () => {
+  it("マージ直後に GitHub が古い先頭を返しても、新しいイベントを捨てない（2026-11-24 の取りこぼし）", async () => {
     await registerRepo();
     const a = await commit("a", { ".upbeater/ci.yml": CI });
     await webhook("push", push(a)); // 古い先頭 a は処理済み
     const b = sha("b"); // 新しい先頭 b（親は a）
     await mock("commit", { repo: REPO, branch: "main", sha: b, files: { ".upbeater/ci.yml": CI }, parents: [a] });
-    // GitHub がまだ古い先頭（a）を返す状況：main を a に戻して b の合図を送る
+    // GitHub がまだ古い先頭（a）を返す状況：main を a に戻して b のイベントを送る
     await mock("branch", { repo: REPO, branch: "main", sha: a });
     const res = await webhook("push", push(b));
     expect(Object.values(((await res.json()) as any).outcomes)).toEqual(["created"]);

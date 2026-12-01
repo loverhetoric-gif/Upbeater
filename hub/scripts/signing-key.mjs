@@ -4,9 +4,9 @@
  *
  *   node scripts/signing-key.mjs            … 無ければ作って入れる。あれば何も変えない
  *
- * - 鍵は Ed25519。形式は manifest.ts の parseSigningKeys と同じ {"active":1,"keys":[{"gen":1,"jwk":{...}}]}
+ * - 署名鍵は Ed25519。形式は manifest.ts の parseSigningKeys と同じ {"active":1,"keys":[{"gen":1,"jwk":{...}}]}
  * - 秘密の部分は画面にもログにも出さない。~/.upbeater/hub-secrets.json（権限 600）にだけ保存する
- * - Hub に入っていれば変えない（鍵を変えると、配布済みの端末が署名を確かめられなくなるため。世代の交代は別に行う）
+ * - Hub に入っていれば変えない（署名鍵を変えると、配布済みの端末が署名を確かめられなくなるため。世代の交代は別に行う）
  * - 最後に、端末アプリに埋め込む公開鍵（{"世代":"x"}）を表示し、~/.upbeater/public-keys.json にも置く（公開してよい値）
  */
 import { spawnSync } from "node:child_process";
@@ -27,7 +27,7 @@ const fail = (s) => {
   process.exit(1);
 };
 
-/** 新しい鍵の組（世代 1）を作る */
+/** 新しい署名鍵の組（世代 1）を作る */
 export function newSigningKeys() {
   const { privateKey } = generateKeyPairSync("ed25519");
   const jwk = privateKey.export({ format: "jwk" });
@@ -66,7 +66,7 @@ async function main() {
     fail("Hub の Secret の一覧の形が分かりませんでした");
   }
   const inHub = names.includes(NAME);
-  if (inHub && !store[NAME]) fail(`Hub には ${NAME} が入っていますが、この Mac の ${STORE} にありません。別の PC で作った鍵です。その PC で実行してください`);
+  if (inHub && !store[NAME]) fail(`Hub には ${NAME} が入っていますが、この Mac の ${STORE} にありません。別の PC で作った署名鍵です。その PC で実行してください`);
 
   const set = store[NAME] ? JSON.parse(store[NAME]) : newSigningKeys();
   if (!store[NAME]) {
