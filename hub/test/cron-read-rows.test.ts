@@ -28,12 +28,17 @@ async function seed(now: number) {
     );
   // 記録（operations）が大量にある状態と、要対応のお知らせ 1 件
   const op = "INSERT INTO operations (owner_id, repo_id, kind, stage, status, needs_human, detail, created_at) VALUES ('o1', ?, ?, 'report', 'ok', ?, ?, ?)";
+  // 古い要対応 150 件を先に入れ、その後ろに要対応でない記録 3,000 件が続く（新しい順に読むと、要対応は奥にある）
+  for (let i = 0; i < 150; i++) st.push(env.DB.prepare(op).bind("r1", "run", 1, null, now - 5 * DAY - i));
   for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(op).bind("r1", "job", 0, null, now - i));
   st.push(env.DB.prepare(op).bind("r1", "checks", 1, '{"fallback":"statuses","count":1}', now));
   // 終わった実行が大量にある状態（古い失敗）と、最近の失敗 2 件
   const runIns = "INSERT INTO runs (id, owner_id, repo_id, number, workflow_file, workflow_name, event, sha, status, conclusion, created_at, updated_at) VALUES (?, 'o1', 'r1', ?, 'w.yml', 'w', 'push', 's', 'completed', ?, 1, ?)";
   for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(runIns).bind(`old${i}`, 100 + i, "failure", now - 10 * DAY - i));
   for (let i = 0; i < 2; i++) st.push(env.DB.prepare(runIns).bind(`new${i}`, 5000 + i, "failure", now - i));
+  // 成功した実行が大量にある状態（見張りの位置より後の分）と、古い失敗のジョブ・要対応の操作
+  for (let i = 0; i < 3000; i++) st.push(env.DB.prepare(runIns).bind(`ok${i}`, 9000 + i, "success", now - i));
+  for (let i = 0; i < 300; i++) st.push(env.DB.prepare(job.replace("'run1'", `'old${i}'`)).bind(`failed${i}`, "failed", now - i, now - i));
   for (let i = 0; i < st.length; i += 400) await env.DB.batch(st.slice(i, i + 400));
 }
 
@@ -72,6 +77,16 @@ const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: 
     binds: [now - DAY],
     limit: 12,
   },
+  "list_operations: 要対応だけ": {
+    sql: `SELECT o.id FROM operations o LEFT JOIN repos r ON r.id = o.repo_id WHERE o.owner_id = ? AND o.needs_human = 1 ORDER BY o.id DESC LIMIT 30`,
+    binds: ["o1"],
+    limit: 70, // 要対応は 151 件。30 件で止まる（記録 3,000 件には比例しない）
+  },
+  "hubout: 失敗の理由": {
+    sql: "SELECT name, reason FROM jobs WHERE run_id = ? AND status = 'failed' ORDER BY COALESCE(finished_at, updated_at) LIMIT 1",
+    binds: ["old5"],
+    limit: 3,
+  },
   "checks: check_updates": { sql: "SELECT id FROM check_updates WHERE next_at <= ? ORDER BY id LIMIT 20", binds: [now], limit: 2 },
 });
 
@@ -98,11 +113,17 @@ describe("定期処理の読み取り行数", () => {
       env.DB.prepare("DROP INDEX runners_owner_online"),
       env.DB.prepare("DROP INDEX operations_open_checks"),
       env.DB.prepare("DROP INDEX runs_updated"),
+      env.DB.prepare("DROP INDEX runs_failed_updated"),
+      env.DB.prepare("DROP INDEX operations_open_human"),
+      env.DB.prepare("DROP INDEX jobs_run_status"),
+      env.DB.prepare("DROP INDEX jobs_run"), // 本番では jobs_status が選ばれていた状態を再現する
     ]);
     const before = await measure(now);
     console.log("CRONROWS " + JSON.stringify({ before, after }, null, 1));
     expect(before["sweepJobs: claimed"]).toBeGreaterThan(1000);
     expect(before["cleanup: runners"]).toBeGreaterThan(1000);
     expect(before["hubout: 失敗した実行"]).toBeGreaterThan(1000);
+    expect(before["list_operations: 要対応だけ"]).toBeGreaterThan(1000);
+    expect(before["hubout: 失敗の理由"]).toBeGreaterThan(100);
   });
 });
