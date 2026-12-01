@@ -139,7 +139,7 @@ describe("定期実行と取りこぼし", () => {
     expect((await runs()).filter((r) => r.actor === "reconcile")).toHaveLength(0);
   });
 
-  it("GitHub の障害で定義ファイルを取れない時は、合図を待ち行列に残して再試行する", async () => {
+  it("GitHub の障害で定義ファイルを取れない時は、イベントを待ち行列に残して再試行する", async () => {
     const repoId = await registerRepo();
     const s = await commit("a", { ".upbeater/ci.yml": ONE });
     await mock("fail", { count: 1, status: 503, path: "/contents/" });

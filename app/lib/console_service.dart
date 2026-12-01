@@ -1,7 +1,7 @@
 /// 管理画面（コンソール）全体をつなぐ：接続設定の読み書き、Hub の MCP への呼び出し。
 /// 受け手の AppService とは独立で、iOS ではこちらだけが動く。
-/// 接続はコード方式：利用者が入れた一回限りのコードを引き換えて得た控えを、
-/// 端末の控えとは別キーで、同じ SecretStore（OS の安全な保管場所）に置く
+/// 接続はコード方式：利用者が入れた一回限りのコードを引き換えて得たトークンを、
+/// 端末のトークンとは別キーで、同じ SecretStore（OS の安全な保管場所）に置く
 library;
 
 import 'package:flutter/foundation.dart';
@@ -25,7 +25,7 @@ class ConsoleService extends ChangeNotifier {
 
   final SecretStore secrets;
 
-  /// 受け手として登録済みの Hub があれば、その URL を初期値にするための受け口
+  /// 受け手として登録済みの Hub があれば、その URL を初期値にするためのエンドポイント
   final String defaultHubUrl;
 
   String hubUrl = defaultConsoleHubUrl;
@@ -45,7 +45,7 @@ class ConsoleService extends ChangeNotifier {
     return _client ??= (clientFactory?.call(hubUrl, token) ?? McpClient(hubUrl: hubUrl, token: token));
   }
 
-  /// 接続コードで接続する：引き換えて得た控えを保存する。
+  /// 接続コードで接続する：引き換えて得たトークンを保存する。
   /// 引き換えに失敗したら何も保存しない（呼び出し側で文言を出す）
   Future<void> connectWithCode({required String hubUrl, required String code}) async {
     final url = normalizeHubUrl(hubUrl);
@@ -77,7 +77,7 @@ class ConsoleService extends ChangeNotifier {
     return u.isEmpty ? defaultConsoleHubUrl : u;
   }
 
-  // ── 道具の呼び出し ──
+  // ── ツールの呼び出し ──
 
   /// 接続確認も兼ねる（返れば認証も通っている）
   Future<List<RepoItem>> fetchRepos() async {

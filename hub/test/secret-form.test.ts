@@ -50,7 +50,7 @@ describe("秘密情報の入力ページ", () => {
     expect((await resolveSecrets(env, OWNER, repoId, ["CLOUDFLARE_API_TOKEN"])).CLOUDFLARE_API_TOKEN).toBe("cf-新しい値-abcdef");
   });
 
-  it("期限は無い。新しいページを出すと前のページは使えない。知らない鍵・形の違う鍵も使えない", async () => {
+  it("期限は無い。新しいページを出すと前のページは使えない。知らないトークン・形の違うトークンも使えない", async () => {
     await registerRepo();
     const { body } = await issue(["A_KEY"]);
     const token = body.url.split("/").pop()!;

@@ -1,4 +1,4 @@
-/** 合図（push など）が定義ファイルの on に合うか */
+/** イベント（push など）が定義ファイルの on に合うか */
 import type { Triggers } from "./types";
 
 /** glob（* は / を含まない任意、** は / を含む任意） */

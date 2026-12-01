@@ -1,4 +1,4 @@
-/// OS ごとに差し替える部品の抽象（導入方法・空き容量・通信の種類）
+/// OS ごとに差し替えるモジュールの抽象（導入方法・空き容量・通信の種類）
 library;
 
 import 'dart:io';
@@ -28,7 +28,7 @@ abstract class Installer {
   /// 入れ替え後に起動できるかを確かめる
   Future<bool> healthCheck(ManifestBody body);
 
-  /// 保持しているひとつ前の版に戻せるか（Android は版を下げられないため false）
+  /// 保持しているひとつ前のバージョンに戻せるか（Android はバージョンを下げられないため false）
   bool get canRestore;
 
   Future<InstallResult> restore(File artifact, Map<String, dynamic> install);

@@ -46,15 +46,15 @@ if (!existsSync(src)) {
   process.exit(2);
 }
 
-// 変換の部品（TypeScript）を、その場で 1 つにまとめて読み込む（Hub と同じ部品を使う）
+// 変換のモジュール（TypeScript）を、その場で 1 つにまとめて読み込む（Hub と同じモジュールを使う）
 let esbuild;
 try {
   esbuild = await import(pathToFileURL(join(HUB, "node_modules", "esbuild", "lib", "main.js")).href);
 } catch {
-  console.error("✕ hub の部品が入っていません。先に `cd hub && npm ci` を実行してください");
+  console.error("✕ hub の依存パッケージが入っていません。先に `cd hub && npm ci` を実行してください");
   process.exit(2);
 }
-// 外の部品（yaml）は hub の node_modules から読む。まとめたものは hub の node_modules/.cache に置く
+// 外部ライブラリ（yaml）は hub の node_modules から読む。まとめたものは hub の node_modules/.cache に置く
 const bundle = join(HUB, "node_modules", ".cache", "upbeater-migrate.mjs");
 mkdirSync(dirname(bundle), { recursive: true });
 await esbuild.build({

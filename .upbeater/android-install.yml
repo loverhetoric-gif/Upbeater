@@ -1,4 +1,4 @@
-# Upbeater アプリ（Android 版）を、同じ Wi-Fi にいる Android 端末へ Mac から直接入れる（最初の 1 回用。手動実行）。
+# Upbeater アプリ（Android 向け）を、同じ Wi-Fi にいる Android 端末へ Mac から直接入れる（最初の 1 回用。手動実行）。
 # 2 回目からは端末の Upbeater が自分で更新するので、これは使わない。
 # - 先に .upbeater/app-android.yml を実行しておく（Mac の ~/.upbeater/android/Upbeater.apk を入れる）
 # - 端末側：開発者向けオプション → ワイヤレス デバッグを有効にする
@@ -70,7 +70,7 @@ jobs:
           "$ADB" -s "$CONNECT_ADDRESS" wait-for-device
           echo "つながりました：$("$ADB" -s "$CONNECT_ADDRESS" shell getprop ro.product.model | tr -d '\r')（Android $("$ADB" -s "$CONNECT_ADDRESS" shell getprop ro.build.version.release | tr -d '\r')）"
 
-          # 同じファイルを入れる（端末の Upbeater が、配布の版と同じ中身だと分かるように）
+          # 同じファイルを入れる（端末の Upbeater が、配布のバージョンと同じ中身だと分かるように）
           if ! OUT="$("$ADB" -s "$CONNECT_ADDRESS" install -r --no-incremental "$APK" 2>&1)"; then
             echo "導入に失敗しました"; echo "$OUT" | tail -3
             case "$OUT" in *INSTALL_FAILED_UPDATE_INCOMPATIBLE*) echo "端末に別の署名の Upbeater が入っています。端末で Upbeater を削除してから、もう一度実行してください" ;; esac

@@ -10,7 +10,7 @@ import 'ui/home_screen.dart';
 import 'ui/register_screen.dart';
 import 'ui/theme.dart';
 
-/// 管理画面の完了通知の確認役を組み立てる
+/// 管理画面の完了通知の確認役をビルドする
 ConsoleNotifier buildConsoleNotifier(ConsoleService console) {
   return ConsoleNotifier(
     service: console,
@@ -22,7 +22,7 @@ ConsoleNotifier buildConsoleNotifier(ConsoleService console) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // iOS では受け手の導入処理が対象外（OS の仕組みで他のアプリを入れられない）ため、
-  // 管理画面だけのアプリとして起動する。AppService は iOS 用の部品が無く作れない
+  // 管理画面だけのアプリとして起動する。AppService は iOS 用のモジュールが無く作れない
   if (Platform.isIOS) {
     final console = ConsoleService(secrets: SecureSecretStore());
     await console.init();

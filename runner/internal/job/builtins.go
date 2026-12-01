@@ -19,7 +19,7 @@ import (
 	"github.com/loverhetoric-gif/Upbeater/runner/internal/hub"
 )
 
-// builtin は組み込み部品（hub/src/workflow/types.ts の BUILTIN_COMPONENTS）を実行する。
+// builtin は組み込みアクション（hub/src/workflow/types.ts の BUILTIN_COMPONENTS）を実行する。
 func (r *runner) builtin(ctx context.Context, name string, with, env map[string]string) (int, error) {
 	switch name {
 	case "checkout":
@@ -63,7 +63,7 @@ func (r *runner) builtin(ctx context.Context, name string, with, env map[string]
 		}
 		return code(r.downloadArtifact(ctx, n, with["path"]))
 	}
-	return -1, fmt.Errorf("組み込み部品「%s」はこの Runner にありません", name)
+	return -1, fmt.Errorf("組み込みアクション「%s」はこの Runner にありません", name)
 }
 
 func code(err error) (int, error) {
@@ -177,10 +177,10 @@ var tools = map[string]tool{
 	"setup-java":    {"java -version 2>&1", []string{"java-version"}},
 	"setup-go":      {"go version", []string{"go-version"}},
 	"setup-python":  {"python3 --version 2>&1 || python --version 2>&1", []string{"python-version"}},
-	"setup-flutter": {"flutter --version 2>&1 | grep -m 1 '^Flutter '", []string{"flutter-version"}}, // 「新しい版があります」の案内が先に出ることがある
+	"setup-flutter": {"flutter --version 2>&1 | grep -m 1 '^Flutter '", []string{"flutter-version"}}, // 「新しいバージョンがあります」の案内が先に出ることがある
 }
 
-// setupTool は道具が入っていて、指定の版に合うかを確かめる（Runner の端末・コンテナに入れておく方式）。
+// setupTool はツールが入っていて、指定のバージョンに合うかを確かめる（Runner の端末・コンテナに入れておく方式）。
 func (r *runner) setupTool(ctx context.Context, name string, with, env map[string]string) (int, error) {
 	t := tools[name]
 	want := with["version"]
@@ -211,7 +211,7 @@ func (r *runner) setupTool(ctx context.Context, name string, with, env map[strin
 	}
 	got := versionRe.FindString(strings.TrimPrefix(strings.TrimSpace(buf.String()), "v"))
 	if !versionMatches(got, want) {
-		return -1, fmt.Errorf("%s の版が合いません（入っている版 %s・指定 %s）。Runner の端末（またはコンテナのイメージ）に指定の版を入れてください", bin, got, want)
+		return -1, fmt.Errorf("%s のバージョンが合いません（入っているバージョン %s・指定 %s）。Runner の端末（またはコンテナのイメージ）に指定のバージョンを入れてください", bin, got, want)
 	}
 	if want != "" {
 		r.line(fmt.Sprintf("%s %s（指定 %s に合っています）", bin, got, want))
@@ -219,7 +219,7 @@ func (r *runner) setupTool(ctx context.Context, name string, with, env map[strin
 	return 0, nil
 }
 
-// versionMatches は入っている版が指定に合うか。指定は 20・20.x・v20.11・>=18・lts/*・latest など。
+// versionMatches は入っているバージョンが指定に合うか。指定は 20・20.x・v20.11・>=18・lts/*・latest など。
 func versionMatches(got, want string) bool {
 	want = strings.TrimSpace(want)
 	switch {

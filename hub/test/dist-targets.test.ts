@@ -19,7 +19,7 @@ const call = async (token: string, path: string, body?: unknown) => {
   return { status: r.status, body: (await r.json()) as any };
 };
 
-/** 配布できる版（ready）を直接入れる */
+/** 配布できるバージョン（ready）を直接入れる */
 async function release(owner: string, repoId: string, seq: number, platform = "android") {
   await env.DB.prepare("INSERT INTO releases (id, owner_id, repo_id, platform, seq, commit_sha, sha256, size, status, install, created_at) VALUES (?, ?, ?, ?, ?, 'x', ?, 3, 'ready', '{}', 1)")
     .bind(crypto.randomUUID(), owner, repoId, platform, seq, "ab".repeat(32))
@@ -49,7 +49,7 @@ describe("配布先の端末の指定", () => {
     expect(await set({ devices: ["pixel-a"] })).toMatchObject({ ok: true, devices: ["pixel-a"] });
     expect(await apps(a.token)).toEqual([1]);
     expect((await check(a.token, repoId)).body.update).toBe(true);
-    // 配布先でない端末：一覧に出ず、照合は 200 で更新なし（版の有無も知らせない）
+    // 配布先でない端末：一覧に出ず、照合は 200 で更新なし（バージョンの有無も知らせない）
     expect(await apps(b.token)).toEqual([]);
     const cb = await check(b.token, repoId, 0);
     expect(cb.status).toBe(200);
@@ -174,7 +174,7 @@ describe("配布先の端末の指定", () => {
     expect(await state()).toBe("halted");
   });
 
-  it("配布先でない端末には巻き戻しの指示も出さない", async () => {
+  it("配布先でない端末にはロールバックの指示も出さない", async () => {
     const { me, repoId, set } = await setup();
     await release(me.owner, repoId, 1);
     await release(me.owner, repoId, 2);
@@ -208,7 +208,7 @@ describe("配布先の端末の指定", () => {
     expect(await apps(b.token)).toEqual([1]);
   });
 
-  it("get_install_status：OS ごとの配布先の名前と、端末ごとの targeted が出る。list_devices は id と端末の鍵の指紋を出す", async () => {
+  it("get_install_status：OS ごとの配布先の名前と、端末ごとの targeted が出る。list_devices は id と端末の公開鍵の指紋を出す", async () => {
     const { me, repoId, set, status } = await setup();
     await release(me.owner, repoId, 1);
     const a = await register(me.owner, "a");
@@ -225,7 +225,7 @@ describe("配布先の端末の指定", () => {
   });
 });
 
-describe("端末の鍵（LOVE connect HUB 規格 第21章）", () => {
+describe("端末の公開鍵（LOVE connect HUB 規格 第21章）", () => {
   async function keyPair() {
     const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
     const pub = b64url(new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer));
@@ -233,14 +233,14 @@ describe("端末の鍵（LOVE connect HUB 規格 第21章）", () => {
   }
   const sign = async (k: CryptoKeyPair, msg: string) => b64url(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, k.privateKey, new TextEncoder().encode(msg))));
 
-  it("端末の鍵を添えた登録は署名を確かめて鍵を保存し、list_devices に指紋を出す。署名が合わなければ登録せず、コードも使わない", async () => {
+  it("端末の公開鍵を添えた登録は署名を確かめて公開鍵を保存し、list_devices に指紋を出す。署名が合わなければ登録せず、コードも使わない", async () => {
     const { me } = await setup();
     const { pair, pub } = await keyPair();
     const { code } = (await (await admin("POST", "/v1/admin/device-codes", { owner_id: me.owner })).json()) as any;
     const post = (body: Record<string, unknown>) => SELF.fetch(`${ORIGIN}/v1/devices/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: "keyed", os: "android", ...body }) });
     const codeHash = await sha256Hex(normalizeCode(code));
     const msg = pairingMessage({ co: me.owner, by: "keyed", use: "device", pub, codeHash });
-    // 別の端末名向けの署名・署名なし・別の鍵の署名は断る
+    // 別の端末名向けの署名・署名なし・別の秘密鍵の署名は断る
     const other = await keyPair();
     expect((await post({ pub, sig: await sign(pair, pairingMessage({ co: me.owner, by: "other-name", use: "device", pub, codeHash })) })).status).toBe(401);
     expect((await post({ pub })).status).toBe(401);
@@ -257,7 +257,7 @@ describe("端末の鍵（LOVE connect HUB 規格 第21章）", () => {
     expect(JSON.stringify(list)).not.toContain(pub);
   });
 
-  it("端末の鍵は任意：添えなくても今まで通り登録できる", async () => {
+  it("端末の公開鍵は任意：添えなくても今まで通り登録できる", async () => {
     const { me } = await setup();
     const r = await register(me.owner, "plain");
     expect(r.status).toBe(201);
@@ -266,7 +266,7 @@ describe("端末の鍵（LOVE connect HUB 規格 第21章）", () => {
 });
 
 describe("取り込んだ LOVE connect HUB 本体", () => {
-  it("Workers の中で動く（作業 ID・規格の版）", () => {
+  it("Workers の中で動く（作業 ID・規格のバージョン）", () => {
     expect(SPEC_VERSION).toBe(2);
     const id = newTaskId();
     expect(isTaskId(id)).toBe(true);

@@ -30,7 +30,7 @@ class SecureSecretStore implements SecretStore {
   Future<void> delete(String key) => _s.delete(key: key);
 }
 
-/// OS ごとの部品
+/// OS ごとのモジュール
 class PlatformParts {
   PlatformParts({required this.installer, required this.disk, required this.network});
   final Installer installer;
@@ -83,20 +83,20 @@ class AppService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// macOS の自己更新が失敗して前の版に戻った場合、状態を前の版に合わせる
+  /// macOS の自己更新が失敗して前のバージョンに戻った場合、状態を前のバージョンに合わせる
   Future<void> _recoverSelfUpdate() async {
     final mark = File('${root.path}/work/self-update-failed');
     if (!await mark.exists()) return;
     await mark.delete();
     for (final s in state.apps.values) {
-      // 自己更新した版（Upbeater 自身のバンドル ID）だけを対象にする
+      // 自己更新したバージョン（Upbeater 自身のバンドル ID）だけを対象にする
       if (s.kept.length >= 2 && s.kept.first.install['bundle_id'] == 'com.upbeater.upbeater') {
         final failed = s.kept.first;
         s.failures[failed.seq] = Updater.maxFailuresPerSeq;
         s.kept = s.kept.skip(1).toList();
         s.currentSeq = s.kept.first.seq;
         s.status = 'rolled_back';
-        s.message = '通番 ${failed.seq} の起動を確認できなかったため、前の版に戻しました';
+        s.message = '通番 ${failed.seq} の起動を確認できなかったため、前のバージョンに戻しました';
       }
     }
     await store.save(state);
@@ -139,7 +139,7 @@ class AppService extends ChangeNotifier {
     notifyListeners();
     try {
       final r = await u.checkAll();
-      if (r.values.isNotEmpty && r.values.every((o) => o == Outcome.hubUnreachable)) lastError = 'Hub に接続できません。現在の版のまま動作を続けます';
+      if (r.values.isNotEmpty && r.values.every((o) => o == Outcome.hubUnreachable)) lastError = 'Hub に接続できません。現在のバージョンのまま動作を続けます';
     } catch (e) {
       lastError = '照合に失敗しました：$e';
     } finally {

@@ -28,7 +28,7 @@ describe("管理アプリの接続コード", () => {
     expect((await rpc(r.body.token, "tools/list")).body.result.tools.length).toBeGreaterThan(10);
   });
 
-  it("MCP の道具 create_console_code で発行したコードも引き換えられる", async () => {
+  it("MCP のツール create_console_code で発行したコードも引き換えられる", async () => {
     const me = await connect();
     const c = await tool(me.access, "create_console_code");
     expect(c.ok).toBe(true);

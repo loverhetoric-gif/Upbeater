@@ -41,5 +41,5 @@ jobs:
       - name: 動いているか確かめる
         run: |
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST https://upbeater.loverhetoric.com/v1/release-merge)
-          echo "release-merge の応答: $code（401 なら受け口あり）"
+          echo "release-merge の応答: $code（401 ならエンドポイントあり）"
           [ "$code" != "404" ]

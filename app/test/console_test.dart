@@ -15,7 +15,7 @@ import 'package:upbeater/ui/theme.dart';
 http.Response jsonResponse(Object? payload) =>
     http.Response.bytes(utf8.encode(jsonEncode(payload)), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 
-/// 道具の名前ごとに決まった返り値を返す模擬 Hub
+/// ツールの名前ごとに決まった返り値を返す模擬 Hub
 MockClient fakeHub(Map<String, Object?> tools) {
   return MockClient((req) async {
     expect(req.headers['authorization'], 'Bearer upb_m_test');
@@ -59,7 +59,7 @@ void main() {
     expect(runs.single.number, 3);
   });
 
-  test('MCP：道具の失敗（ok: false）は ToolException になる', () async {
+  test('MCP：ツールの失敗（ok: false）は ToolException になる', () async {
     final s = serviceWith({
       'rerun': {'ok': false, 'code': 'nothing_to_rerun', 'reason': '再実行するジョブがありません', 'retryable': false, 'needs_human': false},
     });
@@ -119,7 +119,7 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  test('引き換え：201 で接続の控えを返し、400 はコードの文言になる', () async {
+  test('引き換え：201 で接続トークンを返し、400 はコードの文言になる', () async {
     final ok = MockClient((req) async {
       expect(req.url.path, '/v1/console/redeem');
       expect((jsonDecode(req.body) as Map)['code'], 'ABCDE-FGHIJ');
@@ -159,7 +159,7 @@ void main() {
     await restored.init();
     expect(restored.token, 'upb_m_test');
     expect(restored.hubUrl, 'https://hub.example');
-    // 接続確認（道具の呼び出し）が通る
+    // 接続確認（ツールの呼び出し）が通る
     expect((await s.fetchRepos()).single.fullName, 'o/r');
   });
 

@@ -1,9 +1,9 @@
 /**
  * 秘密情報の入力ページ（一回限り）。管理用トークンで発行し、利用者がスマホなどで値を入れる。
  *   POST /v1/admin/secret-forms   { owner_id, repo?, names: [...] } → { url, names }（管理 API）
- *   GET  /secret-form/<鍵>         伏せ字の入力欄（登録済みかどうかだけを出す。値は出さない）
- *   POST /secret-form/<鍵>         入れた分を暗号化して保存し、ページを使えなくする
- * 鍵は 256 ビットの乱数で、Hub にはハッシュだけを置く。JavaScript は使わない。
+ *   GET  /secret-form/<トークン>         伏せ字の入力欄（登録済みかどうかだけを出す。値は出さない）
+ *   POST /secret-form/<トークン>         入れた分を暗号化して保存し、ページを使えなくする
+ * トークンは 256 ビットの乱数で、Hub にはハッシュだけを置く。JavaScript は使わない。
  * 期限は設けない（expires_at = 0）。代わりに、一度送ったら使えず、同じリポジトリに新しいページを出すと前のページは使えなくなる。
  */
 import { b64url, randomBytes, sha256Hex } from "../crypto";
@@ -82,7 +82,7 @@ const gone = () => page("使えないページ", `<h1>このページは使え�
 async function load(env: Env, token: string, now: number): Promise<FormRow | null> {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const row = await env.DB.prepare("SELECT * FROM secret_forms WHERE token_hash = ?").bind(await sha256Hex("secret-form." + token)).first<FormRow>();
-  if (!row || row.used_at !== null || (row.expires_at > 0 && row.expires_at <= now)) return null; // 0 は期限なし（前の版の行は期限を守る）
+  if (!row || row.used_at !== null || (row.expires_at > 0 && row.expires_at <= now)) return null; // 0 は期限なし（前のバージョンの行は期限を守る）
   return row;
 }
 

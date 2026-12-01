@@ -1,4 +1,4 @@
-/** 暗号処理の共通部品（WebCrypto のみを使う） */
+/** 暗号処理の共通モジュール（WebCrypto のみを使う） */
 const enc = new TextEncoder();
 
 export function toBytes(data: string | Uint8Array | ArrayBuffer): Uint8Array {

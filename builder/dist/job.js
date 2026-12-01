@@ -100,14 +100,14 @@ export async function runJob(claimed, deps) {
             throw new StageError(st, `${what} が失敗しました（終了コード ${r.code}）`, retryable);
     };
     try {
-        // 1. 点検：必要な道具を開始前に確かめ、足りないものを具体的に報告する
+        // 1. 点検：必要なツールを開始前に確かめ、足りないものを具体的に報告する
         const required = [...new Set(["git", "tar", ...steps.requires])];
         const missing = [];
         for (const t of required)
             if (!(await hasTool(t, process.env)))
                 missing.push(t);
         if (missing.length)
-            throw new StageError("preflight", `必要な道具がありません：${missing.join(", ")}`, false);
+            throw new StageError("preflight", `必要なツールがありません：${missing.join(", ")}`, false);
         // 2. 作業場所（使い捨て）
         await mkdir(deps.workRoot, { recursive: true });
         jobRoot = await mkdtemp(join(deps.workRoot, "job-"));

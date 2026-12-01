@@ -38,7 +38,7 @@ class AppBadge extends StatelessWidget {
   }
 }
 
-/// バッジ＋repo 名（短い名前とフルネームの2段）の見出し。repo 表示の標準形
+/// バッジ＋repo 名（短い名前とフルネームの 2 行）の見出し。repo 表示の標準形
 class RepoTitle extends StatelessWidget {
   const RepoTitle({super.key, required this.repo, this.size = 40, this.titleStyle, this.subtitleStyle});
   final String? repo;

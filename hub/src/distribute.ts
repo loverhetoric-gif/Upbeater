@@ -1,16 +1,16 @@
 /**
  * 端末への配布（組み込み機能 distribute）
- * - Runner が distribute の手順で送ったファイルを「版」として記録し、ジョブが成功したら配布できる状態（ready）にする。
+ * - Runner が distribute の手順で送ったファイルを「バージョン」として記録し、ジョブが成功したら配布できる状態（ready）にする。
  *   配るのは既定ブランチの push・手動実行・定期実行だけ（PR やフォークの成果物は端末に届けない）
  * - 通知サービス（FCM・APNs）は使わない。端末が起動時・復帰時・定期的に照合する（費用 0 円）
  * - 照合には Ed25519 で署名したマニフェストを返し、端末は署名と SHA-256 を確かめてから導入する
- * - 同じ版が 2 台以上で失敗したら、その版の配布を自動で止める
+ * - 同じバージョンが 2 台以上で失敗したら、そのバージョンの配布を自動で止める
  * - 配布先の端末を指定できる（dist_targets）。リポジトリ × OS に 1 行でもあれば、その端末だけに配る。無ければ、その OS の登録端末すべて
  */
 import { b64url, fromB64url, hmacSha256, normalizeCode, randomCode, randomToken, sha256Hex, timingSafeEqual } from "./crypto";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { bearer, HttpError, int, json, readJson, str } from "./http";
-// LOVE connect HUB 本体（hub/src/vendor）の部品。端末の鍵の署名の確認と、登録の文面（規格 第21章）に使う
+// LOVE connect HUB 本体（hub/src/vendor）のモジュール。端末の公開鍵の署名の確認と、登録の文面（規格 第21章）に使う
 import { pairingMessage, verifyDeviceSignature } from "./vendor/love-connect-hub.mjs";
 import { parseRevoked, parseSigningKeys, publicKeys, signManifest } from "./manifest";
 import { operationStatement, recordOperation } from "./operations";
@@ -18,7 +18,7 @@ import { operationStatement, recordOperation } from "./operations";
 export const DEVICE_TOKEN_PREFIX = "upb_d_";
 export const PLATFORMS = ["android", "ios", "macos", "linux"] as const;
 export const DISTRIBUTE_PREFIX = "distribute-";
-/** 同じ版がこの台数で失敗したら配布を止める */
+/** 同じバージョンがこの台数で失敗したら配布を止める */
 export const HALT_AFTER_FAILURES = 2;
 const URL_TTL_MS = 10 * 60_000;
 
@@ -55,9 +55,9 @@ interface DistSettings {
   canary_device_id: string | null;
 }
 
-// ───────── 版の記録（Runner から） ─────────
+// ───────── バージョンの記録（Runner から） ─────────
 
-/** distribute の手順のファイルを受け取った時：その実行の版の候補（pending）として記録する */
+/** distribute の手順のファイルを受け取った時：その実行のバージョンの候補（pending）として記録する */
 export async function recordPendingRelease(env: Env, job: JobRow, name: string, key: string, sha: string, size: number, filename: string): Promise<void> {
   const platform = name.slice(DISTRIBUTE_PREFIX.length);
   if (!(PLATFORMS as readonly string[]).includes(platform)) return;
@@ -74,14 +74,14 @@ export async function recordPendingRelease(env: Env, job: JobRow, name: string, 
   ]);
 }
 
-/** ジョブが終わった時：成功なら版の候補を配布できる状態にし、通番を振る。失敗なら捨てる */
+/** ジョブが終わった時：成功ならバージョンの候補を配布できる状態にし、通番を振る。失敗なら捨てる */
 export async function settleReleases(env: Env, jobId: string, succeeded: boolean, now = Date.now()): Promise<void> {
   const pending = await env.DB.prepare("SELECT * FROM releases WHERE job_id = ? AND status = 'pending'").bind(jobId).all<ReleaseRow>();
   if (pending.results.length === 0) return;
   const job = await env.DB.prepare("SELECT run_id FROM jobs WHERE id = ?").bind(jobId).first<{ run_id: string }>();
   const run = job ? await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(job.run_id).first<RunRow>() : null;
   const repo = run ? await env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(run.repo_id).first<RepoRow>() : null;
-  // 端末に届けるのは既定ブランチの版だけ（PR・フォーク・ほかのブランチの成果物は届けない）
+  // 端末に届けるのは既定ブランチのバージョンだけ（PR・フォーク・ほかのブランチの成果物は届けない）
   const eligible = !!run && !!repo && !run.is_fork && ["push", "manual", "schedule"].includes(run.event) && run.branch === repo.default_branch;
   for (const r of pending.results) {
     if (!succeeded || !eligible) {
@@ -133,7 +133,7 @@ async function authDevice(req: Request, env: Env): Promise<DeviceRow> {
 }
 
 /** POST /v1/devices/register：一回限りのコードで端末トークンを発行する（Hub はハッシュだけを保存）。
- *  任意で端末の鍵（pub・sig。LOVE connect HUB 規格 第21章の登録の文面への署名）を添えられる。添えたら署名を確かめ、合わなければ登録しない */
+ *  任意で端末の公開鍵（pub・sig。LOVE connect HUB 規格 第21章の登録の文面への署名）を添えられる。添えたら署名を確かめ、合わなければ登録しない */
 async function handleRegister(req: Request, env: Env): Promise<Response> {
   const b = await readJson(req);
   const code = normalizeCode(str(b.code, "code", { max: 64 }));
@@ -147,9 +147,9 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
     const sig = str(b.sig, "sig", { max: 100, optional: true });
     const row = await env.DB.prepare("SELECT owner_id FROM device_registration_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?").bind(codeHash, now).first<{ owner_id: string }>();
     if (!row) throw new HttpError(400, "invalid_code", "登録コードが無効か、期限切れか、使用済みです");
-    // 署名する文は規格 第21章の登録の文面。会社 ID は持ち主、送り手 ID は端末名、使い道は device、合言葉は正規化した登録コードの SHA-256
+    // 署名する文は規格 第21章の登録の文面。会社 ID は持ち主、送り手 ID は端末名、使い道は device、共有シークレットは正規化した登録コードの SHA-256
     const msg = pairingMessage({ co: row.owner_id, by: name, use: "device", pub, codeHash: await sha256Hex(code) });
-    if (!sig || !(await verifyDeviceSignature(pub, sig, msg))) throw new HttpError(401, "PAIR_BAD_PROOF", "端末の鍵の署名が合いません（鍵を持っている証明ができません）");
+    if (!sig || !(await verifyDeviceSignature(pub, sig, msg))) throw new HttpError(401, "PAIR_BAD_PROOF", "端末の公開鍵の署名が合いません（秘密鍵を持っている証明ができません）");
   }
   const id = crypto.randomUUID();
   const token = randomToken(DEVICE_TOKEN_PREFIX);
@@ -165,7 +165,7 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
   return json({ device_id: id, token }, 201);
 }
 
-/** GET /v1/devices/apps：この端末の OS に配る版のあるリポジトリ（app_id はリポジトリの ID）。配布先の指定があるリポジトリは、指定された端末にだけ出す */
+/** GET /v1/devices/apps：この端末の OS に配るバージョンのあるリポジトリ（app_id はリポジトリの ID）。配布先の指定があるリポジトリは、指定された端末にだけ出す */
 async function handleApps(req: Request, env: Env): Promise<Response> {
   const d = await authDevice(req, env);
   const r = await env.DB.prepare(
@@ -209,7 +209,7 @@ async function settingsOf(env: Env, repoId: string, platform: string): Promise<D
   );
 }
 
-/** 段階配信：この版をまだ誰も入れ終えていなければ、先行する 1 台にだけ配る。配布先の指定があれば、先行する端末はその中から選ぶ */
+/** 段階的ロールアウト：このバージョンをまだ誰も入れ終えていなければ、先行する 1 台にだけ配る。配布先の指定があれば、先行する端末はその中から選ぶ */
 async function allowedByStage(env: Env, s: DistSettings, d: DeviceRow, rel: ReleaseRow, targets: string[] | null): Promise<boolean> {
   if (!s.staged) return true;
   const ok = await env.DB.prepare("SELECT 1 FROM installs WHERE repo_id = ? AND platform = ? AND seq = ? AND status = 'installed' LIMIT 1").bind(rel.repo_id, rel.platform, rel.seq).first();
@@ -220,7 +220,7 @@ async function allowedByStage(env: Env, s: DistSettings, d: DeviceRow, rel: Rele
   return canary === d.id;
 }
 
-/** POST /v1/devices/check：現在の版を受け取り、入れるべき版の署名つきマニフェストを返す（途中の版は飛ばす） */
+/** POST /v1/devices/check：現在のバージョンを受け取り、入れるべきバージョンの署名つきマニフェストを返す（途中のバージョンは飛ばす） */
 async function handleCheck(req: Request, env: Env, origin: string): Promise<Response> {
   const d = await authDevice(req, env);
   const b = await readJson(req);
@@ -230,7 +230,7 @@ async function handleCheck(req: Request, env: Env, origin: string): Promise<Resp
   if (!repo) throw new HttpError(404, "app_not_found");
   const s = await settingsOf(env, repoId, d.os);
   const targets = await targetsOf(env, repoId, d.os);
-  // 配布先に入っていない端末には、版の有無も巻き戻しも知らせない（200 で「更新なし」）
+  // 配布先に入っていない端末には、バージョンの有無もロールバックも知らせない（200 で「更新なし」）
   if (!isTargeted(targets, d.id)) return json({ update: false, latest_seq: current, targeted: false });
   const latest = await env.DB.prepare("SELECT MAX(seq) AS seq FROM releases WHERE repo_id = ? AND platform = ? AND status = 'ready'").bind(repoId, d.os).first<{ seq: number | null }>();
   if (s.paused) return json({ update: false, latest_seq: latest?.seq ?? 0, paused: true });
@@ -275,7 +275,7 @@ async function handleCheck(req: Request, env: Env, origin: string): Promise<Resp
 
 const INSTALL_STATUSES = ["downloading", "verifying", "installing", "installed", "failed", "rolled_back", "deferred"];
 
-/** POST /v1/devices/report：導入の結果を記録する。同じ版が複数台で失敗したら配布を止める */
+/** POST /v1/devices/report：導入の結果を記録する。同じバージョンが複数台で失敗したら配布を止める */
 async function handleReport(req: Request, env: Env): Promise<Response> {
   const d = await authDevice(req, env);
   const b = await readJson(req);
@@ -295,7 +295,7 @@ async function handleReport(req: Request, env: Env): Promise<Response> {
     operationStatement(env, { owner_id: d.owner_id, repo_id: repoId, kind: "install", stage: str(b.stage, "stage", { max: 64, optional: true }) || status, status: status === "failed" || status === "rolled_back" ? "failed" : "ok", reason: message, detail: { device: d.name, seq, status } }, now),
   ]);
   if (status === "failed" || status === "rolled_back") {
-    // 失敗の連鎖を止める：同じ版が HALT_AFTER_FAILURES 台以上で失敗したら、その版の配布を止める。
+    // 失敗の連鎖を止める：同じバージョンが HALT_AFTER_FAILURES 台以上で失敗したら、そのバージョンの配布を止める。
     // 配布先の指定があるときは、配布先の端末の失敗だけを数え、配布先が少ないときは配布先の台数（1 台なら 1 台）で止める。配布先でない端末の報告は記録だけで、数えない
     const targets = await targetsOf(env, repoId, d.os);
     if (isTargeted(targets, d.id)) {
@@ -308,7 +308,7 @@ async function handleReport(req: Request, env: Env): Promise<Response> {
       if ((devices?.n ?? 0) >= limit) {
         const r = await env.DB.prepare("UPDATE releases SET status = 'halted', updated_at = ? WHERE repo_id = ? AND platform = ? AND seq = ? AND status = 'ready'").bind(now, repoId, d.os, seq).run();
         if ((r.meta.changes ?? 0) > 0) {
-          await recordOperation(env, { owner_id: d.owner_id, repo_id: repoId, kind: "release", stage: "halted", status: "failed", reason: `版 ${seq}（${d.os}）が ${devices?.n} 台で失敗したため、配布を止めました`, needs_human: true, detail: { platform: d.os, seq } });
+          await recordOperation(env, { owner_id: d.owner_id, repo_id: repoId, kind: "release", stage: "halted", status: "failed", reason: `バージョン ${seq}（${d.os}）が ${devices?.n} 台で失敗したため、配布を止めました`, needs_human: true, detail: { platform: d.os, seq } });
         }
       }
     }
@@ -324,7 +324,7 @@ interface DownloadClaims {
   e: number;
 }
 
-/** 取得用の鍵は SECRETS_KEY から導く（新しい Secret を増やさない） */
+/** 取得用の暗号鍵は SECRETS_KEY から導く（新しい Secret を増やさない） */
 const dlSecret = (env: Env) => "download." + env.SECRETS_KEY;
 
 async function downloadToken(env: Env, c: DownloadClaims): Promise<string> {

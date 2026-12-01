@@ -11,15 +11,15 @@ npm test           # vitest（@cloudflare/vitest-pool-workers）。D1・R2・DO�
 npm run typecheck
 ```
 
-テストは本番の資源に触れない。鍵はテストのたびに使い捨てで生成する。
+テストは本番のリソースに触れない。署名鍵・暗号鍵はテストのたびに使い捨てで生成する。
 
 ## 構成
 
 | 場所 | 役割 |
 | --- | --- |
-| `src/workflow/` | 定義ファイル（`.upbeater/*.yml`）の解析・検証・式・matrix・cron・合図との照合（Workers に依存しない部品） |
+| `src/workflow/` | 定義ファイル（`.upbeater/*.yml`）の解析・検証・式・matrix・cron・イベントとの照合（Workers に依存しないモジュール） |
 | `src/routes/webhook.ts` | `POST /webhook/github`：署名の検証、重複の除去、push・pull_request・delete |
-| `src/coordinator.ts` | リポジトリごとの Durable Object：合図の処理、定義ファイルの取得と再試行、状態の遷移を直列に |
+| `src/coordinator.ts` | リポジトリごとの Durable Object：イベントの処理、定義ファイルの取得と再試行、状態の遷移を直列に |
 | `src/runs.ts` | run と job の作成、needs の順、matrix、concurrency の取り消しと直列化、再実行・取り消し |
 | `src/routes/runner.ts` | Runner 用 API：登録・受け取り・心拍・ログ・手順・終了の報告 |
 | `src/secrets.ts` | 秘密情報の暗号化と、ログ上の伏せ字（変形を含む） |
@@ -54,7 +54,7 @@ Runner のジョブごとの報告には、受け取った時の `job_token` を
 | 名前 | 用途 |
 | --- | --- |
 | `WEBHOOK_SECRET` | GitHub Webhook の署名検証。未設定の間は受け付けない |
-| `SECRETS_KEY` | 秘密情報を暗号化する鍵（32 バイトを base64） |
+| `SECRETS_KEY` | 秘密情報の暗号鍵（32 バイトを base64） |
 | `ADMIN_TOKEN` | 管理 API の暫定トークン |
 | `GITHUB_APP_PRIVATE_KEY` | GitHub App の秘密鍵（PEM。PKCS#1 のままでよい） |
 | `MANIFEST_SIGNING_KEYS` | 端末への配布のマニフェスト署名（開発順序6） |

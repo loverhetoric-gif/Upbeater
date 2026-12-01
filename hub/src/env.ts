@@ -10,7 +10,7 @@ export interface Env {
   GITHUB_API_BASE?: string;
   GITHUB_WEB_BASE?: string;
   GITHUB_APP_ID?: string;
-  /** Upbeater 自身（GitHub App）のログイン名。自分のコミットを合図にしないために使う */
+  /** Upbeater 自身（GitHub App）のログイン名。自分のコミットをイベントとして扱わないために使う */
   UPBEATER_BOT_LOGIN?: string;
   MANIFEST_REVOKED_GENERATIONS?: string;
   /** GitHub App の Client ID（MCP の OAuth で GitHub にログインしてもらう。秘密情報ではない） */
@@ -38,17 +38,17 @@ export interface Env {
 
   // Secret
   WEBHOOK_SECRET?: string;
-  /** 秘密情報を暗号化する鍵（32 バイトを base64） */
+  /** 秘密情報の暗号鍵（32 バイトを base64） */
   SECRETS_KEY?: string;
   ADMIN_TOKEN?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
   /** GitHub App の Client secret（MCP の OAuth） */
   GITHUB_APP_CLIENT_SECRET?: string;
-  /** クラウド Runner を起動するサービスアカウントの鍵（JSON） */
+  /** クラウド Runner を起動するサービスアカウントキー（JSON） */
   GCP_SERVICE_ACCOUNT_KEY?: string;
   GITHUB_TOKEN?: string;
   MANIFEST_SIGNING_KEYS?: string;
-  /** LOVE connect HUB の会社ごとの署名の鍵（base64url・32 バイト以上。会社 loverhetoric。WORLD ruler. と同じ値）。無い間は知らせを送らない */
+  /** LOVE connect HUB の会社ごとの署名鍵（base64url・32 バイト以上。会社 loverhetoric。WORLD ruler. と同じ値）。無い間は知らせを送らない */
   HUB_KEY_LOVERHETORIC?: string;
 }
 

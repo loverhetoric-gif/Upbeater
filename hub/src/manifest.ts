@@ -2,8 +2,8 @@
  * マニフェストの署名と検証（Ed25519、WebCrypto）
  *
  * - 署名対象は JSON を UTF-8 にしたバイト列そのもの（payload を base64url で運ぶ）。正規化の差による検証失敗を避ける
- * - 鍵には世代番号を付ける。端末は複数世代の公開鍵を受け入れ、失効した世代を拒否する
- * - 通番が現行より小さい版は、署名付きの明示的な巻き戻し指示がない限り無効とする
+ * - 署名鍵には世代番号を付ける。端末は複数世代の公開鍵を受け入れ、失効した世代を拒否する
+ * - 通番が現行より小さいバージョンは、署名付きの明示的なロールバック指示がない限り無効とする
  *
  * verifyManifest / evaluateManifest は端末側の判定の基準実装でもある（app/ はこれと同じ規則で実装する）。
  */
@@ -25,7 +25,7 @@ export interface ManifestBody {
   /** この時刻を過ぎたマニフェストは受け入れない（古いマニフェストの再送対策） */
   expires_at: number;
   key_generation: number;
-  /** 明示的な巻き戻し指示。これがある時に限り、現行より小さい通番を受け入れる */
+  /** 明示的なロールバック指示。これがある時に限り、現行より小さい通番を受け入れる */
   rollback?: { to_seq: number; reason?: string };
   /** 導入の設定（署名に含めることで、導入先のすり替えを防ぐ）。例：{ "package": "com.example.app" }、{ "bundle": "Example.app" } */
   install?: Record<string, unknown>;
@@ -69,7 +69,7 @@ export function parseSigningKeys(raw: string | undefined): SigningKeySet {
     seen.add(k.gen);
     keys.push({ gen: k.gen, jwk: k.jwk });
   }
-  if (!seen.has(v.active)) throw new Error("有効な世代の鍵がありません");
+  if (!seen.has(v.active)) throw new Error("有効な世代の署名鍵がありません");
   return { active: v.active, keys };
 }
 
@@ -98,12 +98,12 @@ export async function signManifest(
   set: SigningKeySet,
   revoked: Set<number>,
 ): Promise<SignedManifest> {
-  if (revoked.has(set.active)) throw new Error("有効な世代の鍵が失効しています");
+  if (revoked.has(set.active)) throw new Error("有効な世代の署名鍵が失効しています");
   const key = set.keys.find((k) => k.gen === set.active);
-  if (!key) throw new Error("有効な世代の鍵がありません");
+  if (!key) throw new Error("有効な世代の署名鍵がありません");
   const full: ManifestBody = { v: MANIFEST_VERSION, ...body, key_generation: key.gen };
   const payload = new TextEncoder().encode(JSON.stringify(full));
-  // 生成元によって alg の表記（EdDSA / Ed25519）が異なるため、鍵の成分だけを渡す
+  // 生成元によって alg の表記（EdDSA / Ed25519）が異なるため、署名鍵の成分だけを渡す
   const priv = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", d: key.jwk.d, x: key.jwk.x }, ALG, false, ["sign"]);
   const sig = await crypto.subtle.sign(ALG, priv, payload);
   return { payload: b64url(payload), signature: b64url(sig), key_generation: key.gen };
@@ -150,7 +150,7 @@ export async function verifyManifest(
 export interface EvaluateContext {
   app_id: string;
   os: string;
-  /** 端末で動いている版の通番（未導入は 0） */
+  /** 端末で動いているバージョンの通番（未導入は 0） */
   current_seq: number;
   now: number;
 }
@@ -161,7 +161,7 @@ export type EvaluateResult =
 
 /**
  * 署名済みの中身を適用してよいか判定する。
- * 通番が現行より小さい版は、署名に含まれた巻き戻し指示（to_seq がその版と一致）がない限り無効。
+ * 通番が現行より小さいバージョンは、署名に含まれたロールバック指示（to_seq がそのバージョンと一致）がない限り無効。
  */
 export function evaluateManifest(body: ManifestBody, ctx: EvaluateContext): EvaluateResult {
   if (body.app_id !== ctx.app_id) return { ok: false, reason: "wrong_app" };

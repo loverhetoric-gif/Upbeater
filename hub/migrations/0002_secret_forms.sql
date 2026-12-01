@@ -1,4 +1,4 @@
--- 秘密情報の入力ページ（一回限り。鍵はハッシュだけを置く）
+-- 秘密情報の入力ページ（一回限り。トークンはハッシュだけを置く）
 CREATE TABLE secret_forms (
   token_hash TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,

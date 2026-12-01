@@ -2,7 +2,7 @@
 -- D1 の読み取りは「返した行」ではなく「走査した行」で数える。1 日の実測（wrangler d1 insights）で多かった 3 つの問い合わせを索引で絞る。
 
 -- ① 失敗した実行の拾い上げ（hubout.ts の collectFailures。5 分ごと）
---    runs_updated は「更新時刻」だけで絞るため、見張りの位置より後の実行（成功も含む）を毎回読んでいた。失敗した実行だけの部分索引にする。
+--    runs_updated は「更新時刻」だけで絞るため、走査位置より後の実行（成功も含む）を毎回読んでいた。失敗した実行だけの部分索引にする。
 CREATE INDEX IF NOT EXISTS runs_failed_updated ON runs (updated_at) WHERE status = 'completed' AND conclusion IN ('failure', 'definition_error');
 
 -- ② 要対応の操作の一覧（list_operations の needs_human_only。owner の新しい順）

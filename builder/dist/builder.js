@@ -35,7 +35,7 @@ export class Builder {
         const outcome = await runJob(claimed, { hub: this.o.hub, workRoot: this.o.workRoot, shutdown, log: this.o.log, ...this.o.jobDeps });
         return { kind: "job", outcome };
     }
-    /** 停止の合図まで繰り返す。Hub に届かない間は間隔を広げて待つ */
+    /** 停止のイベントまで繰り返す。Hub に届かない間は間隔を広げて待つ */
     async loop(shutdown) {
         const log = this.o.log ?? (() => undefined);
         const removed = await this.cleanupStale();

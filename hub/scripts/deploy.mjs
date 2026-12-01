@@ -53,7 +53,7 @@ export function appJwt(appId, pem, nowSec = Math.floor(Date.now() / 1000)) {
 }
 
 function selfTest() {
-  // 使い捨ての鍵で JWT の作成と検証を確かめる（公開はしない）
+  // 使い捨ての秘密鍵で JWT の作成と検証を確かめる（公開はしない）
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
   const jwt = appJwt(APP_ID, privateKey, 1_800_000_000);
   const [h, b, s] = jwt.split(".");

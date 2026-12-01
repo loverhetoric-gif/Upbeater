@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync, webcrypto } from "node:crypto";
 import { defineConfig } from "vitest/config";
 
-/** テストのたびに使い捨ての Ed25519 鍵を作る（実際の秘密鍵はリポジトリに置かない） */
+/** テストのたびに使い捨ての Ed25519 署名鍵を作る（実際の秘密鍵はリポジトリに置かない） */
 async function testKey(gen: number) {
   const pair = (await webcrypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as webcrypto.CryptoKeyPair;
   return { gen, jwk: await webcrypto.subtle.exportKey("jwk", pair.privateKey) };
@@ -18,7 +18,7 @@ export default defineConfig(async () => {
     privateKeyEncoding: { type: "pkcs1", format: "pem" },
     publicKeyEncoding: { type: "spki", format: "jwk" as never },
   }) as unknown as { privateKey: string; publicKey: JsonWebKey };
-  // クラウド Runner 用のサービスアカウントの鍵も使い捨て
+  // クラウド Runner 用のサービスアカウントキーも使い捨て
   const sa = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
   return {
     plugins: [

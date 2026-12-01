@@ -7,7 +7,7 @@ import 'app_badge.dart';
 import 'console_common.dart';
 import 'theme.dart';
 
-/// 管理③：配布状況。リポジトリごとのカードに、OS ごとの最新の版と端末ごとの導入状況をまとめる
+/// 管理③：配布状況。リポジトリごとのカードに、OS ごとの最新のバージョンと端末ごとの導入状況をまとめる
 class ConsoleDistributionScreen extends StatefulWidget {
   const ConsoleDistributionScreen({super.key, required this.service});
   final ConsoleService service;
@@ -122,7 +122,7 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
     final notes = <String>[
       if (setting?.paused == true) '一時停止中',
       if (setting?.pinnedSeq != null) '通番 ${setting!.pinnedSeq} に固定',
-      if (setting?.staged == true) '段階配信',
+      if (setting?.staged == true) '段階的ロールアウト',
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -133,7 +133,7 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(platform, style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             Text(
-              latest == null ? '配布できる版がありません' : '最新の版：通番 ${latest.seq}（${latest.filename}）・${formatRelative(latest.createdAt)}',
+              latest == null ? '配布できるバージョンがありません' : '最新のバージョン：通番 ${latest.seq}（${latest.filename}）・${formatRelative(latest.createdAt)}',
               style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
             ),
             if (notes.isNotEmpty) Text(notes.join('・'), style: t.textTheme.bodySmall?.copyWith(color: toneColor('warn', t.colorScheme))),

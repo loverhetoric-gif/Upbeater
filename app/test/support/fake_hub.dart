@@ -26,7 +26,7 @@ class FakeHub {
   Uri get url => Uri.parse('http://127.0.0.1:${server.port}');
   TrustedKeys get keys => TrustedKeys({1: publicX});
 
-  /// 公開中の版（appId → 通番 → 成果物）
+  /// 公開中のバージョン（appId → 通番 → 成果物）
   final releases = <String, Map<int, List<int>>>{};
   final names = <String, String>{};
   final install = <String, Map<String, dynamic>>{};

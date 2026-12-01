@@ -1,8 +1,8 @@
 package job
 
-// Actions の台本との互換：環境変数（GITHUB_SHA など）と、手順ごとのファイル
+// Actions のスクリプトとの互換：環境変数（GITHUB_SHA など）と、手順ごとのファイル
 // （GITHUB_OUTPUT・GITHUB_ENV・GITHUB_PATH・GITHUB_STEP_SUMMARY）。
-// 移行ツールで変換した定義が、台本を書き換えずに動くようにする（docs/DESIGN.md「移行ツール」）。
+// 移行ツールで変換した定義が、スクリプトを書き換えずに動くようにする（docs/DESIGN.md「移行ツール」）。
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 	"github.com/loverhetoric-gif/Upbeater/runner/internal/expr"
 )
 
-// actionsEventName は Upbeater の合図の名前を Actions の名前にする（台本の $GITHUB_EVENT_NAME 用）。
+// actionsEventName は Upbeater のイベントの名前を Actions の名前にする（スクリプトの $GITHUB_EVENT_NAME 用）。
 func actionsEventName(kind string) string {
 	if kind == "manual" {
 		return "workflow_dispatch"
@@ -23,7 +23,7 @@ func actionsEventName(kind string) string {
 	return kind
 }
 
-// compatEnv は Actions の台本が使う環境変数。
+// compatEnv は Actions のスクリプトが使う環境変数。
 func (r *runner) compatEnv(env map[string]string) {
 	j := r.j
 	env["CI"] = "true"

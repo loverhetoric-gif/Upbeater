@@ -7,7 +7,7 @@ CREATE TABLE repos (
   owner_id TEXT NOT NULL,
   full_name TEXT NOT NULL,                  -- 小文字の owner/name
   default_branch TEXT NOT NULL DEFAULT 'main',
-  trigger_on_own_commits INTEGER NOT NULL DEFAULT 0, -- Upbeater 自身のコミットを合図にするか（既定はしない）
+  trigger_on_own_commits INTEGER NOT NULL DEFAULT 0, -- Upbeater 自身のコミットをイベントとして扱うか（既定はしない）
   last_seen_sha TEXT,                       -- 既定ブランチで最後に処理したコミット
   last_reconciled_at INTEGER,
   next_run_number INTEGER NOT NULL DEFAULT 1,
@@ -16,7 +16,7 @@ CREATE TABLE repos (
 );
 CREATE INDEX repos_full_name ON repos (full_name);
 
--- 定義ファイルの写し（既定ブランチの内容。定期実行・手動実行・ブランチ削除の合図で使う）
+-- 定義ファイルの写し（既定ブランチの内容。定期実行・手動実行・ブランチ削除のイベントで使う）
 CREATE TABLE workflows (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
@@ -39,7 +39,7 @@ CREATE TABLE schedules (
   PRIMARY KEY (workflow_id, cron)
 );
 
--- 実行（1 つの合図 × 1 つの定義ファイル）
+-- 実行（1 つのイベント × 1 つの定義ファイル）
 CREATE TABLE runs (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
@@ -224,7 +224,7 @@ CREATE TABLE installs (
   PRIMARY KEY (device_id, repo_id, platform)
 );
 
--- すべての操作の段階・結果・理由
+-- すべての操作のフェーズ・結果・理由
 CREATE TABLE operations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_id TEXT NOT NULL,

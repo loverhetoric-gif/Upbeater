@@ -5,7 +5,7 @@
 /// - 認証は Authorization: Bearer `upb_m_...`（期限なし・失効可）
 /// - 利用者は接続コード（一回限り・15 分）だけを入れる。コードの引き換え
 ///   （POST /v1/console/redeem）で Hub が `upb_m_` を発行し、アプリはそれを
-///   安全な保管場所に置いて以降の呼び出しに使う。利用者に鍵そのものは見せない
+///   安全な保管場所に置いて以降の呼び出しに使う。利用者にトークンそのものは見せない
 library;
 
 import 'dart:convert';
@@ -21,7 +21,7 @@ class McpException implements Exception {
   String toString() => message;
 }
 
-/// 道具が返した失敗（{ok: false, code, reason}）
+/// ツールが返した失敗（{ok: false, code, reason}）
 class ToolException implements Exception {
   ToolException(this.code, this.reason, {this.needsHuman = false});
   final String code;
@@ -91,7 +91,7 @@ class McpClient {
     _initialized = true;
   }
 
-  /// 道具を呼び、結果（structuredContent）を返す
+  /// ツールを呼び、結果（structuredContent）を返す
   Future<Map<String, dynamic>> callTool(String name, [Map<String, dynamic> args = const {}]) async {
     await _ensureInitialized();
     final result = await _rpc('tools/call', {'name': name, 'arguments': args});
@@ -106,7 +106,7 @@ class McpClient {
     return payload;
   }
 
-  /// tools/call の result から道具の返り値を取り出す。
+  /// tools/call の result からツールの返り値を取り出す。
   /// structuredContent があればそれ、無ければ content[0].text の JSON
   static Map<String, dynamic> decodeToolResult(Map<String, dynamic> result) {
     final structured = result['structuredContent'];
@@ -119,13 +119,13 @@ class McpClient {
         if (parsed is Map<String, dynamic>) return parsed;
       }
     }
-    throw McpException('道具の応答を読み取れませんでした');
+    throw McpException('ツールの応答を読み取れませんでした');
   }
 
   void close() => _client.close();
 }
 
-/// 接続コードを引き換えて、接続に使う控え（upb_m_）を返す。
+/// 接続コードを引き換えて、接続に使うトークン（upb_m_）を返す。
 /// 引き換えの口は認証なし（コード自体が資格）。失敗の文言は利用者にそのまま見せる
 Future<String> redeemConsoleCode({required String hubUrl, required String code, http.Client? httpClient}) async {
   final client = httpClient ?? http.Client();

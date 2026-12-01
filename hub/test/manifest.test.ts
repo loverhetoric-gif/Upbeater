@@ -71,7 +71,7 @@ describe("マニフェスト署名", () => {
   });
 });
 
-describe("鍵の世代交代", () => {
+describe("署名鍵の世代交代", () => {
   it("複数世代の公開鍵を受け入れ、失効した世代は拒否する", async () => {
     const gen1 = await signManifest(body(5), { active: 1, keys: ALL }, new Set());
     const gen2 = await signManifest(body(6), { active: 2, keys: ALL }, new Set());
@@ -101,8 +101,8 @@ describe("鍵の世代交代", () => {
   });
 });
 
-describe("古い版へのすり替えの拒否", () => {
-  it("通番が現行より小さい版は、巻き戻し指示がない限り無効", async () => {
+describe("古いバージョンへのすり替えの拒否", () => {
+  it("通番が現行より小さいバージョンは、ロールバック指示がない限り無効", async () => {
     const set = { active: 2, keys: ALL };
     const old = await signManifest(body(3), set, new Set());
     // 正しく署名された過去のマニフェストを再送されても、現行が 5 なら拒否
@@ -110,7 +110,7 @@ describe("古い版へのすり替えの拒否", () => {
     expect(await acceptManifest(old, trusted([2]), new Set(), ctx(3))).toEqual({ ok: false, reason: "same_version" });
     expect((await acceptManifest(old, trusted([2]), new Set(), ctx(2))).ok).toBe(true);
 
-    // 署名付きの明示的な巻き戻し指示があれば受け入れる
+    // 署名付きの明示的なロールバック指示があれば受け入れる
     const rb = await signManifest(body(3, { rollback: { to_seq: 3 } }), set, new Set());
     expect(await acceptManifest(rb, trusted([2]), new Set(), ctx(5))).toMatchObject({ ok: true, action: "rollback" });
 
@@ -119,7 +119,7 @@ describe("古い版へのすり替えの拒否", () => {
     expect(await acceptManifest(mismatch, trusted([2]), new Set(), ctx(5))).toEqual({ ok: false, reason: "downgrade" });
   });
 
-  it("署名の外で巻き戻し指示を付け足しても通らない", async () => {
+  it("署名の外でロールバック指示を付け足しても通らない", async () => {
     const set = { active: 2, keys: ALL };
     const old = await signManifest(body(3), set, new Set());
     const decoded = JSON.parse(new TextDecoder().decode(fromB64url(old.payload))) as ManifestBody;

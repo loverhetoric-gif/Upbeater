@@ -1,4 +1,4 @@
-/// 端末の状態（アプリごとの版・保持している成果物・失敗の回数・設定）。JSON ファイルに保存する。
+/// 端末の状態（アプリごとのバージョン・保持している成果物・失敗の回数・設定）。JSON ファイルに保存する。
 /// 端末トークンは秘密情報のため、ここではなく SecretStore（OS の安全な保管場所）に置く。
 library;
 
@@ -40,10 +40,10 @@ class AppState {
   String name;
   int currentSeq;
 
-  /// 直近 2 つの版（先頭が現行）。失敗・起動しない時はひとつ前に戻す
+  /// 直近 2 つのバージョン（先頭が現行）。失敗・起動しない時はひとつ前に戻す
   List<KeptVersion> kept;
 
-  /// 通番ごとの失敗の回数（同じ版を何度も試さない）
+  /// 通番ごとの失敗の回数（同じバージョンを何度も試さない）
   Map<int, int> failures;
 
   /// idle・up_to_date・downloading・installing・installed・deferred・failed・rolled_back・rejected

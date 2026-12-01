@@ -83,7 +83,7 @@ class ManifestBody {
 class TrustedKeys {
   TrustedKeys(this.keys, [Set<int>? revoked]) : revoked = revoked ?? {};
 
-  /// アプリに埋め込んだ鍵（`--dart-define=UPBEATER_PUBLIC_KEYS={"1":"<x>",...}`）
+  /// アプリに埋め込んだ公開鍵（`--dart-define=UPBEATER_PUBLIC_KEYS={"1":"<x>",...}`）
   factory TrustedKeys.embedded() {
     const raw = String.fromEnvironment('UPBEATER_PUBLIC_KEYS');
     const revokedRaw = String.fromEnvironment('UPBEATER_REVOKED_GENERATIONS');
@@ -99,7 +99,7 @@ class TrustedKeys {
 
   bool get isEmpty => keys.isEmpty;
 
-  /// Hub が失効を知らせた世代を加える（狭めるだけで、新しい鍵は受け入れない）
+  /// Hub が失効を知らせた世代を加える（狭めるだけで、新しい公開鍵は受け入れない）
   TrustedKeys withRevoked(Iterable<int> more) => TrustedKeys(keys, {...revoked, ...more});
 }
 
@@ -170,7 +170,7 @@ Future<ManifestResult> acceptManifest(
   if (!(body.expiresAt > nowMs)) return ManifestRejected('expired');
   if (body.seq > currentSeq) return ManifestAccepted(body, false);
   if (body.seq == currentSeq) return ManifestRejected('same_version');
-  // 通番が現行より小さい版は、署名に含まれた巻き戻し指示がない限り無効（古い版へのすり替え対策）
+  // 通番が現行より小さいバージョンは、署名に含まれたロールバック指示がない限り無効（古いバージョンへのすり替え対策）
   if (body.rollbackToSeq != null && body.rollbackToSeq == body.seq) return ManifestAccepted(body, true);
   return ManifestRejected('downgrade');
 }

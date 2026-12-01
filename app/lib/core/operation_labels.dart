@@ -129,7 +129,7 @@ String operationDetailLine(OperationItem o) {
   final build = d['build'] ?? d['build_number'];
   if (build != null) parts.add('ビルド $build');
   final version = d['version'];
-  if (version != null) parts.add('版 $version');
+  if (version != null) parts.add('バージョン $version');
   final runner = d['runner'];
   if (runner is String && runner.isNotEmpty) parts.add(runner);
   final conclusion = d['conclusion'];

@@ -1,4 +1,4 @@
-/** 応答と入力検証の共通部品 */
+/** 応答と入力検証の共通モジュール */
 export class HttpError extends Error {
   constructor(
     public readonly status: number,

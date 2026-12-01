@@ -12,7 +12,7 @@ enum NotifyCategory {
   /// 実行の完了（成功・失敗）
   runCompleted,
 
-  /// 配布（新しい版の用意完了・端末への導入完了・TestFlight 送信）
+  /// 配布（新しいバージョンの用意完了・端末への導入完了・TestFlight 送信）
   distribution,
 
   /// 要対応（人の判断が要る失敗）の新規発生
@@ -109,13 +109,13 @@ List<NotifyCandidate> detectNotifications({
 
     if (!enabled.contains(NotifyCategory.distribution)) continue;
 
-    // 新しい版の用意ができた
+    // 新しいバージョンの用意ができた
     if (o.kind == 'release' && o.stage == 'ready' && o.status == 'ok') {
       final line = operationDetailLine(o);
       out.add(NotifyCandidate(
         category: NotifyCategory.distribution,
         notificationId: 300000 + o.id,
-        title: '$name：新しい版の用意ができました',
+        title: '$name：新しいバージョンの用意ができました',
         body: line.isEmpty ? '配布できる状態になりました' : line,
       ));
       continue;

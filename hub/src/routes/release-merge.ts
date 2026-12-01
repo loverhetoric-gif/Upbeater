@@ -1,6 +1,6 @@
 /**
  * POST /v1/release-merge
- * 外部の承認の仕組み（WORLD ruler. の release）が、承認後にマージを依頼する受け口。
+ * 外部の承認の仕組み（WORLD ruler. の release）が、承認後にマージを依頼するエンドポイント。
  * - 認証は MCP と同じ（接続用トークン upb_m_ か OAuth の upb_at_）
  * - 本体は {repo, number, request_id}。登録済みのリポジトリだけを、mergePrOp で request_id 付きに実行する
  * - 同じ request_id の再依頼は、完了済みなら完了済みの結果を返す（二重にマージしない）
@@ -38,7 +38,7 @@ export async function handleReleaseMerge(req: Request, env: Env): Promise<Respon
   // 登録済みのリポジトリか（この利用者のもの）は mergePrOp が確かめる。request_id を必ず付けて渡す
   const r = await mergePrOp({ env, gh: createGitHubClient(env), owner_id: owner }, { repo, number, request_id: requestId });
   if (r.ok) {
-    const note = r.duplicate ? "同じ依頼 ID の完了済みの結果を返しました" : r.resumed ? "前回止まった段階から続けて完了しました" : undefined;
+    const note = r.duplicate ? "同じ依頼 ID の完了済みの結果を返しました" : r.resumed ? "前回止まったフェーズから続けて完了しました" : undefined;
     return json({ ok: true, merged: r.result.merged === true, ...(note ? { note } : {}) });
   }
   return json({ ok: false, merged: false, reason: r.reason, code: r.code, retryable: r.retryable, needs_human: r.needs_human });

@@ -1,11 +1,11 @@
 # Upbeater のクラウド Runner（Google Cloud Run Jobs で、Linux のジョブを 1 件だけ実行して終わる）
-# 組み立て：リポジトリの直下で docker build -f cloud-runner/Dockerfile .（cloud-runner/deploy.sh が Cloud Build で行う）
+# ビルド：リポジトリの直下で docker build -f cloud-runner/Dockerfile .（cloud-runner/deploy.sh が Cloud Build で行う）
 FROM golang:1.24-bookworm AS build
 WORKDIR /src
 COPY runner/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=cloud" -o /upbeater-runner .
 
-# よく使う道具を入れておく（特定の言語・アプリに寄せない。足りない道具は各ジョブの手順で入れる）
+# よく使うツールを入れておく（特定の言語・アプリに寄せない。足りないツールは各ジョブの手順で入れる）
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \

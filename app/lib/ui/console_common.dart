@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/operation_labels.dart';
 import 'app_badge.dart';
 
-/// 管理画面の共通部品。色・言い方は受け手の画面（theme.dart の StatusStyle）に揃える
+/// 管理画面の共通モジュール。色・言い方は受け手の画面（theme.dart の StatusStyle）に揃える
 
 /// 状態チップ（色の帯＋アイコン＋ラベル）
 class StatusChip extends StatelessWidget {

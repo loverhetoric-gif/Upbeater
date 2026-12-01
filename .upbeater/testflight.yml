@@ -1,8 +1,8 @@
-# Upbeater アプリ（iPhone 版）を署名して組み立て、TestFlight へ送る。手動実行の時だけ動かす。
+# Upbeater アプリ（iPhone バージョン）を署名してビルド、TestFlight へ送る。手動実行の時だけ動かす。
 # - 事前に App Store Connect でアプリ（バンドルID com.upbeater.upbeater）の枠を作っておく（API では作れない）
 # - 署名と送信には App Store Connect API のパスを使う。.p8 ファイルはこの Mac の ~/.appstoreconnect/private_keys/ にだけ置き、リポジトリには入れない
-# - 版番号（ビルド番号）は Upbeater の実行番号（リポジトリの中で必ず増える）。app-android.yml と同じ
-# - 端末に埋め込む公開鍵は、組み立てのたびに Hub の GET /v1/keys から取る（app-android.yml と同じ）
+# - バージョン番号（ビルド番号）は Upbeater の実行番号（リポジトリの中で必ず増える）。app-android.yml と同じ
+# - 端末に埋め込む公開鍵は、ビルドのたびに Hub の GET /v1/keys から取る（app-android.yml と同じ）
 # - 送り先のグループ（テスター）は App Store Connect 側の設定に従う。0 人のグループへは送らない
 
 name: testflight
@@ -13,7 +13,7 @@ env:
   HUB: https://upbeater.loverhetoric.com
 jobs:
   iphone:
-    name: 組み立てて TestFlight へ送る
+    name: ビルドして TestFlight へ送る
     runs-on: macos
     timeout: 60
     concurrency:
@@ -42,7 +42,7 @@ jobs:
           echo "HUB_REVOKED_GENERATIONS=$REV" >> "$GITHUB_ENV"
           echo "埋め込む公開鍵の世代：$(printf '%s' "$PUB" | python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)))')"
 
-      - name: 署名して組み立て、TestFlight へ送る
+      - name: 署名してビルド、TestFlight へ送る
         working-directory: app
         run: |
           set -euo pipefail

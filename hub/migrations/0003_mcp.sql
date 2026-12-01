@@ -65,7 +65,7 @@ CREATE TABLE oauth_tokens (
 CREATE INDEX oauth_tokens_grant ON oauth_tokens (grant_id);
 CREATE INDEX oauth_tokens_expires ON oauth_tokens (expires_at);
 
--- GitHub 操作の依頼（依頼 ID で重複を検知し、失敗した段階から再開する）
+-- GitHub 操作の依頼（依頼 ID で重複を検知し、失敗したフェーズから再開する）
 CREATE TABLE github_requests (
   owner_id TEXT NOT NULL,
   request_id TEXT NOT NULL,
@@ -73,7 +73,7 @@ CREATE TABLE github_requests (
   input_hash TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed')),
   stage TEXT,
-  state TEXT NOT NULL DEFAULT '{}',        -- 段階ごとの途中結果（JSON）
+  state TEXT NOT NULL DEFAULT '{}',        -- フェーズごとの途中結果（JSON）
   result TEXT,
   error TEXT,
   created_at INTEGER NOT NULL,
@@ -81,10 +81,10 @@ CREATE TABLE github_requests (
   PRIMARY KEY (owner_id, request_id)
 );
 
--- リポジトリの合図の一時停止（手動実行は止めない）
+-- リポジトリのイベントの一時停止（手動実行は止めない）
 ALTER TABLE repos ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
 
--- MCP から利用者の依頼で作ったコミット・PR。Upbeater 自身の書き込みでも、これらは合図にする
+-- MCP から利用者の依頼で作ったコミット・PR。Upbeater 自身の書き込みでも、これらはイベントとして扱う
 CREATE TABLE requested_refs (
   owner_id TEXT NOT NULL,
   repo_full_name TEXT NOT NULL,            -- 小文字の owner/name

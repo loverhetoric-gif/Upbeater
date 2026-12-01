@@ -300,7 +300,7 @@ function steps(c: Ctx, n: Node | undefined, jobId: string): Step[] {
       if (!uses) return;
       const base = uses.split("@")[0]!;
       if (!(BUILTIN_COMPONENTS as readonly string[]).includes(base)) {
-        return c.err(get(it, "uses"), `組み込み部品「${uses}」はありません（使えるもの：${BUILTIN_COMPONENTS.join("・")}）`);
+        return c.err(get(it, "uses"), `組み込みアクション「${uses}」はありません（使えるもの：${BUILTIN_COMPONENTS.join("・")}）`);
       }
       const w = strMap(c, get(it, "with"), `${where}.with`);
       out.push({ kind: "uses", uses, ...(id ? { id } : {}), ...common, ...(Object.keys(w).length ? { with: w } : {}), ...(Object.keys(env).length ? { env } : {}), ...(timeout ? { timeout } : {}), ...(continueOnError ? { continueOnError } : {}) });

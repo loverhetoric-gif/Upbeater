@@ -4,7 +4,7 @@ import { canonicalJson, FORMAT, MAX_ATTEMPTS, runHubOut, signEnvelope } from "..
 import type { Env } from "../src/env";
 import { claim, finish, pushAndRun, registerRepo, registerRunner } from "./helpers";
 
-// テスト専用の使い捨ての鍵（32 バイトの base64url）
+// テスト専用の使い捨ての署名鍵（32 バイトの base64url）
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(7))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const ONE = `on: { push: { branches: [main] } }\njobs:\n  build:\n    runs-on: linux\n    steps: [{ run: make }]\n`;
 const wired = (): Env => ({ ...env, HUB_KEY_LOVERHETORIC: KEY, HUB_WORLDRULERS_URL: "https://relay.test/" }) as Env;
@@ -19,7 +19,7 @@ async function failedRun(conclusion: "failure" | "success" = "failure") {
 }
 
 describe("LOVE connect HUB への失敗の知らせ", () => {
-  it("鍵か送り先が無い間は何もしない", async () => {
+  it("署名鍵か送り先が無い間は何もしない", async () => {
     expect(await runHubOut({ ...env, HUB_KEY_LOVERHETORIC: undefined, HUB_WORLDRULERS_URL: "https://relay.test" } as Env)).toBeNull();
     expect(await runHubOut({ ...env, HUB_KEY_LOVERHETORIC: KEY, HUB_WORLDRULERS_URL: "" } as Env)).toBeNull();
   });
@@ -79,7 +79,7 @@ describe("LOVE connect HUB への失敗の知らせ", () => {
     expect(new Set(bodies).size).toBe(1); // 番号・時刻・署名が同じ封筒のまま
   });
 
-  it("鍵の誤り・許可されていない（4xx）は送り直さず、理由の符号だけ残す", async () => {
+  it("署名鍵の誤り・許可されていない（4xx）は送り直さず、理由の符号だけ残す", async () => {
     const e = wired();
     await runHubOut(e, Date.now() - 10_000);
     await failedRun();
@@ -102,16 +102,16 @@ describe("LOVE connect HUB への失敗の知らせ", () => {
     expect(last).toMatchObject({ dead: 1 });
   });
 
-  it("鍵が読めない（短すぎる）間は、位置を進めず何も預けない", async () => {
+  it("署名鍵が読めない（短すぎる）間は、位置を進めず何も保存しない", async () => {
     const e = { ...wired(), HUB_KEY_LOVERHETORIC: "short" } as Env;
     await runHubOut(e, Date.now() - 10_000);
     await failedRun();
     expect(await runHubOut(e, Date.now() + 1000, async () => reply(200))).toMatchObject({ queued: 0 });
-    // 鍵が置かれたら、その間の失敗も送る
+    // 署名鍵が置かれたら、その間の失敗も送る
     expect(await runHubOut(wired(), Date.now() + 2000, async () => reply(200))).toMatchObject({ queued: 1, sent: 1 });
   });
 
-  it("canonicalJson は項目名を並べ替える（受け口と同じ規則）", () => {
+  it("canonicalJson は項目名を並べ替える（エンドポイントと同じ規則）", () => {
     expect(canonicalJson({ b: 1, a: { d: [1, undefined], c: "x" } })).toBe('{"a":{"c":"x","d":[1,null]},"b":1}');
   });
 });

@@ -37,7 +37,7 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 
-/** PKCS#1（RSA PRIVATE KEY）を PKCS#8（PRIVATE KEY）に包む。GitHub が配る鍵は PKCS#1 */
+/** PKCS#1（RSA PRIVATE KEY）を PKCS#8（PRIVATE KEY）に包む。GitHub が配る秘密鍵は PKCS#1 */
 export function pkcs1ToPkcs8(pkcs1: Uint8Array): Uint8Array {
   const version = new Uint8Array([0x02, 0x01, 0x00]);
   const rsaOid = new Uint8Array([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);

@@ -44,7 +44,7 @@ func Paths(stateDir string) (work, spool, lock string) {
 }
 
 // workBase は作業場所の親。空白を含むパス（macOS の ~/Library/Application Support など）は、
-// パスを URL として扱う道具（file:// の %20）や引用符の無い台本を壊すので、空白の無い所に置く。
+// パスを URL として扱うツール（file:// の %20）や引用符の無いスクリプトを壊すので、空白の無い所に置く。
 // 置き場所ごとに名前を分け、同じ端末の別の Runner と混ざらないようにする。
 func workBase(stateDir string) string {
 	w := filepath.Join(stateDir, "work")

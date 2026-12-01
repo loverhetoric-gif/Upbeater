@@ -92,7 +92,7 @@ export async function rpc(tokenValue: string | null, method: string, params?: un
 /** MCP で接続し、リポジトリを登録した状態にする */
 export async function connectWithRepo(repo = "acme/widget", opts: { login?: string; id?: number } = {}) {
   const c = await connect(opts);
-  await mockCall("seed", { repo, branch: "main", files: { "README.md": "初版\n" }, default: true });
+  await mockCall("seed", { repo, branch: "main", files: { "README.md": "最初のバージョン\n" }, default: true });
   const r = await tool(c.access, "register_repo", { repo });
   if (!r.ok) throw new Error(`登録に失敗：${JSON.stringify(r)}`);
   return c;
