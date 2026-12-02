@@ -1,4 +1,5 @@
 /** POST /webhook/github：push・pull_request・delete を受ける */
+import { enqueueDone } from "../notify";
 import { onPullRequestEvent, type PullEventPayload } from "../automerge";
 import { coordinatorCall, type EventOutcome } from "../coordinator";
 import { createGitHubClient, parseRepo, type GitHubClient } from "../github";
@@ -22,7 +23,7 @@ interface Payload {
   pusher?: { name?: string };
   repository?: { full_name?: string };
   commits?: { added?: string[]; modified?: string[]; removed?: string[] }[];
-  pull_request?: { number?: number; merged?: boolean; draft?: boolean; head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }; base?: { ref?: string; repo?: { full_name?: string } } };
+  pull_request?: { number?: number; title?: string; merged?: boolean; draft?: boolean; head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }; base?: { ref?: string; repo?: { full_name?: string } } };
 }
 
 /** Webhook の中身をイベントとして扱う。扱わないものは null */
@@ -107,6 +108,12 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   if ((ins.meta.changes ?? 0) === 0) return json({ ok: true, duplicate: true });
   // LIFElive にも渡す（登録していないリポジトリ・ここで扱わない PR の閉じも含めて）
   await forwardToLifelive(env, event, delivery, raw, req.headers.get("x-hub-signature-256") ?? "");
+
+  // 完了通知：PR のマージ（Upbeater・自動マージ・GitHub の画面のどれでも、ここで 1 回だけ拾う。登録していないリポジトリも対象）
+  if (event === "pull_request" && payload.action === "closed" && payload.pull_request?.merged === true && typeof payload.pull_request.number === "number") {
+    const pr = payload.pull_request as { number: number; title?: string };
+    await enqueueDone(env, { repo: payload.repository?.full_name ?? "", kind: "merge", key: `pr${pr.number}`, title: `PR #${pr.number} ${pr.title ?? ""}` });
+  }
 
   // 自動マージの予約への反映（新しいコミット・クローズ・準備完了）。run の作成のイベントとは別に、Upbeater 自身の書き込みでも反映する
   if (event === "pull_request") {

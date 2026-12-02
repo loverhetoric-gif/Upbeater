@@ -5,6 +5,7 @@ import { sweepAutoMerges } from "./automerge";
 import { dispatchCloudRunners } from "./cloud";
 import { flushChecks } from "./checks";
 import { runHubOut } from "./hubout";
+import { flushNotifyEvents } from "./notify";
 import { coordinatorCall } from "./coordinator";
 import type { Env, JobRow, JobSpec, RepoRow } from "./env";
 import { createGitHubClient, parseRepo, type GitHubClient } from "./github";
@@ -170,6 +171,8 @@ export async function runCron(env: Env, now = Date.now()): Promise<void> {
     ["checks", () => flushChecks(env, { now })],
     // 失敗した実行を LOVE connect HUB（WORLD ruler.）へ知らせる（署名鍵と送り先がそろっている時だけ。hubout.ts）
     ["hub-out", () => runHubOut(env, now)],
+    // 完了通知（APNs）の送り直し（送る物が無ければ索引を見るだけ）
+    ["notify", () => flushNotifyEvents(env, now)],
     [
       "cleanup",
       () =>

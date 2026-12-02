@@ -9,7 +9,8 @@
 //   GITHUB_APP_CLIENT_SECRET MCP の OAuth（GitHub でのログイン）
 //   GCP_SERVICE_ACCOUNT_KEY クラウド Runner（Cloud Run Jobs）を起動するサービスアカウントキー（cloud-runner/deploy.sh が入れる）
 //   MANIFEST_SIGNING_KEYS   端末への配布のマニフェスト署名用の Ed25519 秘密鍵（開発順序6）
-//   HUB_KEY_LOVERHETORIC    LOVE connect HUB の会社ごとの署名鍵（WORLD ruler. と同じ値。失敗した実行の知らせに署名する。hubout.ts）
+//   APNS_KEY_P8             完了通知（Apple のプッシュ通知）の認証キー .p8 の中身。APNS_KEY_ID・APNS_TEAM_ID も一緒に入れる（apns.ts。無い間は送らない）
+//   HUB_KEY_LOVERHETORIC   LOVE connect HUB の会社ごとの署名鍵（WORLD ruler. と同じ値。失敗した実行の知らせに署名する。hubout.ts）
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "upbeater-hub",

@@ -85,6 +85,23 @@ class ConsoleService extends ChangeNotifier {
     return ((r['repos'] as List?) ?? const []).whereType<Map<String, dynamic>>().map(RepoItem.fromJson).toList();
   }
 
+  /// サーバーからの完了通知の設定（リポジトリごと。設定の無いものは全部オン）
+  Future<ServerNotifyState> fetchNotifySettings() async => ServerNotifyState.fromJson(await client.callTool('get_notify_settings'));
+
+  /// 種類（merge / deploy / testflight）を 1 つ切り替える
+  Future<void> setNotifySetting(String repo, String kind, bool enabled) async {
+    await client.callTool('set_notify_settings', {'repo': repo, kind: enabled});
+  }
+
+  /// この端末（iPhone・Mac）を、完了通知（APNs）を受ける端末として Hub に登録する
+  Future<void> registerPushDevice({required String token, required String platform, required String environment, String bundleId = 'com.upbeater.upbeater'}) async {
+    await client.callTool('register_push_device', {'token': token, 'platform': platform, 'bundle_id': bundleId, 'environment': environment});
+  }
+
+  Future<void> unregisterPushDevice(String token) async {
+    await client.callTool('unregister_push_device', {'token': token});
+  }
+
   Future<List<RunItem>> fetchRuns({int limit = 50}) async {
     final r = await client.callTool('list_runs', {'limit': limit});
     return ((r['runs'] as List?) ?? const []).whereType<Map<String, dynamic>>().map(RunItem.fromJson).toList();

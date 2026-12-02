@@ -1,0 +1,33 @@
+# PR の検査（check）：hub の型検査・試験と、app の解析・試験。マージ前に必ず通す。
+name: check
+on:
+  pull_request:
+    branches: [main]
+env:
+  FLUTTER_VERSION: 3.47.7
+jobs:
+  hub:
+    name: ハブの型検査と試験
+    runs-on: macos
+    timeout: 15
+    steps:
+      - uses: checkout
+      - run: npm ci --no-audit --no-fund
+        working-directory: hub
+      - run: npx tsc --noEmit && npx vitest run
+        working-directory: hub
+  app:
+    name: アプリの解析と試験
+    runs-on: macos
+    timeout: 20
+    steps:
+      - uses: checkout
+      - uses: setup-flutter
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter pub get
+        working-directory: app
+      - run: flutter analyze
+        working-directory: app
+      - run: flutter test
+        working-directory: app

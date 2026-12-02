@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key>
+	<false/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- 完了通知（APNs）を受けるための権利。署名とプロビジョニングプロファイルが要るため、既定のビルド（flutter build macos）には入れない。
+	     scripts/build-macos-push.sh で、開発チームの署名つきでビルドした時だけ使う。開発署名のトークンは sandbox 用になる -->
+	<key>com.apple.developer.aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

@@ -19,6 +19,16 @@ enum NotifyCategory {
   attention,
 }
 
+/// Hub が送る完了通知の種類。ワークフロー名の語で見分ける（hub/src/notify.ts の classifyWorkflow と同じ規則）
+enum ServerNotifyKind { testflight, deploy }
+
+ServerNotifyKind? serverNotifyKindOf(String workflow) {
+  final s = workflow.toLowerCase().replaceAll(RegExp(r'[-_\s]'), '');
+  if (s.contains('testflight')) return ServerNotifyKind.testflight;
+  if (RegExp(r'(deploy|release|publish|公開|配信|デプロイ)').hasMatch(s)) return ServerNotifyKind.deploy;
+  return null;
+}
+
 /// 前回確認した位置
 class NotifyWatermark {
   const NotifyWatermark({this.initialized = false, this.lastRunUpdatedMs = 0, this.lastOperationId = 0});
@@ -65,6 +75,7 @@ List<NotifyCandidate> detectNotifications({
   required List<OperationItem> operations,
   required NotifyWatermark watermark,
   required Set<NotifyCategory> enabled,
+  ServerNotifyState? server,
 }) {
   if (!watermark.initialized) return const [];
   final out = <NotifyCandidate>[];
@@ -74,6 +85,8 @@ List<NotifyCandidate> detectNotifications({
     for (final r in runs) {
       final ms = r.updatedAt?.millisecondsSinceEpoch ?? 0;
       if (ms <= watermark.lastRunUpdatedMs || r.status != 'completed') continue;
+      // サーバーからの通知が有効なリポジトリの、公開・TestFlight の成功は、サーバー側が知らせる（二重に鳴らさない）
+      if (_coveredByServer(server, r.repo, r.workflow, r.conclusion)) continue;
       final name = repoDisplayName(r.repo);
       final testFlight = isTestFlightRelated(workflow: r.workflow);
       final result = switch (r.conclusion) {
@@ -135,6 +148,7 @@ List<NotifyCandidate> detectNotifications({
 
     // TestFlight 送信の完了（実行の完了通知と重なる場合は実行側を優先し、こちらは記録ベースの補完）
     if (o.kind == 'run' && o.stage == 'completed' && o.status == 'ok' && isTestFlightRelated(detail: o.detail)) {
+      if (server != null && server.deliveryConfigured && server.of(o.repo ?? '').testflight) continue;
       out.add(NotifyCandidate(
         category: NotifyCategory.distribution,
         notificationId: 500000 + o.id,
@@ -144,4 +158,14 @@ List<NotifyCandidate> detectNotifications({
     }
   }
   return out;
+}
+
+bool _coveredByServer(ServerNotifyState? server, String repo, String workflow, String? conclusion) {
+  if (server == null || !server.deliveryConfigured || conclusion != 'success') return false;
+  final settings = server.of(repo);
+  return switch (serverNotifyKindOf(workflow)) {
+    ServerNotifyKind.testflight => settings.testflight,
+    ServerNotifyKind.deploy => settings.deploy,
+    null => false,
+  };
 }

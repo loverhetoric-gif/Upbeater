@@ -266,3 +266,42 @@ class OperationItem {
   final Map<String, dynamic> detail;
   final DateTime? createdAt;
 }
+
+/// サーバー（Hub）からの完了通知の設定（マージ・公開・TestFlight）。設定の無いリポジトリは全部オン
+class ServerNotifyState {
+  const ServerNotifyState({this.deliveryConfigured = false, this.repos = const {}});
+
+  factory ServerNotifyState.fromJson(Map<String, dynamic> j) {
+    final repos = <String, RepoNotify>{};
+    for (final r in (j['repos'] as List?) ?? const []) {
+      if (r is Map<String, dynamic>) {
+        final name = _s(r['repo']).toLowerCase();
+        if (name.isNotEmpty) repos[name] = RepoNotify.fromJson(r);
+      }
+    }
+    return ServerNotifyState(deliveryConfigured: j['delivery_configured'] == true, repos: repos);
+  }
+
+  /// サーバーから通知を送れる状態か（false の間は、アプリ自前の確認だけで通知する）
+  final bool deliveryConfigured;
+  final Map<String, RepoNotify> repos;
+
+  /// 送れる状態かだけを差し替えたもの（この端末が未登録の間は false にして、アプリ自前の確認に任せる）
+  ServerNotifyState withDelivery(bool configured) => ServerNotifyState(deliveryConfigured: deliveryConfigured && configured, repos: repos);
+
+  RepoNotify of(String repo) => repos[repo.toLowerCase()] ?? const RepoNotify();
+}
+
+class RepoNotify {
+  const RepoNotify({this.merge = true, this.deploy = true, this.testflight = true});
+  RepoNotify.fromJson(Map<String, dynamic> j)
+      : merge = j['merge'] != false,
+        deploy = j['deploy'] != false,
+        testflight = j['testflight'] != false;
+  final bool merge;
+  final bool deploy;
+  final bool testflight;
+
+  RepoNotify copyWith({bool? merge, bool? deploy, bool? testflight}) =>
+      RepoNotify(merge: merge ?? this.merge, deploy: deploy ?? this.deploy, testflight: testflight ?? this.testflight);
+}

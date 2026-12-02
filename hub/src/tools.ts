@@ -13,6 +13,8 @@ import { assembleLogs, RUNNER_ONLINE_MS } from "./routes/runner";
 import { createSecretForm } from "./routes/secret-form";
 import { createDeviceCode, targetsOf } from "./distribute";
 import { createConsoleCode } from "./console";
+import { apnsConfigured } from "./apns";
+import { getNotifySettings, NOTIFY_DEFAULTS, registerPushDevice, setNotifySettings, unregisterPushDevice, type NotifySettings } from "./notify";
 import { convertWorkflow, type ConvertResult } from "./workflow/convert";
 
 // ───────── 入力の検証（JSON Schema の部分集合） ─────────
@@ -871,6 +873,91 @@ export const TOOLS: Tool[] = [
       await ctx.env.DB.prepare("UPDATE repos SET auto_merge_enabled = 0 WHERE id = ?").bind(repo.id).run();
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: repo.id, kind: "auto_merge", stage: "setting_disabled", status: "ok", reason: "自動マージを無効にしました" });
       return { ok: true, repo: repo.full_name, enabled: false };
+    },
+  },
+  {
+    name: "get_notify_settings",
+    title: "完了通知の設定の確認",
+    description:
+      "リポジトリの完了通知（マージ・公開・TestFlight への提出。iPhone と Mac に鳴る）のオン・オフを返す。設定の無いリポジトリは、すべてオン（既定）。repo を省くと、設定を変えたことのあるリポジトリの一覧と既定値を返す",
+    inputSchema: { type: "object", properties: { repo: { type: "string", description: "リポジトリ（owner/name）。省略可", maxLength: 200 } } },
+    annotations: { readOnlyHint: true },
+    async run(ctx, a) {
+      if (typeof a.repo === "string") {
+        const ref = checkRepoName(a.repo);
+        const full = `${ref.owner}/${ref.name}`.toLowerCase();
+        return { ok: true, repo: full, delivery_configured: apnsConfigured(ctx.env), ...(await getNotifySettings(ctx.env, full)) };
+      }
+      const rows = await ctx.env.DB.prepare("SELECT repo_full_name, merge_enabled, deploy_enabled, testflight_enabled FROM notify_settings ORDER BY repo_full_name LIMIT 200").all<{
+        repo_full_name: string;
+        merge_enabled: number;
+        deploy_enabled: number;
+        testflight_enabled: number;
+      }>();
+      return {
+        ok: true,
+        /** サーバーからの通知（APNs）が実際に送れる状態か（認証キーがそろっているか）。false の間、アプリは自前の確認で通知する */
+        delivery_configured: apnsConfigured(ctx.env),
+        defaults: NOTIFY_DEFAULTS,
+        repos: rows.results.map((r) => ({ repo: r.repo_full_name, merge: r.merge_enabled === 1, deploy: r.deploy_enabled === 1, testflight: r.testflight_enabled === 1 })),
+      };
+    },
+  },
+  {
+    name: "set_notify_settings",
+    title: "完了通知の設定",
+    description: "リポジトリごとに、完了通知の種類（merge=マージ・deploy=公開・testflight=TestFlight への提出）をオン・オフする。指定した種類だけ変わる",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repo: repoArg,
+        merge: { type: "boolean", description: "マージの完了を通知する" },
+        deploy: { type: "boolean", description: "公開（デプロイ）の完了を通知する" },
+        testflight: { type: "boolean", description: "TestFlight への提出の完了を通知する" },
+      },
+      required: ["repo"],
+    },
+    annotations: { idempotentHint: true },
+    async run(ctx, a) {
+      const repo = await ownedRepo(ctx, a.repo as string);
+      const patch: Partial<NotifySettings> = {};
+      for (const k of ["merge", "deploy", "testflight"] as const) if (typeof a[k] === "boolean") patch[k] = a[k] as boolean;
+      const next = await setNotifySettings(ctx.env, repo.full_name, patch);
+      return { ok: true, repo: repo.full_name, ...next };
+    },
+  },
+  {
+    name: "register_push_device",
+    title: "通知を受ける端末の登録",
+    description:
+      "Upbeater アプリ（iPhone・Mac）が、完了通知を受ける端末（APNs のデバイストークン）を登録する。アプリが通知の許可を得た後に自動で呼ぶ。同じトークンを何度呼んでも増えない",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string", description: "APNs のデバイストークン（16 進）", maxLength: 200 },
+        platform: { type: "string", enum: ["ios", "macos"], description: "端末の種類" },
+        bundle_id: str("アプリのバンドル ID（apns-topic）", 100),
+        environment: { type: "string", enum: ["production", "sandbox"], description: "TestFlight・App Store は production、開発ビルドは sandbox" },
+      },
+      required: ["token", "platform", "bundle_id", "environment"],
+    },
+    annotations: { idempotentHint: true },
+    async run(ctx, a) {
+      const token = (a.token as string).toLowerCase();
+      if (!/^[0-9a-f]{32,200}$/.test(token)) throw new OpError("invalid_token", "デバイストークンの形が正しくありません");
+      if (!/^[A-Za-z0-9.-]{3,100}$/.test(a.bundle_id as string)) throw new OpError("invalid_bundle_id", "バンドル ID の形が正しくありません");
+      const r = await registerPushDevice(ctx.env, { owner_id: ctx.owner_id, token, platform: a.platform as "ios" | "macos", bundle_id: a.bundle_id as string, environment: a.environment as "production" | "sandbox" });
+      return { ok: true, registered: true, changed: r.changed, delivery_configured: apnsConfigured(ctx.env) };
+    },
+  },
+  {
+    name: "unregister_push_device",
+    title: "通知を受ける端末の登録の解除",
+    description: "完了通知を受ける端末の登録を解除する（アプリの通知をオフにした時・接続を解除した時）",
+    inputSchema: { type: "object", properties: { token: { type: "string", description: "APNs のデバイストークン", maxLength: 200 } }, required: ["token"] },
+    annotations: { idempotentHint: true },
+    async run(ctx, a) {
+      return { ok: true, removed: await unregisterPushDevice(ctx.env, ctx.owner_id, (a.token as string).toLowerCase()) };
     },
   },
   {

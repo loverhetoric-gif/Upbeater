@@ -48,6 +48,13 @@ export interface Env {
   GCP_SERVICE_ACCOUNT_KEY?: string;
   GITHUB_TOKEN?: string;
   MANIFEST_SIGNING_KEYS?: string;
+  /** 完了通知（APNs）。認証キー（.p8 の中身）。無い間は送らない。apns.ts */
+  APNS_KEY_P8?: string;
+  /** APNs の認証キーの ID・チーム ID（秘密ではないが、キーと一緒に設定する） */
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+  /** テスト用：APNs の送り先を差し替える */
+  APNS_HOST_OVERRIDE?: string;
   /** LOVE connect HUB の会社ごとの署名鍵（base64url・32 バイト以上。会社 loverhetoric。WORLD ruler. と同じ値）。無い間は知らせを送らない */
   HUB_KEY_LOVERHETORIC?: string;
 }

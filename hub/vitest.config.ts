@@ -42,6 +42,11 @@ export default defineConfig(async () => {
             GITHUB_APP_CLIENT_SECRET: "test-github-client-secret",
             ALLOWED_GITHUB_USERS: "allowed-user,424242",
             GITHUB_POLL_MS: "5",
+            // 完了通知（APNs）のテスト用：使い捨ての認証キー。送り先は実在しない
+            APNS_KEY_P8: generateKeyPairSync("ec", { namedCurve: "P-256", privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey,
+            APNS_KEY_ID: "TESTKEY123",
+            APNS_TEAM_ID: "TESTTEAM12",
+            APNS_HOST_OVERRIDE: "https://apns.test",
             GCP_PROJECT: "test-project",
             GCP_REGION: "asia-northeast1",
             CLOUD_RUN_JOB: "upbeater-runner",

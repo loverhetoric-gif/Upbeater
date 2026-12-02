@@ -90,7 +90,7 @@ jobs:
 
 ### 配布の実装（開発順序6）
 
-- 費用 0 円にするため、通知サービス（FCM・APNs）は使わない。端末のアプリが起動時・復帰時・15 分ごとに Hub に照合する。iOS はこの照合の仕組みではなく、`install-ios`（同じ Wi-Fi 越しの導入）で配る
+- 新しいバージョンの照合は、端末のアプリが起動時・復帰時・15 分ごとに Hub に照合する（配布の通知に FCM・APNs は使わない）。iOS はこの照合の仕組みではなく、`install-ios`（同じ Wi-Fi 越しの導入）で配る。マージ・公開・TestFlight の完了通知だけは、下の「完了通知（APNs）」で Apple のプッシュ通知を使う
 - バージョン：`distribute` の手順で Runner が送ったファイル（成果物の名前 `distribute-<OS>`）を候補にし、ジョブが成功して、既定ブランチの push・手動・定期実行のときだけ配布できるバージョン（ready）にする。通番はリポジトリ × OS ごと。PR・フォーク・失敗したジョブの成果物は捨てる。`distribute.install` に導入の設定（`package`・`bundle`・`bundle_id`・`when_running`・`health_seconds`）を書くと、署名に含めて端末に届く
 - 端末 API：`POST /v1/devices/register`（一回限りの登録コード → 端末トークン。ハッシュのみ保存）・`GET /v1/devices/apps`（app_id はリポジトリの ID）・`POST /v1/devices/check`（途中のバージョンを飛ばして最新のバージョンの署名つきマニフェスト。取得の URL は 10 分の短期限で、暗号鍵は SECRETS_KEY から導く）・`POST /v1/devices/report`・`GET /v1/artifacts/:id`（Range・If-Range に対応）
 - 安全装置（`dist_settings`）：OS ごとの一時停止・ロールバック（指定のバージョンに固定し、署名つきのロールバックの指示を出す）・段階的ロールアウト（先行する 1 台が入れ終えてから残り全台）。同じバージョンが 2 台以上で失敗したら、そのバージョンを止め（halted）、人の判断が要るものとして記録する
@@ -233,3 +233,19 @@ Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わな�
 
 - GitHub App の作成（Webhook・Checks・コミットの状態・PR 操作の権限）
 - iOS への配布：有料の Apple Developer 登録の有無
+
+## 完了通知（APNs）
+
+マージ・公開（デプロイ）・TestFlight への提出が終わったら、Hub から Apple のプッシュ通知（APNs）で Upbeater アプリ（iPhone・Mac）へ直接知らせる。アプリを閉じていても届く。WORLD ruler. など他のサービスは経由しない（新しい外部サービスは足さない）。
+
+- **検知（Hub）**：
+  - マージ：GitHub の Webhook（`pull_request` の `closed` かつ `merged`）。Upbeater・自動マージ・GitHub の画面のどのマージも 1 か所で拾う。登録していないリポジトリも対象
+  - 公開・TestFlight：Upbeater の実行が成功して終わった時（`pull_request` の検査は対象外）。ワークフローの名前・ファイル名の語で見分ける（`testflight` → TestFlight、`deploy`・`release`・`publish`・公開・配信 → 公開。特定のアプリ・公開先の名前は本体に書かない）
+- **重複防止**：出来事ごとの id（`種類-リポジトリ-PR 番号または実行の ID`）を `notify_events` に `INSERT OR IGNORE` する。同じ出来事は 1 回だけ。端末側も `apns-collapse-id` に同じ id を使い、再送で二重に鳴らさない
+- **送信**：`apns.ts`。APNs のトークン認証（認証キー `.p8` で ES256 の JWT を作る。Web Crypto だけで外部ライブラリなし）。HTTP/2 で `api.push.apple.com`（TestFlight・App Store）か `api.sandbox.push.apple.com`（開発署名）へ送る。送り損ねた分は Cron（5 分ごと）で送り直す（5 分から倍々で最長 1 時間、6 回まで）。Apple が無効と返した端末（アプリの削除など）は止める
+- **秘密情報（Worker の Secret）**：`APNS_KEY_P8`（認証キーの中身）・`APNS_KEY_ID`・`APNS_TEAM_ID`。値はリポジトリ・ログ・チャットに出さない（HeavyWorker で受け渡す）。無い間は何も送らず、アプリは従来どおり自前の確認（ポーリング）で通知する
+- **端末の登録**：アプリが通知の許可を求め、ネイティブ（`AppDelegate`）で APNs に登録してデバイストークンを受け取り、MCP の道具 `register_push_device`（`unregister_push_device`）で Hub の `push_devices` に保存する。macOS は署名の `aps-environment` を読み、development なら sandbox として登録する。iOS は署名に aps-environment を持つ（開発署名は development、TestFlight・App Store への書き出しで Xcode が production にする）
+- **設定**：リポジトリごと・種類ごと（マージ／公開／TestFlight）のオン・オフを `notify_settings` に持つ。設定の無いリポジトリは**すべてオン**（既定）。書き込みは設定を変えた時だけ。MCP の道具は `get_notify_settings`・`set_notify_settings`。アプリの設定画面（スマホ・タブレット・PC。広い画面は 2 列）から切り替える
+- **TestFlight は「配信可能」で鳴らす**：`.upbeater/testflight.yml` の最後の手順が、App Store Connect API でそのビルド番号の `processingState` が `VALID`（Apple の処理完了）になるまで待つ（60 秒おき・最大 40 回。`FAILED`・`INVALID`・時間切れは実行の失敗にして通知しない）。実行の成功がそのまま TestFlight の完了通知になる
+- **既存のポーリング通知との二重防止**：この端末が登録済みで、Hub が送れる状態（認証キーがそろっている）で、そのリポジトリのその種類がオンの間は、公開・TestFlight の成功をアプリ自前の確認では通知しない。未登録・送れない・オフの時は、従来どおりアプリ自前の確認で通知する（予備）
+

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'app_service.dart';
 import 'console_service.dart';
 import 'notification_service.dart';
+import 'push_service.dart';
 import 'ui/console_home.dart';
 import 'ui/home_screen.dart';
 import 'ui/register_screen.dart';
@@ -12,10 +13,17 @@ import 'ui/theme.dart';
 
 /// 管理画面の完了通知の確認役をビルドする
 ConsoleNotifier buildConsoleNotifier(ConsoleService console) {
+  final sink = LocalNotificationSink();
+  // 完了通知は Hub から APNs で直接届く（iPhone・Mac）。アプリ自前の確認は、登録できなかった時の予備
+  final push = PushRegistrar(service: console, sink: sink);
   return ConsoleNotifier(
     service: console,
     settings: NotificationSettings(console.secrets),
-    sink: LocalNotificationSink(),
+    sink: sink,
+    pushActive: push.isRegistered,
+    ensurePush: () async {
+      await push.register();
+    },
   );
 }
 

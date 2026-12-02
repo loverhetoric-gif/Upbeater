@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 
 import '../console_service.dart';
+import '../core/console_models.dart';
 import '../core/notification_logic.dart';
 import '../notification_service.dart';
+import '../push_service.dart';
 
 /// 管理の設定：Hub の URL と接続コード（一回限り・15 分）。
 /// コードは Claude（MCP のツール create_console_code）か管理 API で発行する。
 /// 引き換えで得た接続トークンは端末の安全な保管場所に保存され、画面には出ない。
 /// 通知の設定（分類ごとのオン／オフ、テスト通知）もここに置く
 class ConsoleSettingsScreen extends StatefulWidget {
-  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink});
+  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink, this.push});
+
+  /// プッシュ通知（APNs）の登録役（テスト用に差し替えられる）
+  final PushRegistrar? push;
   final ConsoleService service;
 
   /// 通知設定（テスト用に差し替えられる。既定は接続と同じ保管場所を使う）
@@ -27,7 +32,12 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
   final _code = TextEditingController();
   late final NotificationSettings _notifications = widget.notifications ?? NotificationSettings(widget.service.secrets);
   late final NotificationSink _sink = widget.notificationSink ?? LocalNotificationSink();
+  late final PushRegistrar _push = widget.push ?? PushRegistrar(service: widget.service, sink: _sink);
+  bool? _pushRegistered;
   bool _busy = false;
+  List<RepoItem> _repos = const [];
+  ServerNotifyState? _server;
+  String? _serverError;
   String? _message;
   bool _messageIsError = false;
 
@@ -37,6 +47,67 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
     _notifications.load().then((_) {
       if (mounted) setState(() {});
     });
+    _loadServerNotify();
+    _push.isRegistered().then((v) {
+      if (mounted) setState(() => _pushRegistered = v);
+    });
+  }
+
+  Future<void> _registerPush() async {
+    setState(() => _busy = true);
+    final r = await _push.register();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _pushRegistered = r.ok;
+      _message = switch (r.status) {
+        PushStatus.registered => 'この端末を、完了通知の受け取り先に登録しました',
+        PushStatus.unsupported => 'この端末は、Hub からのプッシュ通知の対象外です',
+        PushStatus.failed => '登録できませんでした：${r.message ?? ''}',
+      };
+      _messageIsError = !r.ok;
+    });
+  }
+
+  /// リポジトリごとの完了通知（マージ・公開・TestFlight）の設定を読む
+  Future<void> _loadServerNotify() async {
+    if (!widget.service.configured) return;
+    try {
+      final repos = await widget.service.fetchRepos();
+      final server = await widget.service.fetchNotifySettings();
+      if (mounted) {
+        setState(() {
+          _repos = repos;
+          _server = server;
+          _serverError = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _serverError = '$e');
+    }
+  }
+
+  Future<void> _toggleServer(String repo, String kind, bool value) async {
+    final server = _server;
+    if (server == null) return;
+    final cur = server.of(repo);
+    final next = switch (kind) {
+      'merge' => cur.merge == value ? cur : cur.copyWith(merge: value),
+      'deploy' => cur.deploy == value ? cur : cur.copyWith(deploy: value),
+      _ => cur.testflight == value ? cur : cur.copyWith(testflight: value),
+    };
+    setState(() => _server = ServerNotifyState(deliveryConfigured: server.deliveryConfigured, repos: {...server.repos, repo.toLowerCase(): next}));
+    try {
+      await widget.service.setNotifySetting(repo, kind, value);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _message = '通知の設定を保存できませんでした：$e';
+          _messageIsError = true;
+        });
+      }
+      await _loadServerNotify();
+    }
   }
 
   @override
@@ -200,6 +271,73 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
         icon: const Icon(Icons.notifications_active_outlined),
         label: const Text('テスト通知を送る'),
       ),
+      if (configured) ...[
+        const SizedBox(height: 32),
+        Text('完了通知（リポジトリごと）', style: t.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Text(
+          'マージ・公開・TestFlight への提出が終わると、Hub から iPhone と Mac の両方へ知らせます。設定の無いリポジトリは、すべてオンです。',
+          style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Icon(_pushRegistered == true ? Icons.check_circle : Icons.notifications_off_outlined, size: 20, color: _pushRegistered == true ? const Color(0xFF1E8E5A) : t.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(child: Text(_pushRegistered == true ? 'この端末は、アプリを閉じていても通知を受け取れます' : 'この端末は、まだ通知の受け取り先に登録されていません')),
+        ]),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _registerPush,
+          icon: const Icon(Icons.phonelink_ring_outlined),
+          label: Text(_pushRegistered == true ? '登録をやり直す' : 'この端末を登録する'),
+        ),
+        if (_server != null && !_server!.deliveryConfigured) ...[
+          const SizedBox(height: 8),
+          Text('Hub の通知の送り先が未設定のため、いまはアプリ自身の確認だけで知らせます。', style: TextStyle(color: t.colorScheme.error)),
+        ],
+        const SizedBox(height: 8),
+        if (_serverError != null)
+          Text('設定を読み込めませんでした：$_serverError', style: TextStyle(color: t.colorScheme.error))
+        else if (_server == null)
+          const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)))
+        else
+          LayoutBuilder(builder: (context, c) {
+            // 広い画面（タブレット・PC）では 2 列にして、縦に長くなりすぎないようにする
+            final cols = c.maxWidth >= 720 ? 2 : 1;
+            final w = (c.maxWidth - (cols - 1) * 12) / cols;
+            return Wrap(spacing: 12, runSpacing: 12, children: [
+              for (final r in _repos) SizedBox(width: w, child: _repoNotifyCard(context, r.fullName)),
+            ]);
+          }),
+      ],
     ]);
+  }
+
+  Widget _repoNotifyCard(BuildContext context, String repo) {
+    final t = Theme.of(context);
+    final n = _server!.of(repo);
+    Widget row(String label, String kind, bool value) => SwitchListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(label),
+          value: value,
+          onChanged: (v) => _toggleServer(repo, kind, v),
+        );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: t.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: t.colorScheme.outlineVariant),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(repo, style: t.textTheme.titleSmall, overflow: TextOverflow.ellipsis),
+          row('マージ', 'merge', n.merge),
+          row('公開', 'deploy', n.deploy),
+          row('TestFlight', 'testflight', n.testflight),
+        ]),
+      ),
+    );
   }
 }
