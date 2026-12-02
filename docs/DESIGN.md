@@ -246,5 +246,6 @@ Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わな�
 - **秘密情報（Worker の Secret）**：`APNS_KEY_P8`（認証キーの中身）・`APNS_KEY_ID`・`APNS_TEAM_ID`。値はリポジトリ・ログ・チャットに出さない（HeavyWorker で受け渡す）。無い間は何も送らず、アプリは従来どおり自前の確認（ポーリング）で通知する
 - **端末の登録**：アプリが通知の許可を求め、ネイティブ（`AppDelegate`）で APNs に登録してデバイストークンを受け取り、MCP の道具 `register_push_device`（`unregister_push_device`）で Hub の `push_devices` に保存する。macOS は署名の `aps-environment` を読み、development なら sandbox として登録する。iOS は署名に aps-environment を持つ（開発署名は development、TestFlight・App Store への書き出しで Xcode が production にする）
 - **設定**：リポジトリごと・種類ごと（マージ／公開／TestFlight）のオン・オフを `notify_settings` に持つ。設定の無いリポジトリは**すべてオン**（既定）。書き込みは設定を変えた時だけ。MCP の道具は `get_notify_settings`・`set_notify_settings`。アプリの設定画面（スマホ・タブレット・PC。広い画面は 2 列）から切り替える
+- **TestFlight は「配信可能」で鳴らす**：`.upbeater/testflight.yml` の最後の手順が、App Store Connect API でそのビルド番号の `processingState` が `VALID`（Apple の処理完了）になるまで待つ（60 秒おき・最大 40 回。`FAILED`・`INVALID`・時間切れは実行の失敗にして通知しない）。実行の成功がそのまま TestFlight の完了通知になる
 - **既存のポーリング通知との二重防止**：この端末が登録済みで、Hub が送れる状態（認証キーがそろっている）で、そのリポジトリのその種類がオンの間は、公開・TestFlight の成功をアプリ自前の確認では通知しない。未登録・送れない・オフの時は、従来どおりアプリ自前の確認で通知する（予備）
 
