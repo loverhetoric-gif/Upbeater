@@ -8,12 +8,11 @@ import { b64url, randomToken, sha256Hex } from "./crypto";
 import type { Env, JobRow, JobSpec } from "./env";
 import { pemToPkcs8 } from "./github-app";
 import { operationStatement, recordOperation } from "./operations";
-import { RUNNER_TOKEN_PREFIX } from "./routes/runner";
+import { RUNNER_ONLINE_MS, RUNNER_TOKEN_PREFIX } from "./routes/runner";
 
 export const CLOUD_RUNNER_DELAY_MS = 60_000;
 /** 起動したのに受け取られない時は、この時間の後にもう一度起動する */
 export const CLOUD_REDISPATCH_MS = 15 * 60_000;
-const ONLINE_MS = 2 * 60_000;
 const MAX_PER_TICK = 5;
 
 export function cloudLabels(env: Env): string[] {
@@ -75,7 +74,7 @@ export async function dispatchCloudRunners(env: Env, hubUrl: string, now = Date.
       `SELECT 1 FROM runners n WHERE n.owner_id = ? AND n.ephemeral = 0 AND n.revoked_at IS NULL AND n.last_seen_at > ?
          AND NOT EXISTS (SELECT 1 FROM json_each(?) l WHERE l.value NOT IN (SELECT value FROM json_each(n.labels)))`,
     )
-      .bind(j.owner_id, now - ONLINE_MS, j.runs_on)
+      .bind(j.owner_id, now - RUNNER_ONLINE_MS, j.runs_on)
       .first();
     if (local) continue;
     // 先に印を付ける（二重に起動しない）

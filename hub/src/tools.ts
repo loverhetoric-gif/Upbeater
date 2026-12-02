@@ -9,7 +9,7 @@ import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, mergePrO
 import { HttpError } from "./http";
 import { operationStatement, recordOperation } from "./operations";
 import { sha256Hex } from "./crypto";
-import { assembleLogs } from "./routes/runner";
+import { assembleLogs, RUNNER_ONLINE_MS } from "./routes/runner";
 import { createSecretForm } from "./routes/secret-form";
 import { createDeviceCode, targetsOf } from "./distribute";
 import { createConsoleCode } from "./console";
@@ -448,7 +448,7 @@ export const TOOLS: Tool[] = [
       const now = Date.now();
       return {
         ok: true,
-        runners: r.results.map((x) => ({ ...x, labels: parseJson(x.labels), running: parseJson(x.running), online: x.last_seen_at !== null && now - x.last_seen_at < 2 * 60_000 })),
+        runners: r.results.map((x) => ({ ...x, labels: parseJson(x.labels), running: parseJson(x.running), online: x.last_seen_at !== null && now - x.last_seen_at < RUNNER_ONLINE_MS })),
       };
     },
   },
