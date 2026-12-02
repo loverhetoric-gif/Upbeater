@@ -11,6 +11,7 @@ import { handleSecretForm } from "./routes/secret-form";
 import { handleGitHubWebhook } from "./routes/webhook";
 import { handleDevices } from "./distribute";
 import { handleConsoleRedeem } from "./console";
+import { handleConsoleIcon } from "./icons";
 import { handleMcp } from "./mcp";
 import { authorizationServerMetadata, cors, handleAuthorize, handleConsent, handleGitHubCallback, handleRegisterClient, handleRevoke, handleToken, protectedResourceMetadata } from "./oauth";
 import { runCron } from "./scheduled";
@@ -50,6 +51,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (p.startsWith("/v1/admin/")) return handleAdmin(req, env, p);
   // 管理アプリの接続コードの引き換え（認証なし。コード自体が資格）
   if (p === "/v1/console/redeem" && m === "POST") return handleConsoleRedeem(req, env);
+  // 管理アプリの一覧に出す各アプリのアイコン（接続用トークンで認証）
+  if (p === "/v1/console/icon" && m === "GET") return handleConsoleIcon(req, env);
   if (p.startsWith("/v1/devices/") || p.startsWith("/v1/artifacts/")) {
     const r = await handleDevices(req, env, p, origin);
     if (r) return r;

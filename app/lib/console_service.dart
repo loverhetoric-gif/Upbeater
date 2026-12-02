@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import 'core/app_icon_store.dart';
 import 'core/console_models.dart';
 import 'core/mcp_client.dart';
 import 'core/state.dart';
@@ -14,7 +15,11 @@ const _hubUrlKey = 'upbeater.console_hub_url';
 const _tokenKey = 'upbeater.console_mcp_token';
 
 class ConsoleService extends ChangeNotifier {
-  ConsoleService({required this.secrets, this.defaultHubUrl = defaultConsoleHubUrl, this.clientFactory, this.redeemFn});
+  ConsoleService({required this.secrets, this.defaultHubUrl = defaultConsoleHubUrl, this.clientFactory, this.redeemFn, AppIconStore? iconStore})
+      : iconStore = iconStore ?? AppIconStore.instance;
+
+  /// 一覧に出す各アプリのアイコンの取り寄せ役（接続の設定をここから渡す）
+  final AppIconStore iconStore;
 
   final McpClient Function(String hubUrl, String token)? clientFactory;
 
@@ -37,6 +42,7 @@ class ConsoleService extends ChangeNotifier {
   Future<void> init() async {
     hubUrl = (await secrets.read(_hubUrlKey)) ?? defaultHubUrl;
     token = (await secrets.read(_tokenKey)) ?? '';
+    iconStore.configure(hubUrl: hubUrl, token: token);
     notifyListeners();
   }
 
@@ -59,6 +65,7 @@ class ConsoleService extends ChangeNotifier {
     this.token = token.trim();
     await secrets.write(_hubUrlKey, this.hubUrl);
     await secrets.write(_tokenKey, this.token);
+    iconStore.configure(hubUrl: this.hubUrl, token: this.token);
     _client?.close();
     _client = null;
     notifyListeners();
@@ -66,6 +73,7 @@ class ConsoleService extends ChangeNotifier {
 
   Future<void> clearToken() async {
     token = '';
+    iconStore.configure(hubUrl: hubUrl, token: '');
     await secrets.delete(_tokenKey);
     _client?.close();
     _client = null;
