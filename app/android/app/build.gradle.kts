@@ -6,12 +6,15 @@ plugins {
 
 android {
     namespace = "com.upbeater.upbeater"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications と androidx.core 1.19 が SDK 37 でのコンパイルを求めるため
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // flutter_local_notifications が求める（Java の新しい API を古い端末でも使えるようにする）
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -46,4 +49,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
