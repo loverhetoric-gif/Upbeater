@@ -33,6 +33,8 @@ export interface Env {
   GCP_RUN_BASE?: string;
   /** LOVE connect HUB：失敗した実行の知らせの送り先（WORLD ruler. の中継の住所。秘密情報ではない。空の間は送らない）。hubout.ts */
   HUB_WORLDRULERS_URL?: string;
+  /** アプリのアイコンの台帳（「owner/repo:path」の JSON。apps[].repo・apps[].icon）。空なら台帳を使わず自動で探す */
+  APP_ICON_REGISTRY?: string;
   /** マージの可否の判定を待つ間隔（ミリ秒。既定 5000。テストで短くする） */
   GITHUB_POLL_MS?: string;
 

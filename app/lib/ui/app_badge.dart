@@ -1,23 +1,64 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_badge_logic.dart';
+import '../core/app_icon_store.dart';
 import '../core/operation_labels.dart';
 
 /// リポジトリ（アプリ）のアイコンバッジ。
-/// 生成り地＋頭文字モノグラム（英数字は2文字、日本語などは1文字、無い時は「・」）。同じ repo は常に同じ見た目になる。
+/// 各アプリ自身のアイコン（Hub から取り寄せる）を出し、取れるまで・無い時は
+/// 生成り地＋頭文字モノグラム（英数字は2文字、日本語などは1文字、無い時は「・」）を出す。
 /// 実行一覧・詳細・履歴・配布・要対応のすべてで repo 表示には必ずこれを付ける
 class AppBadge extends StatelessWidget {
-  const AppBadge({super.key, required this.repo, this.size = 40});
+  const AppBadge({super.key, required this.repo, this.size = 40, this.store});
 
   /// リポジトリのフルネーム（owner/name）。null や空なら「?」
   final String? repo;
   final double size;
 
+  /// アイコンの取り寄せ役（テストで差し替える。既定はアプリ全体で 1 つ）
+  final AppIconStore? store;
+
   @override
   Widget build(BuildContext context) {
     final name = repo ?? '';
-    final scheme = Theme.of(context).colorScheme;
     final radius = size * 0.28;
+    if (!name.contains('/')) return _monogram(context, name, radius);
+    final icons = (store ?? AppIconStore.instance).notifierFor(name);
+    return ValueListenableBuilder<Uint8List?>(
+      valueListenable: icons,
+      builder: (context, bytes, _) {
+        if (bytes == null) return _monogram(context, name, radius);
+        final px = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
+        final scheme = Theme.of(context).colorScheme;
+        return Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: scheme.outlineVariant, width: 1),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius - 1),
+            child: Image.memory(
+              bytes,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              cacheWidth: px,
+              filterQuality: FilterQuality.medium,
+              gaplessPlayback: true,
+              semanticLabel: repoDisplayName(name),
+              errorBuilder: (context, _, _) => _monogram(context, name, radius),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _monogram(BuildContext context, String name, double radius) {
+    final scheme = Theme.of(context).colorScheme;
     // ブランド準拠：生成り（黒地では墨より一段明るい面）に墨（黒地では生成り）の頭文字。色の散らしはやめ、細い線で縁取る
     return Container(
       width: size,
