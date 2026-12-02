@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectWithRepo, mockCall, tool } from "./mcp-helpers";
+import { connect, connectWithRepo, mockCall, tool } from "./mcp-helpers";
 
 const REPO = "acme/widget";
 
@@ -33,14 +33,29 @@ describe("GitHub 操作（MCP 経由）", () => {
     expect(await tool(t, "merge_pr", { repo: REPO, number: pr.result.number })).toMatchObject({ ok: true, result: { merged: true } });
   });
 
-  it("main への直接書き込み・登録していないリポジトリ・不正なパスは拒否する", async () => {
+  it("main への直接書き込み・GitHub App が届かないリポジトリ・不正なパスは拒否する", async () => {
     const t = await setup();
     expect(await tool(t, "commit_files", { repo: REPO, branch: "main", message: "直接", files })).toMatchObject({ ok: false, code: "direct_write_forbidden" });
     expect(await tool(t, "ship_change", { repo: REPO, branch: "main", title: "x", files })).toMatchObject({ ok: false, code: "direct_write_forbidden" });
-    expect(await tool(t, "ship_change", { repo: "other/repo", branch: "x", title: "x", files })).toMatchObject({ ok: false, code: "repo_not_allowed" });
+    await mockCall("uninstall", { repo: "other/repo" });
+    expect(await tool(t, "ship_change", { repo: "other/repo", branch: "x", title: "x", files })).toMatchObject({ ok: false, code: "app_not_installed", needs_human: true });
     expect(await tool(t, "commit_files", { repo: REPO, branch: "w", message: "m", files: [{ path: "../etc", content: "x" }] })).toMatchObject({ ok: false, code: "invalid_input" });
     expect(await tool(t, "commit_files", { repo: REPO, branch: "w", message: "m", files: [{ path: ".git/config", content: "x" }] })).toMatchObject({ ok: false, code: "invalid_input" });
     expect((await tree("main")).files["docs/new.md"]).toBeUndefined();
+  });
+
+  it("未登録のリポジトリでも、登録の作業なしで操作・マージできる（自動登録）", async () => {
+    const c = await connect();
+    await mockCall("seed", { repo: "acme/fresh", branch: "main", files: { "README.md": "初版\n" }, default: true });
+    expect((await tool(c.access, "list_repos")).repos).toEqual([]);
+    const r = await tool(c.access, "ship_change", { repo: "acme/fresh", branch: "feat/doc", title: "文書", files });
+    expect(r).toMatchObject({ ok: true, result: { merged: true } });
+    expect((await tool(c.access, "list_repos")).repos.map((x: any) => x.repo)).toEqual(["acme/fresh"]);
+    // 個別の道具・register_repo（登録済みなら何もしない）も通る
+    expect(await tool(c.access, "register_repo", { repo: "acme/fresh" })).toMatchObject({ ok: true, already_registered: true });
+    await mockCall("seed", { repo: "acme/other", branch: "main", files: { "a": "a" }, default: true });
+    expect(await tool(c.access, "pause", { repo: "acme/other" })).toMatchObject({ ok: true, paused: true });
+    expect(await tool(c.access, "create_branch", { repo: "acme/other", branch: "w" })).toMatchObject({ ok: true });
   });
 
   it("同じ依頼の重複実行は既存の結果を返し、別内容の同じ依頼 ID は拒否する", async () => {
