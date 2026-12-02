@@ -1,5 +1,5 @@
 # TestFlight の処理完了（processingState が VALID）を待つ。60 秒おき・最大 40 回。.upbeater/testflight.yml から呼ぶ
-import base64, json, os, subprocess, sys, time, urllib.parse, urllib.request
+import base64, json, os, subprocess, sys, time, urllib.parse
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 def der_to_raw(der):
     i = 2 + (der[1] & 0x7F if der[1] & 0x80 else 0)
@@ -12,8 +12,13 @@ def token():
     sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.environ["KEY_PATH"]], input=f"{h}.{p}".encode(), capture_output=True, check=True).stdout
     return f"{h}.{p}.{b64(der_to_raw(sig))}"
 def get(path, q):
-    req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path + "?" + urllib.parse.urlencode(q), headers={"Authorization": "Bearer " + token()})
-    return json.load(urllib.request.urlopen(req, timeout=30))
+    # 証明書の扱いが環境の Python に左右されないよう、HTTPS は curl（システムの証明書）で行う
+    url = "https://api.appstoreconnect.apple.com" + path + "?" + urllib.parse.urlencode(q)
+    r = subprocess.run(["curl", "-fsS", "--max-time", "30", "-H", "Authorization: Bearer " + token(), url], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("App Store Connect への問い合わせに失敗：", r.stderr.strip()[:300], flush=True)
+        raise SystemExit(1)
+    return json.loads(r.stdout)
 app = get("/v1/apps", {"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"][0]["id"]
 for n in range(40):
     d = get("/v1/builds", {"filter[app]": app, "filter[version]": os.environ["BUILD_NO"], "limit": "1"}).get("data", [])
