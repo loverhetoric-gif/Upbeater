@@ -5,7 +5,7 @@ import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type EventOutcome } from "./coordinator";
 import type { Env, JobRow, RepoRow, RunRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
-import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
+import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRepo, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
 import { HttpError } from "./http";
 import { operationStatement, recordOperation } from "./operations";
 import { sha256Hex } from "./crypto";
@@ -110,10 +110,13 @@ const autoMerge: Schema = {
 };
 const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,99}$/;
 
-async function ownedRepo(ctx: ToolContext, full: string): Promise<RepoRow> {
+/** 未登録なら GitHub App が届く限りその場で自動登録して返す（登録の作業は利用者に見せない） */
+async function ownedRepo(ctx: ToolContext, full: string, register = true): Promise<RepoRow> {
   const ref = checkRepoName(full);
+  // 読むだけ・消すだけの道具は、未登録のリポジトリを新しく登録しない（register = false）
+  if (register) await ensureRepo(opCtx(ctx), ref);
   const r = await ctx.env.DB.prepare("SELECT * FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, `${ref.owner}/${ref.name}`).first<RepoRow>();
-  if (!r) throw new OpError("repo_not_found", `${full} は Upbeater に登録されていません（register_repo で登録してください）`);
+  if (!r) throw new OpError("repo_not_found", `${full} は Upbeater がまだ扱っていません（pause・run_workflow・GitHub 操作などをすると自動で登録されます）`);
   return r;
 }
 
@@ -225,30 +228,14 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const ref = checkRepoName(a.repo as string);
       const full = `${ref.owner}/${ref.name}`;
-      const existing = await ctx.env.DB.prepare("SELECT id, default_branch FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ id: string; default_branch: string }>();
-      if (existing) {
+      const r = await ensureRepo(opCtx(ctx), ref, { trigger_on_own_commits: a.trigger_on_own_commits === true });
+      if (!r.created) {
         // 登録済みでも定義を読み直す（リポジトリ名の変更などで定義が空の時の復旧用）
-        const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(existing.id).first<RepoRow>();
+        const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(r.id).first<RepoRow>();
         const sync = row ? await syncDefinitions(ctx, row) : { synced: false as const };
-        return { ok: true, repo: full, default_branch: existing.default_branch, already_registered: true, ...sync };
+        return { ok: true, repo: full, default_branch: r.default_branch, already_registered: true, ...sync };
       }
-      let def: string;
-      try {
-        def = await gh(ctx).getDefaultBranch(ref);
-      } catch (e) {
-        if (e instanceof GitHubError && !e.retryable) {
-          throw new OpError("app_not_installed", `${full} を読めません。GitHub App（Upbeater）をこのリポジトリに入れてください`, { needsHuman: true, details: { http_status: e.status } });
-        }
-        throw e;
-      }
-      const id = crypto.randomUUID();
-      await ctx.env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(id, ctx.owner_id, full, def, a.trigger_on_own_commits === true ? 1 : 0, Date.now())
-        .run();
-      await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id, kind: "repo", stage: "register", status: "ok", detail: { repo: full } });
-      const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(id).first<RepoRow>();
-      const sync = row ? await syncDefinitions(ctx, row) : { synced: false as const };
-      return { ok: true, repo: full, default_branch: def, ...sync, note: "既定ブランチの定義と定期実行を読み込みました（実行は作りません）。以後は更新のイベントで実行されます" };
+      return { ok: true, repo: full, default_branch: r.default_branch, ...r.sync, note: "既定ブランチの定義と定期実行を読み込みました（実行は作りません）。以後は更新のイベントで実行されます" };
     },
   },
   {
@@ -275,7 +262,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
     annotations: { destructiveHint: true, idempotentHint: true },
     async run(ctx, a) {
-      const repo = await ownedRepo(ctx, a.repo as string);
+      const repo = await ownedRepo(ctx, a.repo as string, false);
       const used = await ctx.env.DB.prepare(
         "SELECT (SELECT COUNT(*) FROM runs WHERE repo_id = ?1) AS runs, (SELECT COUNT(*) FROM releases WHERE repo_id = ?1) AS releases, (SELECT COUNT(*) FROM installs WHERE repo_id = ?1) AS installs",
       )
@@ -347,7 +334,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const where = ["x.owner_id = ?"];
       const binds: unknown[] = [ctx.owner_id];
-      if (a.repo) (where.push("x.repo_id = ?"), binds.push((await ownedRepo(ctx, a.repo as string)).id));
+      if (a.repo) (where.push("x.repo_id = ?"), binds.push((await ownedRepo(ctx, a.repo as string, false)).id));
       if (a.status) (where.push("x.status = ?"), binds.push(a.status));
       if (a.conclusion) (where.push("x.conclusion = ?"), binds.push(a.conclusion));
       const r = await ctx.env.DB.prepare(
@@ -464,7 +451,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const where = ["o.owner_id = ?"];
       const binds: unknown[] = [ctx.owner_id];
-      if (a.repo) (where.push("o.repo_id = ?"), binds.push((await ownedRepo(ctx, a.repo as string)).id));
+      if (a.repo) (where.push("o.repo_id = ?"), binds.push((await ownedRepo(ctx, a.repo as string, false)).id));
       if (a.needs_human_only) where.push("o.needs_human = 1");
       if (a.kind) (where.push("o.kind = ?"), binds.push(a.kind));
       const r = await ctx.env.DB.prepare(
@@ -542,7 +529,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const where = ["s.owner_id = ?"];
       const binds: unknown[] = [ctx.owner_id];
-      if (a.repo) (where.push("(s.repo_id = ? OR s.repo_id = '')"), binds.push((await ownedRepo(ctx, a.repo as string)).id));
+      if (a.repo) (where.push("(s.repo_id = ? OR s.repo_id = '')"), binds.push((await ownedRepo(ctx, a.repo as string, false)).id));
       const r = await ctx.env.DB.prepare(`SELECT s.name, COALESCE(r.full_name, '（全リポジトリ共通）') AS scope, s.updated_at FROM secrets s LEFT JOIN repos r ON r.id = s.repo_id WHERE ${where.join(" AND ")} ORDER BY s.name`)
         .bind(...binds)
         .all();
@@ -580,7 +567,7 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const name = a.name as string;
       if (!SECRET_NAME.test(name)) throw new OpError("invalid_input", `名前「${name}」は使えません（英大文字・数字・_）`);
-      const repo = a.repo ? await ownedRepo(ctx, a.repo as string) : null;
+      const repo = a.repo ? await ownedRepo(ctx, a.repo as string, false) : null;
       const r = await ctx.env.DB.prepare("DELETE FROM secrets WHERE owner_id = ? AND repo_id = ? AND name = ?").bind(ctx.owner_id, repo?.id ?? "", name).run();
       const deleted = (r.meta.changes ?? 0) > 0;
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: repo?.id ?? null, kind: "secret", stage: "delete", status: "ok", detail: { name, deleted } });
@@ -596,7 +583,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
     annotations: { readOnlyHint: true },
     async run(ctx, a) {
-      const repo = await ownedRepo(ctx, a.repo as string);
+      const repo = await ownedRepo(ctx, a.repo as string, false);
       const rel = await ctx.env.DB.prepare(
         "SELECT platform, seq, commit_sha, status, size, filename, created_at FROM releases WHERE repo_id = ? AND status IN ('ready', 'halted') ORDER BY platform, seq DESC LIMIT 60",
       )
@@ -864,7 +851,7 @@ export const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: { repo: repoArg, number: int("PR の番号", 1) }, required: ["repo", "number"] },
     annotations: { idempotentHint: true },
     async run(ctx, a) {
-      const repo = await ownedRepo(ctx, a.repo as string);
+      const repo = await ownedRepo(ctx, a.repo as string, false);
       const r = await cancelAutoMerge(ctx.env, ctx.owner_id, repo, a.number as number);
       if (!r.ok) return { ok: false, stage: "cancel_auto_merge", code: r.code ?? "failed", reason: r.reason ?? "取り消せませんでした", retryable: r.code === "merging" || r.code === "conflict", needs_human: false };
       return { ok: true, repo: repo.full_name, number: a.number, status: r.status };

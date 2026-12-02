@@ -2,7 +2,7 @@
  * GitHub 操作（ブランチ作成 → コミット → PR → マージ）
  * - 各フェーズは冪等。途中結果を github_requests に保存し、失敗したフェーズから再開する
  * - 依頼 ID で重複を検知し、完了済みなら既存の結果を返す
- * - Hub に登録したリポジトリだけを操作する。既定ブランチ（main）への直接書き込みは禁止し、PR 経由のみとする
+ * - 未登録のリポジトリは、GitHub App が届けばその場で自動登録して操作する。既定ブランチ（main）への直接書き込みは禁止し、PR 経由のみとする
  * - 失敗は「フェーズ・理由・再試行の可否・人の判断の要否・具体的な内容」として返す。確認画面は介さない
  * - 作ったコミットと PR は requested_refs に記録し、Upbeater 自身の書き込みでもイベントとして扱う（利用者の依頼のため）
  */
@@ -12,6 +12,7 @@ import { GitHubError, parseRepo, type GitHubClient, type PullRequest, type RepoR
 import { evaluateAutoMerge, reserveAutoMerge, type MergeMethod } from "./automerge";
 import type { RepoRow } from "./env";
 import { recordOperation } from "./operations";
+import { syncDefaultBranchDefinitions } from "./coordinator";
 
 export class OpError extends Error {
   constructor(
@@ -205,11 +206,48 @@ export function checkFiles(files: FileChange[]): FileChange[] {
   return files;
 }
 
-async function assertAllowed(ctx: OpContext, repo: RepoRef): Promise<void> {
-  const row = await ctx.env.DB.prepare("SELECT 1 AS ok FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, `${repo.owner}/${repo.name}`).first();
-  if (!row) {
-    throw new OpError("repo_not_allowed", `${repo.owner}/${repo.name} は Upbeater に登録されていません（register_repo で登録したリポジトリだけを操作できます）`, { needsHuman: true });
+/**
+ * リポジトリを Upbeater の管理下に置く。未登録なら GitHub App が届くか確かめ、その場で登録する（register_repo と同じ処理）。
+ * 既に登録済みなら何もしない。受け入れの範囲は既存の認証（ALLOWED_GITHUB_USERS と GitHub App が届くリポジトリ）のまま
+ */
+export async function ensureRepo(ctx: OpContext, repo: RepoRef, opts: { trigger_on_own_commits?: boolean } = {}): Promise<{ id: string; default_branch: string; created: boolean; sync: { synced: true; workflows: number; sha: string } | { synced: false; sync_error?: string } }> {
+  const full = `${repo.owner}/${repo.name}`;
+  const find = () => ctx.env.DB.prepare("SELECT id, default_branch FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ id: string; default_branch: string }>();
+  const existing = await find();
+  if (existing) return { ...existing, created: false, sync: { synced: false } };
+  let def: string;
+  try {
+    def = await ctx.gh.getDefaultBranch(repo);
+  } catch (e) {
+    if (e instanceof GitHubError && !e.retryable) {
+      throw new OpError("app_not_installed", `${full} を読めません。GitHub App（Upbeater）をこのリポジトリに入れてください`, { needsHuman: true, details: { http_status: e.status } });
+    }
+    throw e;
   }
+  const id = crypto.randomUUID();
+  // 同時に 2 つの依頼が来ても行は 1 つだけにする（UNIQUE 制約）
+  const ins = await ctx.env.DB.prepare("INSERT OR IGNORE INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, ctx.owner_id, full, def, opts.trigger_on_own_commits === true ? 1 : 0, (ctx.now ?? Date.now)())
+    .run();
+  if ((ins.meta?.changes ?? 1) === 0) {
+    const row = await find();
+    if (row) return { ...row, created: false, sync: { synced: false } };
+  }
+  await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id, kind: "repo", stage: "register", status: "ok", detail: { repo: full } });
+  // 登録と同時に既定ブランチの定義と定期実行を読み込む（読めなくても登録は成功させる。実行は作らない）
+  let sync: { synced: true; workflows: number; sha: string } | { synced: false; sync_error?: string };
+  try {
+    const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(id).first<RepoRow>();
+    const r = row ? await syncDefaultBranchDefinitions(ctx.env, row, ctx.gh) : null;
+    sync = r ? { synced: true, ...r } : { synced: false, sync_error: "既定ブランチが見つかりません" };
+  } catch (e) {
+    sync = { synced: false, sync_error: e instanceof Error ? e.message : "定義を読み込めませんでした" };
+  }
+  return { id, default_branch: def, created: true, sync };
+}
+
+async function assertAllowed(ctx: OpContext, repo: RepoRef): Promise<void> {
+  await ensureRepo(ctx, repo);
 }
 
 /** 自動マージの予約は、持ち主がリポジトリで有効にしている時だけ受け付ける（AI は有効にできない） */

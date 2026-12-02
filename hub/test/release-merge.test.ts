@@ -57,9 +57,10 @@ describe("POST /v1/release-merge", () => {
     const me = await connectWithRepo(REPO);
     const other = await connect2();
     const n = await openPr(me.access, "feat/mine");
-    const r = await merge(other, { repo: REPO, number: n, request_id: "rel-3" });
-    expect(r.body).toMatchObject({ ok: false, code: "repo_not_allowed" });
-    expect(r.body.reason).toContain("登録されていません");
+    await mockCall("uninstall", { repo: "nobody/unreachable" });
+    const r = await merge(other, { repo: "nobody/unreachable", number: n, request_id: "rel-3" });
+    expect(r.body).toMatchObject({ ok: false, code: "app_not_installed" });
+    expect(r.body.reason).toContain("GitHub App");
     expect(JSON.stringify(r.body)).not.toContain(other);
     expect((await mockCall("pulls", { repo: REPO }))[0]).toMatchObject({ merged: false });
   });
