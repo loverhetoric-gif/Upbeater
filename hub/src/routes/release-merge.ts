@@ -59,5 +59,13 @@ export async function handleReleaseMerge(req: Request, env: Env): Promise<Respon
     const note = r.duplicate ? "同じ依頼 ID の完了済みの結果を返しました" : r.resumed ? "前回止まったフェーズから続けて完了しました" : undefined;
     return json({ ok: true, merged: r.result.merged === true, ...(note ? { note } : {}) });
   }
-  return json({ ok: false, merged: false, reason: r.reason, code: r.code, retryable: r.retryable, needs_human: r.needs_human });
+  // どの理由でも 4 点（何を・なぜ・今の状態・進め方）にする。マージの手前で起きた失敗（依頼 ID の食い違い・内部エラー・GitHub に届かない）も同じ
+  const four = r.reason.includes("理由：") && r.reason.includes("現状：") && r.reason.includes("進め方：");
+  const reason = four
+    ? r.reason
+    : refusalText(
+        { repo, number },
+        r.code === "request_id_conflict" ? REFUSALS.requestIdConflict() : r.code === "internal_error" ? REFUSALS.internal() : r.code === "github_unavailable" ? REFUSALS.githubBusy() : REFUSALS.other(r.reason, r.retryable),
+      );
+  return json({ ok: false, merged: false, reason, code: r.code, retryable: r.retryable, needs_human: r.needs_human });
 }

@@ -184,6 +184,25 @@ export const REFUSALS = {
       next: "GitHub の PR の画面と、GitHub App（Upbeater）の権限を確かめてください。直ったら、もう一度マージの承認を求めてください",
     };
   },
+  requestIdConflict(): RefusalBody {
+    return {
+      reason: "同じ依頼 ID で、前回とは別の内容（別のPRなど）が依頼されました。取り違えて別のPRをマージしないため止めています",
+      next: "承認を新しく求め直してください（新しい承認なら、新しい依頼 ID でやり直せます）",
+    };
+  },
+  internal(): RefusalBody {
+    return {
+      reason: "Upbeater の内部で一時的なエラーが起きました。マージできたか確かめられないまま、次へは進めないため止めています",
+      next: "しばらく待ってから、もう一度マージの承認を求めてください（同じ依頼 ID なら、止まった所から続き、二重にはマージされません）",
+    };
+  },
+  /** 上のどれにも当たらない断り（理由の文はそのまま使い、決まりの理由と進め方を添える） */
+  other(reason: string, retryable: boolean): RefusalBody {
+    return {
+      reason: `${reason.replace(/[。]$/, "")}。この状態のままマージすると意図しない変更が公開されるおそれがあるため、Upbeater は止めています`,
+      next: retryable ? "しばらく待ってから、もう一度マージの承認を求めてください" : "理由を確かめ、作業した Claude Code か持ち主が直してから、もう一度マージの承認を求めてください",
+    };
+  },
   githubBusy(): RefusalBody {
     return {
       reason: "GitHub に一時的に届かない、または GitHub が混み合っています。確かめられないままマージはしないため止めています",
