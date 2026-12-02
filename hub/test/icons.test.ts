@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/crypto";
-import { handleConsoleIcon, IconSource, parseRegistrySpec, pickIconPath, registryIcons } from "../src/icons";
+import { handleConsoleIcon, IconSource, parseRegistrySpec, pickIconPath, registryIcons, repoKey } from "../src/icons";
 import { errorResponse } from "../src/http";
 import { OWNER, ORIGIN, REPO, registerRepo } from "./helpers";
 
@@ -69,6 +69,10 @@ describe("アプリのアイコンの選び方", () => {
   it("台帳から repo → パスを作る（大文字小文字を区別しない）", () => {
     const m = registryIcons({ apps: [{ repo: "Acme/Widget", icon: "/ios/icon.png" }, { repo: "x", icon: "y" }, { repo: "a/b" }] });
     expect([...m.entries()]).toEqual([["acme/widget", "ios/icon.png"]]);
+  });
+  it("末尾のピリオドの違いも同じリポジトリとみなす", () => {
+    const m = registryIcons({ apps: [{ repo: "acme/ChottoMatte", icon: "icon.png" }] });
+    expect(m.get(repoKey("acme/chottomatte."))).toBe("icon.png");
   });
 });
 

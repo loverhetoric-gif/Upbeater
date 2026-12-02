@@ -255,3 +255,12 @@ Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わな�
 - **TestFlight は「配信可能」で鳴らす**：`.upbeater/testflight.yml` の最後の手順が、App Store Connect API でそのビルド番号の `processingState` が `VALID`（Apple の処理完了）になるまで待つ（60 秒おき・最大 40 回。`FAILED`・`INVALID`・時間切れは実行の失敗にして通知しない）。実行の成功がそのまま TestFlight の完了通知になる
 - **既存のポーリング通知との二重防止**：この端末が登録済みで、Hub が送れる状態（認証キーがそろっている）で、そのリポジトリのその種類がオンの間は、公開・TestFlight の成功をアプリ自前の確認では通知しない。未登録・送れない・オフの時は、従来どおりアプリ自前の確認で通知する（予備）
 
+
+## 管理アプリの一覧のアイコン（hub/src/icons.ts・app/lib/core/app_icon_store.dart）
+
+- 実行一覧・履歴・配布・要対応の repo の表示（AppBadge）に、各アプリ自身のアイコンを出す。取れるまで・無い時は頭文字のバッジ
+- Hub の `GET /v1/console/icon?repo=owner/name`（管理の接続用トークンで認証。利用者の登録済みリポジトリだけ）が画像を返す。無ければ 204
+- 探す順：①台帳（vars の `APP_ICON_REGISTRY` に「owner/repo:path」で指定した JSON の `apps[].repo`・`apps[].icon`）②リポジトリの `.upbeater/icon.png` ③リポジトリの中の `AppIcon.appiconset` の 1024px（iOS を先）・Android の `ic_launcher`（最大の密度）。台帳の照合は大文字小文字と末尾のピリオドの違いを同じとみなす
+- 本体は特定のアプリに依存しない。台帳の場所は設定で決め、空なら②③だけで探す
+- GitHub は GitHub App のトークンで、頼まれた時にだけ読む（定期の問い合わせはしない）。Cache API にアイコン 7 日・見つからない 1 時間・台帳 6 時間置く
+- アプリは取れた画像を端末に 7 日置き、無かった・失敗した時は 1 時間は頼み直さない。新しい秘密情報は要らない

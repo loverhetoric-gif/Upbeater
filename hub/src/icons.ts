@@ -37,7 +37,12 @@ export function parseRegistrySpec(spec: string | undefined): { repo: RepoRef; pa
   return { repo: parseRepo(m[1]!), path: m[2]!.replace(/^\/+/, "") };
 }
 
-/** 台帳の JSON から「リポジトリ（小文字）→ アイコンのパス」を作る */
+/** 照合用のリポジトリ名：大文字小文字と末尾のピリオドの違いを同じとみなす（改名で末尾にピリオドが付いたリポジトリがあるため） */
+export function repoKey(fullName: string): string {
+  return fullName.trim().toLowerCase().replace(/\.+$/, "");
+}
+
+/** 台帳の JSON から「リポジトリ（照合用の名前）→ アイコンのパス」を作る */
 export function registryIcons(doc: unknown): Map<string, string> {
   const out = new Map<string, string>();
   const apps = (doc as { apps?: unknown } | null)?.apps;
@@ -45,8 +50,8 @@ export function registryIcons(doc: unknown): Map<string, string> {
   for (const a of apps) {
     const repo = (a as { repo?: unknown })?.repo;
     const icon = (a as { icon?: unknown })?.icon;
-    if (typeof repo === "string" && typeof icon === "string" && REPO_RE.test(repo) && icon.trim() && !out.has(repo.toLowerCase())) {
-      out.set(repo.toLowerCase(), icon.trim().replace(/^\/+/, ""));
+    if (typeof repo === "string" && typeof icon === "string" && REPO_RE.test(repo) && icon.trim() && !out.has(repoKey(repo))) {
+      out.set(repoKey(repo), icon.trim().replace(/^\/+/, ""));
     }
   }
   return out;
@@ -164,7 +169,7 @@ export class IconSource {
     const repo = parseRepo(fullName);
     let found: { type: string; bytes: ArrayBuffer } | null = null;
     try {
-      const fromRegistry = (await this.registryMap()).get(lower);
+      const fromRegistry = (await this.registryMap()).get(repoKey(fullName));
       if (fromRegistry) found = await this.raw(repo, fromRegistry);
       if (!found) {
         const path = pickIconPath(await this.listPaths(repo));
