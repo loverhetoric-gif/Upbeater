@@ -17,6 +17,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'app_service.dart';
 import 'console_service.dart';
+import 'core/console_models.dart';
 import 'core/notification_logic.dart';
 import 'core/state.dart';
 
@@ -24,6 +25,12 @@ import 'core/state.dart';
 /// BGTaskSchedulerPermittedIdentifiers と AppDelegate の登録と一致させること）
 const consoleRefreshTaskId = 'com.upbeater.console.refresh';
 const consoleRefreshTaskName = 'consoleRefresh';
+
+/// この端末のプッシュ通知（APNs）のデバイストークンの控え（SecretStore のキー）。push_service.dart が書く
+const pushTokenKey = 'upbeater.push_token';
+
+/// この端末が Hub からのプッシュ通知を受ける登録済みか
+Future<bool> isPushRegistered(SecretStore store) async => ((await store.read(pushTokenKey)) ?? '').isNotEmpty;
 
 /// 通知の設定（分類ごとのオン／オフ）と透かしの保存先。
 /// 接続トークンと同じ SecretStore（OS の安全な保管場所）に寄せる
@@ -147,11 +154,17 @@ class LocalNotificationSink implements NotificationSink {
 
 /// ポーリングで Hub を確認し、新しい完了・配布・要対応だけを通知する
 class ConsoleNotifier {
-  ConsoleNotifier({required this.service, required this.settings, required this.sink});
+  ConsoleNotifier({required this.service, required this.settings, required this.sink, this.pushActive, this.ensurePush});
 
   final ConsoleService service;
   final NotificationSettings settings;
   final NotificationSink sink;
+
+  /// この端末が Hub からのプッシュ通知（APNs）を受ける登録済みか。登録済みの間だけ、サーバーが知らせる分はアプリ自前の確認で鳴らさない
+  final Future<bool> Function()? pushActive;
+
+  /// プッシュ通知の登録（許可を求め、トークンを Hub に送る）。使用開始時に 1 回だけ呼ぶ
+  final Future<void> Function()? ensurePush;
 
   Timer? _timer;
   bool _checking = false;
@@ -165,7 +178,16 @@ class ConsoleNotifier {
       final runs = await service.fetchRuns(limit: 50);
       final operations = await service.fetchOperations(limit: 100);
       final wm = settings.watermark;
-      final candidates = detectNotifications(runs: runs, operations: operations, watermark: wm, enabled: settings.enabledCategories);
+      // サーバーからの完了通知の設定（取れなければ、これまでどおりアプリ自前の確認だけで通知する）
+      ServerNotifyState? server;
+      try {
+        server = await service.fetchNotifySettings();
+        // この端末が登録されていなければ、サーバーの通知は届かない。自前の確認で通知する
+        if (!(await pushActive?.call() ?? false)) server = server.withDelivery(false);
+      } catch (_) {
+        server = null;
+      }
+      final candidates = detectNotifications(runs: runs, operations: operations, watermark: wm, enabled: settings.enabledCategories, server: server);
       for (final c in candidates) {
         await sink.show(category: c.category, id: c.notificationId, title: c.title, body: c.body);
       }
@@ -181,11 +203,24 @@ class ConsoleNotifier {
     if (_timer != null) return;
     _timer = Timer.periodic(interval, (_) => unawaited(_quietCheck()));
     unawaited(_quietCheck());
+    unawaited(_quietEnsurePush());
   }
 
   void stopPolling() {
     _timer?.cancel();
     _timer = null;
+  }
+
+  bool _pushTried = false;
+
+  Future<void> _quietEnsurePush() async {
+    if (_pushTried || ensurePush == null || !service.configured) return;
+    _pushTried = true;
+    try {
+      await ensurePush!();
+    } catch (_) {
+      // 登録に失敗しても、アプリ自前の確認で通知できる
+    }
   }
 
   Future<void> _quietCheck() async {
@@ -204,7 +239,7 @@ Future<void> runConsoleBackgroundCheck() async {
   await service.init();
   if (!service.configured) return;
   final settings = NotificationSettings(service.secrets);
-  final notifier = ConsoleNotifier(service: service, settings: settings, sink: LocalNotificationSink());
+  final notifier = ConsoleNotifier(service: service, settings: settings, sink: LocalNotificationSink(), pushActive: () => isPushRegistered(service.secrets));
   await notifier.checkNow();
 }
 

@@ -6,6 +6,7 @@
 import { enqueueCheck } from "./checks";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { TERMINAL } from "./env";
+import { classifyWorkflow, enqueueDone } from "./notify";
 import { operationStatement } from "./operations";
 import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Problem, type Workflow } from "./workflow";
 
@@ -276,6 +277,11 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
       env.DB.prepare("UPDATE runs SET status = 'completed', conclusion = ?, updated_at = ? WHERE id = ? AND status != 'completed'").bind(conclusion, now, run.id),
       operationStatement(env, { owner_id: run.owner_id, repo_id: repo.id, run_id: run.id, kind: "run", stage: "completed", status: conclusion === "failure" ? "failed" : "ok", detail: { conclusion } }, now),
     ]);
+    // 完了通知：公開・TestFlight のワークフローの成功（pull_request の検査は対象外）
+    if (conclusion === "success" && run.event !== "pull_request") {
+      const kind = classifyWorkflow(run.workflow_file, run.workflow_name);
+      if (kind) await enqueueDone(env, { repo: repo.full_name, kind, key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
+    }
     return;
   }
   const running = fresh.some((j) => j.status === "claimed");

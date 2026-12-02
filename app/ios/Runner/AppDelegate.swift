@@ -4,6 +4,10 @@ import workmanager_apple
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  /// 完了通知（APNs）：デバイストークン。Dart 側（push_service.dart）が MethodChannel で取りに来る
+  private var pushToken: String?
+  private var pushWaiters: [FlutterResult] = []
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -21,5 +25,38 @@ import workmanager_apple
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let messenger = engineBridge.pluginRegistry.registrar(forPlugin: "UpbeaterPush")?.messenger() {
+      let channel = FlutterMethodChannel(name: "upbeater/push", binaryMessenger: messenger)
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard call.method == "getToken" else { return result(FlutterMethodNotImplemented) }
+        self?.requestPushToken(result)
+      }
+    }
+  }
+
+  /// 通知の許可が済んだ後に Dart から呼ばれる。トークンが手元にあれば返し、無ければ APNs への登録を依頼して待つ
+  private func requestPushToken(_ result: @escaping FlutterResult) {
+    if let token = pushToken {
+      result(["token": token])
+      return
+    }
+    pushWaiters.append(result)
+    UIApplication.shared.registerForRemoteNotifications()
+  }
+
+  override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+    pushToken = hex
+    let waiters = pushWaiters
+    pushWaiters = []
+    for w in waiters { w(["token": hex]) }
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  override func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    let waiters = pushWaiters
+    pushWaiters = []
+    for w in waiters { w(FlutterError(code: "register_failed", message: error.localizedDescription, details: nil)) }
+    super.application(application, didFailToRegisterForRemoteNotificationsWithError: error)
   }
 }

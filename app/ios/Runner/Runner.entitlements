@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 完了通知（APNs）。開発の署名では development、TestFlight・App Store への書き出しでは Xcode が production に置き換える -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>
