@@ -5,6 +5,7 @@
  *   ブランチ保護・必須の検査を満たした時だけ、検査済みの SHA でマージする
  * - 評価は「起きた時」に行う（run の完了・Webhook・Cron）。GitHub へは、DB の run がすべて成功した予約だけ問い合わせる
  */
+import { refusalText, REFUSALS, AUTO_STATE_STOPPED, AUTO_STATE_WAITING, type RefusalBody } from "./refusal";
 import type { Env, RepoRow } from "./env";
 import { GitHubError, parseRepo, type GitHubClient, type PullRequest } from "./github";
 import { recordOperation } from "./operations";
@@ -27,6 +28,8 @@ export interface AutoMergeRow {
   attempts: number;
   update_attempted_sha: string | null;
   merge_commit_sha: string | null;
+  /** PR の題名（止めた理由に添える）。古い予約では null */
+  title: string | null;
   next_check_at: number;
   created_at: number;
   updated_at: number;
@@ -95,6 +98,7 @@ interface Patch {
   merge_commit_sha?: string | null;
   next_check_at?: number;
   reported_key?: string | null;
+  title?: string | null;
 }
 
 /** 状態を書き換える。from を渡すと、その状態のときだけ（競合に強くする） */
@@ -148,13 +152,13 @@ export interface ReserveInput {
 export async function reserveAutoMerge(env: Env, a: ReserveInput, now = Date.now()): Promise<AutoMergeRow> {
   await markRequested(env, a.owner_id, a.repo.full_name, "pull", String(a.pr.number), now);
   await env.DB.prepare(
-    `INSERT INTO auto_merges (owner_id, repo_id, pr_number, method, request_id, status, head_sha, head_updated_at, attempts, next_check_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, 0, ?, ?, ?)
+    `INSERT INTO auto_merges (owner_id, repo_id, pr_number, method, request_id, status, head_sha, head_updated_at, attempts, next_check_at, created_at, updated_at, title)
+     VALUES (?, ?, ?, ?, ?, 'waiting', ?, ?, 0, ?, ?, ?, ?)
      ON CONFLICT (repo_id, pr_number) DO UPDATE SET owner_id = excluded.owner_id, method = excluded.method, request_id = excluded.request_id, status = 'waiting',
        head_sha = excluded.head_sha, head_updated_at = excluded.head_updated_at, code = NULL, reason = NULL, reported_key = NULL, attempts = 0,
-       update_attempted_sha = NULL, merge_commit_sha = NULL, next_check_at = excluded.next_check_at, created_at = excluded.created_at, updated_at = excluded.updated_at`,
+       update_attempted_sha = NULL, merge_commit_sha = NULL, next_check_at = excluded.next_check_at, created_at = excluded.created_at, updated_at = excluded.updated_at, title = excluded.title`,
   )
-    .bind(a.owner_id, a.repo.id, a.pr.number, a.method ?? null, a.request_id, a.pr.head_sha, now, now, now, now)
+    .bind(a.owner_id, a.repo.id, a.pr.number, a.method ?? null, a.request_id, a.pr.head_sha, now, now, now, now, a.pr.title || null)
     .run();
   const row = (await getRow(env, a.repo.id, a.pr.number))!;
   await record(env, row, { stage: "reserved", status: "ok", reason: "検査が通ったら Upbeater がマージします", detail: { method: a.method ?? a.repo.auto_merge_method } });
@@ -177,6 +181,11 @@ export async function cancelAutoMerge(env: Env, owner_id: string, repo: RepoRow,
 
 // ───────── 評価 ─────────
 
+/** 自動マージを止めた・待たせている理由を、4 点（何を・なぜ・今の状態・進め方）の文面にする */
+function why(repo: RepoRow, row: Pick<AutoMergeRow, "pr_number" | "title">, body: RefusalBody, state: string, title?: string | null): string {
+  return refusalText({ repo: repo.full_name, number: row.pr_number, title: title ?? row.title }, { state, ...body }, "auto_merge");
+}
+
 /** 予約 1 件を評価し、条件がそろっていればマージする。戻り値は結果の種類（試験・記録用） */
 export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: string, n: number, now = Date.now()): Promise<string> {
   const row = await getRow(env, repoId, n);
@@ -186,7 +195,7 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
 
   // ① 持ち主の設定（予約の後に無効にされた時も止める）
   if (repo.auto_merge_enabled !== 1) {
-    return wait(env, row, "disabled", "このリポジトリの自動マージが無効です（持ち主が有効にすると続きます）", now, { needs_human: true, next_in: 60 * MIN });
+    return wait(env, row, "disabled", why(repo, row, REFUSALS.autoMergeOff(), AUTO_STATE_WAITING), now, { needs_human: true, next_in: 60 * MIN });
   }
 
   // ② Upbeater の検査（DB の run だけで判断する。GitHub は読まない）
@@ -199,14 +208,14 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
   }>();
   if (runs.results.length === 0) {
     if (now - row.head_updated_at > NO_RUN_NOTICE_MS) {
-      return wait(env, row, "no_runs", "このコミットの検査（.upbeater の実行）が始まっていません。PR・push で動く定義があるか確かめてください", now, { needs_human: true, next_in: 30 * MIN });
+      return wait(env, row, "no_runs", why(repo, row, REFUSALS.noRuns(), AUTO_STATE_WAITING), now, { needs_human: true, next_in: 30 * MIN });
     }
     return wait(env, row, "checks_pending", "検査の開始を待っています", now, { next_in: 5 * MIN });
   }
   const failed = runs.results.filter((r) => r.status === "completed" && r.conclusion !== "success");
   if (failed.length > 0) {
     const names = failed.map((r) => `${r.workflow_name}（${r.conclusion ?? "不明"}）`).join("、");
-    return wait(env, row, "checks_failed", `検査が失敗しました：${names}。再実行して成功するか、新しいコミットが積まれると評価し直します`, now, { needs_human: true, next_in: 60 * MIN, detail: { failed: failed.map((r) => r.workflow_file) } });
+    return wait(env, row, "checks_failed", why(repo, row, REFUSALS.autoChecksFailed(names), AUTO_STATE_WAITING), now, { needs_human: true, next_in: 60 * MIN, detail: { failed: failed.map((r) => r.workflow_file) } });
   }
   if (runs.results.some((r) => r.status !== "completed")) {
     return wait(env, row, "checks_pending", "検査の完了を待っています", now, { next_in: 5 * MIN });
@@ -219,6 +228,8 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
   const cur = { ...row, status: "merging" as const };
   try {
     const pr = await gh.getPull(full, n);
+    const title = pr.title || row.title;
+    if (pr.title && pr.title !== row.title) await patchRow(env, cur, { title: pr.title }, now);
     if (pr.merged) {
       await patchRow(env, cur, { status: "merged", code: "merged", reason: "既にマージされています", merge_commit_sha: pr.merge_commit_sha }, now);
       await record(env, cur, { stage: "merged", status: "ok", reason: "既にマージされていました", detail: { merge_commit_sha: pr.merge_commit_sha } });
@@ -236,21 +247,24 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
       return "head_changed";
     }
 
-    const defer = async (code: string, reason: string, o: { needs_human?: boolean; detail?: Record<string, unknown> } = {}): Promise<string> => {
+    const defer = async (code: string, reason: string | RefusalBody, o: { needs_human?: boolean; detail?: Record<string, unknown> } = {}): Promise<string> => {
       const attempts = row.attempts + 1;
       if (attempts >= MAX_DEFER) {
-        return stop(env, { ...cur, code: row.code }, `${code}_timeout`, `${reason}（${MAX_DEFER} 回待っても解消しないため止めました）`, now, o.detail);
+        // 長く待っても解消しない：止めた理由・状態・進め方を添える
+        const b: RefusalBody = typeof reason === "string" ? { reason, next: "原因を確かめ、作業した Claude Code か持ち主が解消してから、もう一度マージの承認を求めてください" } : reason;
+        return stop(env, { ...cur, code: row.code }, `${code}_timeout`, why(repo, cur, { ...b, reason: `${b.reason.replace(/[。]$/, "")}。${MAX_DEFER} 回待っても解消しなかったため、自動マージの予約を止めました` }, AUTO_STATE_STOPPED, title), now, o.detail);
       }
       await patchRow(env, cur, { status: "waiting" }, now);
-      return wait(env, { ...cur, status: "waiting", code: row.code }, code, reason, now, { ...o, next_in: backoff(attempts), attempts });
+      const text = typeof reason === "string" ? reason : why(repo, cur, reason, AUTO_STATE_WAITING, title);
+      return wait(env, { ...cur, status: "waiting", code: row.code }, code, text, now, { ...o, next_in: backoff(attempts), attempts });
     };
 
     const state = pr.mergeable_state;
     if (state === "draft") {
       await patchRow(env, cur, { status: "waiting" }, now);
-      return wait(env, { ...cur, status: "waiting", code: row.code }, "draft", `PR #${n} は下書きです（準備完了にすると続きます）`, now, { next_in: 60 * MIN });
+      return wait(env, { ...cur, status: "waiting", code: row.code }, "draft", why(repo, cur, REFUSALS.draft(true), AUTO_STATE_WAITING, title), now, { next_in: 60 * MIN });
     }
-    if (pr.mergeable === null || state === "unknown") return defer("mergeability_unknown", "GitHub がマージの可否を判定中です");
+    if (pr.mergeable === null || state === "unknown") return defer("mergeability_unknown", REFUSALS.unknownMergeability());
 
     if (state === "dirty" || state === "behind") {
       if (row.update_attempted_sha !== row.head_sha) {
@@ -262,11 +276,12 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
           return "base_merged";
         }
       }
-      if (state === "behind") return defer("update_failed", `${pr.base_ref} の取り込みに失敗しました`);
+      if (state === "behind") return defer("update_failed", REFUSALS.behind(pr.base_ref));
       // 解消できない衝突：予約を止め、衝突しうるファイルを具体的に残す
       const prFiles = new Set(await gh.listPullFiles(full, n));
       const baseFiles = await gh.compareFiles(full, pr.head_sha, pr.base_ref);
-      return stop(env, cur, "merge_conflict", `PR #${n} は ${pr.base_ref} と衝突しています。PR は残してあります`, now, { pr_url: pr.html_url, conflicting_files: baseFiles.filter((f) => prFiles.has(f)) });
+      const conflicting = baseFiles.filter((f) => prFiles.has(f));
+      return stop(env, cur, "merge_conflict", why(repo, cur, REFUSALS.conflict(pr.base_ref, conflicting), AUTO_STATE_STOPPED, title), now, { pr_url: pr.html_url, conflicting_files: conflicting });
     }
 
     if (state === "blocked") {
@@ -276,11 +291,11 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
       const detail = { pr_url: pr.html_url, failing_checks: failing, pending_checks: pending };
       if (failing.length) {
         await patchRow(env, cur, { status: "waiting" }, now);
-        return wait(env, { ...cur, status: "waiting", code: row.code }, "required_checks_failed", `失敗した必須の検査：${failing.join("、")}`, now, { needs_human: true, next_in: 60 * MIN, detail });
+        return wait(env, { ...cur, status: "waiting", code: row.code }, "required_checks_failed", why(repo, cur, REFUSALS.checksFailed(failing, true), AUTO_STATE_WAITING, title), now, { needs_human: true, next_in: 60 * MIN, detail });
       }
-      if (pending.length) return defer("required_checks_pending", `完了していない検査：${pending.join("、")}`, { detail });
+      if (pending.length) return defer("required_checks_pending", REFUSALS.checksPending(pending), { detail });
       await patchRow(env, cur, { status: "waiting" }, now);
-      return wait(env, { ...cur, status: "waiting", code: row.code }, "protection", "必須のレビュー（承認）またはブランチ保護の条件を満たしていません", now, { needs_human: true, next_in: 60 * MIN, detail });
+      return wait(env, { ...cur, status: "waiting", code: row.code }, "protection", why(repo, cur, REFUSALS.protection(), AUTO_STATE_WAITING, title), now, { needs_human: true, next_in: 60 * MIN, detail });
     }
 
     // 条件がそろった：検査済みの SHA を渡してマージする
@@ -293,13 +308,13 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
       return "merged";
     }
     if (m.reason === "head_changed") return defer("head_changed", "判定の間に PR が更新されました。検査を待ち直します");
-    return stop(env, cur, "not_mergeable", `PR #${n} をマージできません：${m.message}`, now, { pr_url: pr.html_url });
+    return stop(env, cur, "not_mergeable", why(repo, cur, REFUSALS.notMergeable(m.message), AUTO_STATE_STOPPED, title), now, { pr_url: pr.html_url });
   } catch (e) {
     // 途中で例外になっても merging のまま残さない
     const after = await getRow(env, repoId, n);
     if (after?.status === "merging") {
       if (e instanceof GitHubError && !e.retryable) {
-        await stop(env, cur, "github_error", e.message.slice(0, 300), now, { http_status: e.status });
+        await stop(env, cur, "github_error", why(repo, cur, REFUSALS.github(e.status, e.message.slice(0, 200)), AUTO_STATE_STOPPED), now, { http_status: e.status });
       } else {
         const attempts = row.attempts + 1;
         const reason = e instanceof Error ? e.message.slice(0, 300) : "一時的な失敗";
