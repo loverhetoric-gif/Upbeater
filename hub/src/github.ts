@@ -73,6 +73,8 @@ export interface PullRequest {
   base_ref: string;
   html_url: string;
   merge_commit_sha: string | null;
+  /** PR の題名（マージを断る時に利用者へ見せる） */
+  title: string;
 }
 
 export interface CheckState {
@@ -137,6 +139,7 @@ function toPull(v: unknown): PullRequest {
     base: { ref: string };
     html_url: string;
     merge_commit_sha?: string | null;
+    title?: string;
   };
   if (!p || typeof p.number !== "number" || !p.head || !p.base) throw new GitHubError("GitHub の応答の形式が想定外です", 200, true);
   return {
@@ -150,6 +153,7 @@ function toPull(v: unknown): PullRequest {
     base_ref: p.base.ref,
     html_url: p.html_url,
     merge_commit_sha: p.merge_commit_sha ?? null,
+    title: typeof p.title === "string" ? p.title : "",
   };
 }
 

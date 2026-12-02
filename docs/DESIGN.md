@@ -137,6 +137,12 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 ### 承認後のマージのエンドポイントと削除の手段
 
 - `POST /v1/release-merge`：外部の承認の仕組み（WORLD ruler. の release）が、利用者の承認の後にマージを依頼するエンドポイント。認証は `/mcp` と同じ（接続用トークン `upb_m_`、または OAuth の `upb_at_`）。本体は `{repo, number, request_id}`（`request_id` は必須）。未登録のリポジトリは自動登録して、`mergePrOp` に `request_id` を付けて実行する。同じ `request_id` の再依頼は、完了済みなら完了済みの結果を返す（二重にマージしない）。同じ `request_id` で別の内容は拒否する。答えは `{ok:true, merged:true, note?}` か `{ok:false, merged:false, reason, code, retryable, needs_human}`（`reason` は日本語。値・トークンは出さない）。認証の失敗は 401、入力の誤りは 400、マージの失敗は 200 で `ok:false`
+- **マージを断る時の文面（全経路で共通。`hub/src/refusal.ts`）**：`merge_pr`・`ship_change`・`/v1/release-merge`・自動マージの予約と評価など、マージを断る・止める・待たせる全ての経路は、理由が何であっても、次の 4 点を日本語の 1 つの文章で返す。状態（例：「下書きです」）を言うだけで終わらせない。
+  1. 何を止めたか：リポジトリ名と PR 番号・題名（題名は 60 文字まで）
+  2. なぜ止めたか：止めた決まりと、その決まりがある理由（下書き・閉じたPR・衝突・必須の検査の失敗や保留・ブランチ保護・GitHub が拒否・PR が無い・GitHub App が届かない・自動マージが無効・認証の失敗など）
+  3. 今の状態：マージも公開もまだ行われていないこと（自動マージは、予約が残っているか止まっているかも書く）
+  4. どうすれば進められるか：誰が何をすればよいか（作業した Claude Code・持ち主・利用者のどれが、何をして、どう承認を求め直すか）
+  形は「{repo} の PR #{n}「{題名}」のマージを止めました。理由：… 現状：… 進め方：…」。同じ内容を `details.refusal`（`what`・`reason`・`state`・`next`）にも返す。文面は `REFUSALS`（理由ごとの部品）に集め、新しい断りの理由を足す時は部品を足して、`hub/test/merge-refusal.test.ts` に 4 点の試験を加える。自動マージは `auto_merges.title`（PR の題名。予約した時と GitHub から PR を読んだ時だけ書く）を使って、GitHub を読む前の断りにも題名を添える。中継（WORLD ruler.）は、この文面を利用者へ短く切らずにそのまま見せる
 - `delete_secret`（`repo` 省略で全リポジトリ共通・`name`）：秘密情報を 1 つ消す。値は返さない
 - `unregister_repo`（`repo`）：登録を外し、そのリポジトリの秘密情報・入力ページ・定義の写し・配布の設定も消す。実行の履歴・配布の記録が残っているリポジトリは消さず `repo_has_history` を返す（履歴の削除は別の手段）。GitHub 側には何もしない
 - 2 つの削除のツールは取り消せない。利用者の承認（WORLD ruler. の destructive）の後にだけ使い、ツールの説明にもそう書く。どちらも `operations` に記録を残す（秘密情報の値は記録しない）

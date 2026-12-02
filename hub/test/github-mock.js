@@ -113,6 +113,7 @@ function prJson(repo, pr) {
     base: { ref: pr.base, sha: base },
     html_url: `https://github.com/${repo}/pull/${pr.number}`,
     merge_commit_sha: pr.merge_commit_sha ?? null,
+    title: pr.title ?? "",
   };
 }
 
@@ -173,6 +174,11 @@ function control(p, body) {
     case "/__mock/draft": {
       const x = (S.pulls.get(body.repo.toLowerCase()) ?? []).find((p) => p.number === body.number);
       if (x) x.draft = body.draft;
+      return json({ ok: true });
+    }
+    case "/__mock/close": {
+      const x = (S.pulls.get(body.repo.toLowerCase()) ?? []).find((p) => p.number === body.number);
+      if (x) x.state = "closed";
       return json({ ok: true });
     }
     case "/__mock/protect": S.protect.set(body.repo.toLowerCase(), body); return json({ ok: true });

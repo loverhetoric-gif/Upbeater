@@ -13,6 +13,7 @@ import { evaluateAutoMerge, reserveAutoMerge, type MergeMethod } from "./automer
 import type { RepoRow } from "./env";
 import { recordOperation } from "./operations";
 import { syncDefaultBranchDefinitions } from "./coordinator";
+import { refusalParts, refusalText, REFUSALS, type RefusalBody, type RefusalTarget } from "./refusal";
 
 export class OpError extends Error {
   constructor(
@@ -22,6 +23,13 @@ export class OpError extends Error {
   ) {
     super(message);
   }
+}
+
+/** マージを断る時の OpError。何を・なぜ・今の状態・進め方の 4 点を文面に入れ、details.refusal にも同じ内容を残す */
+export function refuse(code: string, target: RefusalTarget, body: RefusalBody, opts: { retryable?: boolean; needsHuman?: boolean; details?: unknown; kind?: "merge" | "auto_merge" } = {}): OpError {
+  const { kind, details, ...rest } = opts;
+  const base = details && typeof details === "object" ? (details as Record<string, unknown>) : {};
+  return new OpError(code, refusalText(target, body, kind), { ...rest, details: { ...base, refusal: refusalParts(target, body, kind) } });
 }
 
 export interface OpFailure {
@@ -254,7 +262,7 @@ async function assertAllowed(ctx: OpContext, repo: RepoRef): Promise<void> {
 async function assertAutoMergeEnabled(ctx: OpContext, repo: RepoRef): Promise<RepoRow> {
   const row = await ctx.env.DB.prepare("SELECT * FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, `${repo.owner}/${repo.name}`).first<RepoRow>();
   if (!row || row.auto_merge_enabled !== 1) {
-    throw new OpError("auto_merge_disabled", `${repo.owner}/${repo.name} は自動マージが有効ではありません。持ち主が有効にする必要があります（AI からは有効にできません）。予約はしていません`, { needsHuman: true });
+    throw refuse("auto_merge_disabled", { repo: `${repo.owner}/${repo.name}` }, REFUSALS.autoMergeDisabled(), { needsHuman: true, kind: "auto_merge" });
   }
   return row;
 }
@@ -344,6 +352,24 @@ async function stagePull(ctx: OpContext, r: Stages, repo: RepoRef, head: string,
 async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase"): Promise<string> {
   r.stage = "merge_pr";
   if (typeof r.state.merged_sha === "string") return r.state.merged_sha;
+  const full = `${repo.owner}/${repo.name}`;
+  // 断る時は、リポジトリ名・PR 番号・題名・理由・今の状態・進め方を必ず添える（題名は PR を読めた時から分かる）
+  let title: string | undefined;
+  const target = (): RefusalTarget => ({ repo: full, number: n, title });
+  try {
+    return await mergeLoop(ctx, r, repo, n, method, target, (t) => (title = t));
+  } catch (e) {
+    // GitHub の失敗も、理由と進め方つきで返す（OpError はすでに 4 点が入っている）
+    if (e instanceof GitHubError) {
+      if (e.status === 404) throw refuse("pr_not_found", target(), REFUSALS.notFound(n), { needsHuman: true, details: { http_status: 404 } });
+      if (e.retryable) throw refuse("github_unavailable", target(), REFUSALS.githubBusy(), { retryable: true, details: { http_status: e.status, ...(e.retryAfterMs !== undefined ? { retry_after_ms: e.retryAfterMs } : {}) } });
+      throw refuse("github_error", target(), REFUSALS.github(e.status, e.message), { needsHuman: e.needsHuman, details: { http_status: e.status } });
+    }
+    throw e;
+  }
+}
+
+async function mergeLoop(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase", target: () => RefusalTarget, setTitle: (t: string) => void): Promise<string> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise((res) => setTimeout(res, ms)));
   // GitHub に短い間隔で問い合わせ続けない（2026-11 に自動の連続アクセスでアカウントが止められた）。5 秒・10 秒…と間をあける
   const poll = Number(ctx.env.GITHUB_POLL_MS ?? "5000") || 5000;
@@ -353,16 +379,17 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
 
   for (let attempt = 1; attempt <= 6; attempt++) {
     const pr = await ctx.gh.getPull(repo, n);
+    if (pr.title) setTitle(pr.title);
     if (pr.merged) {
       await r.done("merge_pr", { merged_sha: pr.merge_commit_sha ?? "" });
       return pr.merge_commit_sha ?? "";
     }
-    if (pr.state !== "open") throw new OpError("pr_closed", `PR #${n} は閉じられています`, { needsHuman: true });
+    if (pr.state !== "open") throw refuse("pr_closed", target(), REFUSALS.closed(false), { needsHuman: true, details: { pr_url: pr.html_url } });
     if (pr.mergeable === null || pr.mergeable_state === "unknown") {
       await sleep(poll * attempt); // GitHub が判定を計算中
       continue;
     }
-    if (pr.mergeable_state === "draft") throw new OpError("pr_draft", `PR #${n} は下書きです`, { needsHuman: true });
+    if (pr.mergeable_state === "draft") throw refuse("pr_draft", target(), REFUSALS.draft(false), { needsHuman: true, details: { pr_url: pr.html_url } });
 
     if (pr.mergeable_state === "dirty" || pr.mergeable_state === "behind") {
       // まず base（main）を取り込んで再試行する
@@ -375,13 +402,14 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
           continue;
         }
       }
-      if (pr.mergeable_state === "behind") throw new OpError("update_failed", `${pr.base_ref} の取り込みに失敗しました`, { retryable: true });
+      if (pr.mergeable_state === "behind") throw refuse("update_failed", target(), REFUSALS.behind(pr.base_ref), { retryable: true, details: { pr_url: pr.html_url } });
       // 解消できない衝突：PR を残し、衝突しうるファイルを具体的に返す
       const prFiles = new Set(await ctx.gh.listPullFiles(repo, n));
       const baseFiles = await ctx.gh.compareFiles(repo, pr.head_sha, pr.base_ref);
-      throw new OpError("merge_conflict", `PR #${n} は ${pr.base_ref} と衝突しています。PR は残してあります`, {
+      const conflicting = baseFiles.filter((f) => prFiles.has(f));
+      throw refuse("merge_conflict", target(), REFUSALS.conflict(pr.base_ref, conflicting), {
         needsHuman: true,
-        details: { pr_url: pr.html_url, conflicting_files: baseFiles.filter((f) => prFiles.has(f)) },
+        details: { pr_url: pr.html_url, conflicting_files: conflicting },
       });
     }
 
@@ -393,7 +421,8 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
       if (failing.length) conditions.push(`失敗した必須の検査：${failing.join("、")}`);
       if (pending.length) conditions.push(`完了していない検査：${pending.join("、")}`);
       if (!failing.length && !pending.length) conditions.push("必須のレビュー（承認）またはブランチ保護の条件を満たしていません");
-      throw new OpError("requirements_not_met", `PR #${n} はマージの条件を満たしていません`, {
+      const body = failing.length ? REFUSALS.checksFailed(failing, true) : pending.length ? REFUSALS.checksPending(pending) : REFUSALS.protection();
+      throw refuse("requirements_not_met", target(), body, {
         retryable: failing.length === 0 && pending.length > 0,
         needsHuman: failing.length > 0 || pending.length === 0,
         details: { pr_url: pr.html_url, conditions, failing_checks: failing, pending_checks: pending },
@@ -407,9 +436,9 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
       return m.sha;
     }
     if (m.reason === "head_changed") continue; // 判定の間に PR が更新された
-    throw new OpError("not_mergeable", `PR #${n} をマージできません：${m.message}`, { needsHuman: true, details: { pr_url: pr.html_url } });
+    throw refuse("not_mergeable", target(), REFUSALS.notMergeable(m.message), { needsHuman: true, details: { pr_url: pr.html_url } });
   }
-  throw new OpError("mergeability_unknown", "GitHub がマージの可否を判定できませんでした", { retryable: true });
+  throw refuse("mergeability_unknown", target(), REFUSALS.unknownMergeability(), { retryable: true });
 }
 
 /** 自動マージを予約する（冪等）。予約したらすぐ 1 度評価する（検査が済んでいる PR はそのままマージされる） */
@@ -473,10 +502,28 @@ export async function openPrOp(
   });
 }
 
+/** マージの前提（リポジトリ名の形・リポジトリを読めること）。満たさない時も、4 点つきで断る */
+async function refuseMergeSetup(ctx: OpContext, repoName: string, n: number): Promise<RepoRef> {
+  const label = String(repoName ?? "").toLowerCase();
+  let repo: RepoRef;
+  try {
+    repo = checkRepoName(repoName);
+  } catch (e) {
+    if (e instanceof OpError) throw refuse(e.code, { repo: label, number: n }, REFUSALS.invalidInput(e.message), e.opts);
+    throw e;
+  }
+  try {
+    await assertAllowed(ctx, repo);
+  } catch (e) {
+    if (e instanceof OpError && e.code === "app_not_installed") throw refuse(e.code, { repo: `${repo.owner}/${repo.name}`, number: n }, REFUSALS.appNotInstalled(`${repo.owner}/${repo.name}`), e.opts);
+    throw e;
+  }
+  return repo;
+}
+
 export async function mergePrOp(ctx: OpContext, a: { repo: string; number: number; method?: "merge" | "squash" | "rebase"; request_id?: string }): Promise<OpResult> {
   return runRequest(ctx, "merge_pr", a.request_id, { repo: a.repo.toLowerCase(), number: a.number, method: a.method }, async (r) => {
-    const repo = checkRepoName(a.repo);
-    await assertAllowed(ctx, repo);
+    const repo = await refuseMergeSetup(ctx, a.repo, a.number);
     const sha = await stageMerge(ctx, r, repo, a.number, a.method ?? "squash");
     return { number: a.number, merged: true, merge_commit_sha: sha };
   });
@@ -505,7 +552,17 @@ export async function shipChangeOp(ctx: OpContext, a: ShipInput, tool = "ship_ch
     checkBranchName(a.branch);
     if (a.base) checkBranchName(a.base);
     checkFiles(a.files);
-    if (a.auto_merge && a.merge === true) throw new OpError("invalid_input", "auto_merge と merge: true は同時に指定できません（auto_merge は即時にマージせず予約します）");
+    if (a.auto_merge && a.merge === true) {
+      throw refuse(
+        "invalid_input",
+        { repo: `${repo.owner}/${repo.name}` },
+        {
+          reason: "auto_merge（検査が通ったら自動でマージする予約）と merge: true（今すぐマージ）は同時に指定できません。どちらの意味でマージするか決められないまま、マージはしません",
+          next: "予約したい時は auto_merge だけ、今すぐマージしたい時は merge: true だけを付けて、もう一度依頼してください",
+        },
+        {},
+      );
+    }
     await assertAllowed(ctx, repo);
     if (a.auto_merge) await assertAutoMergeEnabled(ctx, repo);
     await stageBranch(ctx, r, repo, a.branch, a.base);

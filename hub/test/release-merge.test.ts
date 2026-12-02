@@ -36,7 +36,9 @@ describe("POST /v1/release-merge", () => {
     const r2 = await merge(t, { repo: REPO, number: n, request_id: "rel-1" });
     expect(r2.body).toMatchObject({ ok: true, merged: true, note: expect.stringContaining("完了済み") });
     // 同じ request_id で別の PR は拒否する
-    expect((await merge(t, { repo: REPO, number: n + 5, request_id: "rel-1" })).body).toMatchObject({ ok: false, code: "request_id_conflict" });
+    const conflict = (await merge(t, { repo: REPO, number: n + 5, request_id: "rel-1" })).body;
+    expect(conflict).toMatchObject({ ok: false, code: "request_id_conflict" });
+    expect(conflict.reason).toMatch(/PR #\d+ のマージを止めました。理由：.+現状：.+まだ行われていません.+進め方：.+/s);
   });
 
   it("OAuth のアクセストークンでも通り、認証なし・不正な内容は拒否する", async () => {
