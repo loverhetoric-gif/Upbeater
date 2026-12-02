@@ -143,7 +143,7 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 
 ## GitHub 操作の内製化
 
-claude.ai の GitHub コネクタでは、PR 作成時の確認画面が読み込めず作業が止まる事象が起きた。Upbeater は自前の GitHub App で、ブランチ作成 → コミット → PR → マージを一続きで実行する。失敗しても止まらず、フェーズ・理由・再試行の可否を返す。操作できるリポジトリは、既存の認証（`ALLOWED_GITHUB_USERS`）と GitHub App が届くものすべてで、`register_repo` による事前の登録は要らない（未登録のリポジトリは、操作の時にその場で自動登録する：行の作成と既定ブランチの定義・定期実行の写しの読み込み。登録の作業は利用者に見せない）。GitHub App が届かないリポジトリは `app_not_installed`（日本語の理由）で断る。`register_repo` は互換のために残し、登録済みなら定義を読み直すだけ。読むだけ・消すだけの道具（`list_runs`・`list_operations`・`list_secrets`・`delete_secret`・`unregister_repo`・`get_install_status`・`cancel_auto_merge`）は未登録のリポジトリを新しく登録しない。main への直接書き込みは禁止する。
+claude.ai の GitHub コネクタでは、PR 作成時の確認画面が読み込めず作業が止まる事象が起きた。Upbeater は自前の GitHub App で、ブランチ作成 → コミット → PR → マージを一続きで実行する。失敗しても止まらず、フェーズ・理由・再試行の可否を返す。操作できるリポジトリは、既存の認証（`ALLOWED_GITHUB_USERS`）と GitHub App が届くものすべてで、`register_repo` による事前の登録は要らない（未登録のリポジトリは、操作の時にその場で自動登録する：行の作成と既定ブランチの定義・定期実行の写しの読み込み。登録の作業は利用者に見せない）。GitHub App が届かないリポジトリは `app_not_installed`（日本語の理由）で断る。`register_repo` は互換のために残し、登録済みなら定義を読み直すだけ。リポジトリを指定するすべての道具が、未登録なら自動登録する（読むだけ・消すだけの道具も含む）。main への直接書き込みは禁止する。
 
 ## 検査通過後の自動マージ
 

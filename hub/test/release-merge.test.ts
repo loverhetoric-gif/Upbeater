@@ -96,7 +96,8 @@ describe("delete_secret / unregister_repo", () => {
     expect((await tool(c.access, "list_secrets", {})).secrets.map((s: any) => s.name).sort()).toEqual(["SHARED", "TOKEN_B"]);
     expect(await tool(c.access, "delete_secret", { name: "SHARED" })).toMatchObject({ ok: true, deleted: true });
     expect(await tool(c.access, "delete_secret", { repo: REPO, name: "bad name" })).toMatchObject({ ok: false, code: "invalid_input" });
-    expect(await tool(c.access, "delete_secret", { repo: "no/such", name: "TOKEN_B" })).toMatchObject({ ok: false, code: "repo_not_found" });
+    await mockCall("uninstall", { repo: "no/such" });
+    expect(await tool(c.access, "delete_secret", { repo: "no/such", name: "TOKEN_B" })).toMatchObject({ ok: false, code: "app_not_installed" });
     const ops = await env.DB.prepare("SELECT stage, detail FROM operations WHERE kind = 'secret' AND stage = 'delete'").all<{ detail: string }>();
     expect(ops.results.length).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(ops.results)).not.toContain("ct");
@@ -108,16 +109,18 @@ describe("delete_secret / unregister_repo", () => {
     const repo = await env.DB.prepare("SELECT id FROM repos WHERE full_name = ?").bind(REPO).first<{ id: string }>();
     await putSecrets(repo!.id, c.owner);
     await tool(c.access, "request_secrets", { repo: REPO, names: ["TOKEN_C"] });
-    expect(await tool(other, "unregister_repo", { repo: REPO })).toMatchObject({ ok: false, code: "repo_not_found" });
+    // 他の利用者は自分の（自動登録された）行を外すだけで、私の秘密情報には触れない
+    expect(await tool(other, "unregister_repo", { repo: REPO })).toMatchObject({ ok: true, secrets_deleted: 0 });
     expect(await tool(c.access, "unregister_repo", { repo: REPO })).toMatchObject({ ok: true, secrets_deleted: 2, secret_forms_deleted: 1 });
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM repos WHERE id = ?").bind(repo!.id).first()).toMatchObject({ n: 0 });
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM secrets WHERE repo_id = ?").bind(repo!.id).first()).toMatchObject({ n: 0 });
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM secret_forms WHERE repo_id = ?").bind(repo!.id).first()).toMatchObject({ n: 0 });
     expect((await tool(c.access, "list_secrets", {})).secrets.map((s: any) => s.name)).toEqual(["SHARED"]);
-    expect(await tool(c.access, "unregister_repo", { repo: REPO })).toMatchObject({ ok: false, code: "repo_not_found" });
-    const op = await env.DB.prepare("SELECT status, detail FROM operations WHERE kind = 'repo' AND stage = 'unregister'").first<{ status: string; detail: string }>();
-    expect(op?.status).toBe("ok");
-    expect(JSON.parse(op!.detail)).toMatchObject({ repo: REPO, secrets_deleted: 2 });
+    // 外した後でも、次の操作で自動登録されるため失敗しない
+    expect(await tool(c.access, "unregister_repo", { repo: REPO })).toMatchObject({ ok: true, secrets_deleted: 0 });
+    const ops = await env.DB.prepare("SELECT status, detail FROM operations WHERE kind = 'repo' AND stage = 'unregister'").all<{ status: string; detail: string }>();
+    expect(ops.results.every((o) => o.status === "ok")).toBe(true);
+    expect(ops.results.map((o) => JSON.parse(o.detail)).some((d) => d.repo === REPO && d.secrets_deleted === 2)).toBe(true);
     // 再登録できる
     expect((await tool(c.access, "register_repo", { repo: REPO })).ok).toBe(true);
   });
