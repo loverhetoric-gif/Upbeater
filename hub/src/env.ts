@@ -54,7 +54,7 @@ export interface Env {
   GITHUB_APP_PRIVATE_KEY?: string;
   /** GitHub App の Client secret（MCP の OAuth） */
   GITHUB_APP_CLIENT_SECRET?: string;
-  /** 新アドレスの認可の Google のクライアントのシークレット（WORLD ruler. と同じクライアント） */
+  /** 新アドレスの認可の Google のクライアントのシークレット（Rhetoric アカウントの Google クライアント。LOVE connect COMMONS. の各アプリで共通） */
   GOOGLE_CLIENT_SECRET?: string;
   /** クラウド Runner を起動するサービスアカウントキー（JSON） */
   GCP_SERVICE_ACCOUNT_KEY?: string;
@@ -67,7 +67,7 @@ export interface Env {
   APNS_TEAM_ID?: string;
   /** テスト用：APNs の送り先を差し替える */
   APNS_HOST_OVERRIDE?: string;
-  /** LOVE connect HUB の会社ごとの署名鍵（base64url・32 バイト以上。会社 loverhetoric。WORLD ruler. と同じ値）。無い間は知らせを送らない */
+  /** LOVE connect HUB の会社ごとの署名鍵（base64url・32 バイト以上。会社 loverhetoric。LOVE connect HUB の各アプリで共通の値）。無い間は知らせを送らない */
   HUB_KEY_LOVERHETORIC?: string;
 }
 
