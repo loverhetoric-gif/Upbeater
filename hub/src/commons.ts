@@ -2,7 +2,7 @@
  * LOVE connect COMMONS.：新アドレス（https://mcp.loverhetoric.com/upbeater）の認可
  *   Google ログイン → 本人照合（登録済みの rhetoric アカウントで、持ち主の人と一致するか）→ COMMONS. で Face ID の承認 → 認可コード → claude.ai へ戻る
  *
- * - 認証・承認は COMMONS.（LOVE connect HUB の封筒・署名・許可表）に任せる。独自の口・合言葉は作らない。
+ * - 認証・承認は COMMONS.（LOVE connect HUB の封筒・署名・許可表）に任せる。独自のエンドポイント・トークンは作らない。
  *   本人照合：record.account.person.find（account ハブ）／承認の依頼：api.worldrulers.approval.request（kind: permission）／結果：api.worldrulers.approval.state
  * - Google の部分は HeavyWorker・WORLD ruler. の relay/src/googleauth.ts と同じ（認可コード＋PKCE・ID トークンの検査・sub は SHA-256 だけを使う）
  * - 休眠：Google のクライアント・署名鍵・account ハブの住所・持ち主の人の ID がそろうまで、この入口は「準備中」を返すだけ（旧アドレスには影響しない）
@@ -283,7 +283,7 @@ export async function handleCommonsAuthorize(req: Request, env: Env, base: strin
   return rhetoricPage({ clientName: v.client.client_name, redirectHost: new URL(v.redirectUri).host, fields, signup });
 }
 
-/** POST /oauth/commons/start：認可の問いを 10 分だけ控えて Google へ送る */
+/** POST /oauth/commons/start：認可の問いを 10 分だけ保存して Google へ送る */
 export async function handleCommonsStart(req: Request, env: Env, base: string, now = Date.now()): Promise<Response> {
   if (!sameSite(req)) return statusPage(403, "ご利用いただけません", "このページからの送信だけを受け付けます。");
   if (!commonsReady(env)) return statusPage(503, "この接続先は準備中です", "従来のアドレスからつないでください。");

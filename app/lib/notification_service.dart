@@ -26,7 +26,7 @@ import 'core/state.dart';
 const consoleRefreshTaskId = 'com.upbeater.console.refresh';
 const consoleRefreshTaskName = 'consoleRefresh';
 
-/// この端末のプッシュ通知（APNs）のデバイストークンの控え（SecretStore のキー）。push_service.dart が書く
+/// この端末のプッシュ通知（APNs）のデバイストークンの保存先（SecretStore のキー）。push_service.dart が書く
 const pushTokenKey = 'upbeater.push_token';
 
 /// この端末が Hub からのプッシュ通知を受ける登録済みか

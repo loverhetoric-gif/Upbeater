@@ -97,7 +97,7 @@ void main() {
       expect(await refused.isRegistered(), isFalse);
     });
 
-    test('通知をやめると Hub の登録を解除し、控えを消す', () async {
+    test('通知をやめると Hub の登録を解除し、保存したトークンを消す', () async {
       final calls = <Map<String, dynamic>>[];
       final r = PushRegistrar(service: _service(calls), sink: _Sink(), channel: _channel(() async => {'token': 'ab' * 32}), supported: true);
       await r.register();

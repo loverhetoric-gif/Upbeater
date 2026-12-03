@@ -81,7 +81,7 @@ class RunStatusStyle {
   Color color(ColorScheme s) => toneColor(tone, s);
 }
 
-/// 読み込み・失敗・未設定の表示つきで一覧画面を作るための土台
+/// 読み込み・失敗・未設定の表示つきで一覧画面を作るための共通部品
 class LoadView extends StatelessWidget {
   const LoadView({super.key, required this.loading, required this.error, required this.configured, required this.onRetry, required this.child});
   final bool loading;
