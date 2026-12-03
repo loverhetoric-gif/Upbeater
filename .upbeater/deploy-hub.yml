@@ -21,8 +21,14 @@ jobs:
       cancel-in-progress: false
     secrets:
       - CLOUDFLARE_API_TOKEN
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_CLIENT_SECRET
+      - HUB_KEY_LOVERHETORIC
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      HUB_KEY_LOVERHETORIC: ${{ secrets.HUB_KEY_LOVERHETORIC }}
     steps:
       - uses: checkout
       - run: npm ci --no-audit --no-fund
@@ -37,6 +43,15 @@ jobs:
         working-directory: hub
       - name: 公開
         run: npx wrangler deploy
+        working-directory: hub
+      - name: 新アドレスの Secret を入れる
+        run: |
+          set -eu
+          # 3 つのうち登録されているものだけ入れる（無ければ新アドレスの認可は準備中のまま。既存の動作は変わらない）
+          for n in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET HUB_KEY_LOVERHETORIC; do
+            v=$(printenv "$n" || true)
+            if [ -n "$v" ]; then printf %s "$v" | npx wrangler secret put "$n" > /dev/null && echo "$n を入れました"; else echo "$n は未登録のため入れません"; fi
+          done
         working-directory: hub
       - name: 動いているか確かめる
         run: |
