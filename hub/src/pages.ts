@@ -2,14 +2,14 @@
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-function layout(title: string, inner: string): string {
+function layout(title: string, inner: string, head = ""): string {
   return `<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>${esc(title)} — Upbeater</title>
+${head}<title>${esc(title)} — Upbeater</title>
 <style>
 :root{--bg:#f4f5f7;--card:#ffffff;--text:#16181d;--muted:#5d6472;--line:#e3e6eb;--accent:#2f5bea;--accent-text:#ffffff;--danger:#b42318;--chip:#eef1f6}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--text:#eceef2;--muted:#a1a8b5;--line:#2a2f3a;--accent:#6c8cff;--accent-text:#0b0d12;--danger:#ff7a6b;--chip:#20242e}}
@@ -33,6 +33,13 @@ button{appearance:none;border:1px solid var(--line);border-radius:12px;padding:1
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
 button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .error{color:var(--danger)}
+h2.rh{font-size:17px;margin:20px 0 12px}
+button.wide,a.btn{display:block;width:100%;text-align:center;text-decoration:none;border-radius:12px;padding:14px 16px;font:inherit;font-weight:650;min-height:48px}
+a.btn{border:1px solid var(--line);color:var(--text);margin-top:10px}
+button.wide small{display:block;font-weight:400;font-size:12px;opacity:.8}
+.spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;margin:20px 0 4px;animation:s 1s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
 @media (min-width:768px){.card{padding:40px 40px}h1{font-size:24px}}
 @media (max-width:360px){.actions{grid-template-columns:1fr}}
 </style>
@@ -65,6 +72,41 @@ export function consentPage(p: { clientName: string; redirectHost: string; login
 <button type="submit" name="decision" value="approve" class="primary">許可する</button>
 </div>
 </form>`,
+  );
+}
+
+/** 新アドレス（COMMONS.）の認可：Rhetoric アカウントのログインと新規登録（JavaScript なし） */
+export function rhetoricPage(p: { clientName: string; redirectHost: string; fields: Record<string, string>; signup: string }): Response {
+  const hidden = Object.entries(p.fields)
+    .map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`)
+    .join("");
+  return htmlResponse(
+    layout(
+      "接続の確認",
+      `<h1>Upbeater への接続を<wbr>許可します</h1>
+<p>次のアプリが Upbeater を操作できるようになります。許可には Rhetoric アカウントでのログインと、iPhone の Face ID での承認が要ります。</p>
+<dl>
+<div><dt>接続するアプリ</dt><dd>${esc(p.clientName)}</dd></div>
+<div><dt>戻り先</dt><dd>${esc(p.redirectHost)}</dd></div>
+</dl>
+<h2 class="rh">Rhetoric アカウント</h2>
+<form method="post" action="/oauth/commons/start">${hidden}<button type="submit" class="primary wide">Googleでログイン<small>iPhone の Face ID で承認します</small></button></form>
+${p.signup ? `<a class="btn" href="${esc(p.signup)}">Googleで新規登録</a>` : ""}`,
+    ),
+    200,
+    {},
+    // ログインのボタンは Google へ移る（フォーム送信の後の転送も form-action の制限を受ける）
+    "https://accounts.google.com",
+  );
+}
+
+/** 新アドレスの途中・終わりの画面（待ち・断り） */
+export function statusPage(status: number, title: string, detail: string, headers: HeadersInit = {}, opts: { refreshTo?: string; busy?: boolean } = {}): Response {
+  const head = opts.refreshTo ? `<meta http-equiv="refresh" content="2;url=${esc(opts.refreshTo)}">\n` : "";
+  return htmlResponse(
+    layout(title, `${opts.busy ? '<div class="spin" aria-hidden="true"></div>' : ""}<h1${status >= 400 ? ' class="error"' : ""}>${esc(title)}</h1><p>${esc(detail)}</p>`, head),
+    status,
+    headers,
   );
 }
 

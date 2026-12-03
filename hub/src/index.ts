@@ -15,6 +15,8 @@ import { handleConsoleIcon } from "./icons";
 import { handleMcp } from "./mcp";
 import { authorizationServerMetadata, cors, handleAuthorize, handleConsent, handleGitHubCallback, handleRegisterClient, handleRevoke, handleToken, protectedResourceMetadata } from "./oauth";
 import { runCron } from "./scheduled";
+import { handleCommonsAuthorize, handleCommonsStart, handleCommonsWait, handleGoogleCallback } from "./commons";
+import { isMounted, mountResponse, publicBase } from "./mount";
 
 export { RepoCoordinator };
 
@@ -23,6 +25,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   const p = url.pathname;
   const m = req.method;
   const origin = url.origin;
+  // 新アドレス（https://mcp.loverhetoric.com/upbeater。中継が頭を外して渡す）：MCP と OAuth の道だけ。ほかの道（Runner・Webhook など）は旧アドレスのまま
+  if (isMounted(req.url)) return routeMounted(req, env, p, m, publicBase(req.url));
   if (p === "/webhook/github" && m === "POST") return handleGitHubWebhook(req, env);
   // MCP（claude.ai のコネクタ）と OAuth
   if (p === "/mcp") return handleMcp(req, env, origin);
@@ -68,12 +72,31 @@ async function route(req: Request, env: Env): Promise<Response> {
   throw new HttpError(404, "not_found");
 }
 
+/** 新アドレスの道（LOVE connect COMMONS.）。認可は Google ログイン → 本人照合 → Face ID（commons.ts）。GitHub のログイン・事前の許可は使わない */
+async function routeMounted(req: Request, env: Env, p: string, m: string, base: string): Promise<Response> {
+  if (p === "/mcp") return handleMcp(req, env, new URL(req.url).origin);
+  if (p === "/.well-known/oauth-protected-resource" || p === "/.well-known/oauth-protected-resource/mcp") return protectedResourceMetadata(base);
+  if (p === "/.well-known/oauth-authorization-server" || p === "/.well-known/openid-configuration") return authorizationServerMetadata(base);
+  if (p.startsWith("/oauth/") && m === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+  if (p === "/oauth/register" && m === "POST") return handleRegisterClient(req, env);
+  if (p === "/oauth/authorize" && m === "GET") return handleCommonsAuthorize(req, env, base);
+  if (p === "/oauth/commons/start" && m === "POST") return handleCommonsStart(req, env, base);
+  if (p === "/oauth/google/callback" && m === "GET") return handleGoogleCallback(req, env, base);
+  if (p === "/oauth/wait" && m === "GET") return handleCommonsWait(req, env, base);
+  if (p === "/oauth/token" && m === "POST") return handleToken(req, env);
+  if (p === "/oauth/revoke" && m === "POST") return handleRevoke(req, env);
+  throw new HttpError(404, "not_found");
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
-      return await route(req, env);
+      const res = await route(req, env);
+      // 新アドレスの答えは、転送先・画面のリンクと送信先に /upbeater を付け直す（mount.ts）
+      return isMounted(req.url) ? await mountResponse(res) : res;
     } catch (e) {
-      return errorResponse(e);
+      const res = errorResponse(e);
+      return isMounted(req.url) ? await mountResponse(res) : res;
     }
   },
   async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

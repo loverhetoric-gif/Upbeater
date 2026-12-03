@@ -8,6 +8,7 @@ import { b64url, randomToken, sha256Hex, timingSafeEqual } from "./crypto";
 import type { Env } from "./env";
 import { githubFetch } from "./github";
 import { HttpError, json } from "./http";
+import { isMountBase } from "./mount";
 import { consentPage, errorPage, htmlResponse } from "./pages";
 
 export const ACCESS_TTL_MS = 60 * 60_000;
@@ -19,8 +20,9 @@ export const SCOPE = "upbeater";
 /** 事前の許可を使える戻り先（claude.ai のコネクタ） */
 const PREAPPROVE_HOSTS = ["claude.ai", "claude.com"];
 
+/** origin：外向きの URL の頭（新アドレスなら https://mcp.loverhetoric.com/upbeater。mount.ts の publicBase） */
 export function resourceUrl(origin: string): string {
-  return `${origin}/mcp`;
+  return isMountBase(origin) ? origin : `${origin}/mcp`;
 }
 
 export function protectedResourceMetadata(origin: string): Response {
@@ -136,9 +138,18 @@ function redirectWith(uri: string, params: Record<string, string | undefined>, e
   return new Response(null, { status: 302, headers: { location: u.toString(), "cache-control": "no-store", ...extraHeaders } });
 }
 
-/** GET /oauth/authorize */
-export async function handleAuthorize(req: Request, env: Env, origin: string): Promise<Response> {
-  const q = new URL(req.url).searchParams;
+/** 認可の問い（authorize の query）の確認。戻り先が確かめられない間は画面で知らせ、確かめられた後の誤りは戻り先へ返す */
+export interface AuthorizeParams {
+  clientId: string;
+  redirectUri: string;
+  state: string | undefined;
+  challenge: string;
+  scope: string;
+  resource: string | undefined;
+  client: ClientRow;
+}
+
+export async function validateAuthorize(q: URLSearchParams, env: Env, origin: string): Promise<Response | AuthorizeParams> {
   const clientId = q.get("client_id") ?? "";
   const redirectUri = q.get("redirect_uri") ?? "";
   const client = clientId ? await getClient(env, clientId) : null;
@@ -154,10 +165,36 @@ export async function handleAuthorize(req: Request, env: Env, origin: string): P
   if (q.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
     return back("invalid_request", "PKCE（S256）が必要です");
   }
-  const resource = q.get("resource");
+  const resource = q.get("resource") ?? undefined;
   if (resource && resource.replace(/\/$/, "") !== resourceUrl(origin) && resource.replace(/\/$/, "") !== origin) {
     return back("invalid_target", "resource が Upbeater ではありません");
   }
+  return { clientId, redirectUri, state, challenge, scope: q.get("scope") ?? SCOPE, resource, client };
+}
+
+/** 認可コードを出す（1 回限り・2 分。コードはハッシュだけを保存） */
+export async function issueAuthCode(
+  env: Env,
+  p: { ownerId: string; clientId: string; redirectUri: string; challenge: string; scope: string | null; resource: string | null },
+): Promise<string> {
+  const code = randomToken("upb_ac_", 32);
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO oauth_codes (code_hash, owner_id, grant_id, client_id, redirect_uri, code_challenge, scope, resource, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(await sha256Hex(code), p.ownerId, crypto.randomUUID(), p.clientId, p.redirectUri, p.challenge, p.scope, p.resource, now + CODE_TTL_MS, now)
+    .run();
+  return code;
+}
+
+export { redirectWith };
+
+/** GET /oauth/authorize */
+export async function handleAuthorize(req: Request, env: Env, origin: string): Promise<Response> {
+  const q = new URL(req.url).searchParams;
+  const v = await validateAuthorize(q, env, origin);
+  if (v instanceof Response) return v;
+  const { clientId, redirectUri, state, challenge, resource } = v;
   // 事前の許可：管理者が出した「次の 1 回」を、claude.ai からの接続に限って使う（GitHub でのログインを省く）
   if (PREAPPROVE_HOSTS.includes(new URL(redirectUri).hostname)) {
     const now = Date.now();

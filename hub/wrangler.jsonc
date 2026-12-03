@@ -10,6 +10,7 @@
 //   GCP_SERVICE_ACCOUNT_KEY クラウド Runner（Cloud Run Jobs）を起動するサービスアカウントキー（cloud-runner/deploy.sh が入れる）
 //   MANIFEST_SIGNING_KEYS   端末への配布のマニフェスト署名用の Ed25519 秘密鍵（開発順序6）
 //   APNS_KEY_P8             完了通知（Apple のプッシュ通知）の認証キー .p8 の中身。APNS_KEY_ID・APNS_TEAM_ID も一緒に入れる（apns.ts。無い間は送らない）
+//   GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET  新アドレス（mcp.loverhetoric.com/upbeater）の認可の Google のクライアント（WORLD ruler. と同じ。HeavyWorker 経由で投入。commons.ts。そろうまで新アドレスの認可は準備中）
 //   HUB_KEY_LOVERHETORIC   LOVE connect HUB の会社ごとの署名鍵（WORLD ruler. と同じ値。失敗した実行の知らせに署名する。hubout.ts）
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -47,6 +48,10 @@
     "LIFELIVE_EVENTS_URL": "https://lifelive-api.twilight-star-9d9d.workers.dev/github-events",
     // 管理アプリの一覧に出すアプリのアイコンの台帳（owner/repo:path。Rhetoric Studio の台帳の初期値）。空なら各リポジトリから自動で探す
     "APP_ICON_REGISTRY": "loverhetoric-gif/Rhetoric-Studio:registry/apps.json",
+    // LOVE connect COMMONS.（新アドレス mcp.loverhetoric.com/upbeater の認可。秘密情報ではない。HeavyWorker・WORLD ruler. の中継と同じ値）
+    "ACCOUNT_HUB_URL": "https://kgwvlbghtngdurdpsloy.supabase.co/functions/v1/account/lch/v1/envelope",
+    "UPBEATER_OWNER_PERSON": "d63f576c-f7ae-41f6-b9b7-1b0dfbf36b69",
+    "ACCOUNT_CENTER_URL": "https://account.loverhetoric.com",
     // クラウド Runner（cloud-runner/deploy.sh が出す値。空の間は使わない）
     "GCP_PROJECT": "",
     "GCP_REGION": "",
