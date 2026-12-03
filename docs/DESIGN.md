@@ -134,6 +134,17 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 - ツール：`list_repos`・`register_repo`・`pause`（イベントでの実行を止める。手動実行は止めない。再開後は照合で最新に追いつく）・`run_workflow`・`list_runs`・`get_run`・`get_logs`・`rerun`・`cancel`・`list_runners`・`list_operations`・`migrate_workflows`（変換して PR。マージはしない）・`list_secrets`・`request_secrets`（入力ページの URL を発行。値はチャットに出さない）・`create_branch`・`commit_files`・`open_pr`・`merge_pr`・`ship_change`・`get_request`。配布のツールは開発順序6
 - 自分のコミット：MCP で依頼したコミット・PR は `requested_refs` に記録し、Upbeater 自身の書き込みでもイベントとして扱う（マージの push は、コミットに対応する PR でも確かめる）。それ以外の自分の push はイベントにせず、既定ブランチなら処理済み（`last_seen_sha`）にして、定期照合が取りこぼしとして拾わないようにする
 
+### MCP の新アドレスと Rhetoric アカウントの入口（LOVE connect COMMONS.・2026-12-03）
+
+- **新アドレス**：`https://mcp.loverhetoric.com/upbeater`。ホストは全アプリで 1 つ（WORLD ruler. の中継が持つ）で、アプリはパスで分ける。中継が `/upbeater` 以下をこの Hub へ渡し、パスの頭（`/upbeater`）を外し、ホスト名は `mcp.loverhetoric.com` のまま渡す（`/upbeater` → `/mcp`、`/.well-known/oauth-*/upbeater` → `/.well-known/oauth-*`）。このため、ホスト名が `mcp.loverhetoric.com` の要求だけが新アドレスの要求（`hub/src/mount.ts`）。**旧アドレス（`upbeater.loverhetoric.com`）はそのまま動かし、消さない**（移行が終わるまで）。検査・マージ・配布・Runner・Webhook は旧アドレスのまま、何も変えない。
+- 新アドレスで返す外向きの URL（資源・発行元・各エンドポイント・401 の案内・転送先・画面のリンクと送信先）は、頭に `/upbeater` を付ける。Cookie は `__Secure-` 始まり・Path は `/upbeater/oauth`（mcp.loverhetoric.com は全アプリで共有のため、Path=/ は使わない）。ツールの答えに出す URL（入力ページ・接続コードの Hub の URL）は `HUB_URL`（旧アドレス）を使う。
+- **認可の流れ（新アドレスだけ）**：Google ログイン → 本人照合（`record.account.person.find`。持ち主の人 `UPBEATER_OWNER_PERSON` と一致した時だけ通す）→ COMMONS. で Face ID の承認（`api.worldrulers.approval.request`／`.state`、kind は permission）→ 認可コード → claude.ai へ戻る。認可画面は「Rhetoric アカウント」の見出しに「Googleでログイン」「Googleで新規登録」。新規登録はアカウントセンター（`ACCOUNT_CENTER_URL`）へ移り、`return_to` で認可画面へ戻る。認証・トークンの保持は COMMONS. に一本化する（Upbeater が持つのは OAuth のトークン〈今までどおり〉と、ログインの途中経過・承認待ちの 5 分だけ）。
+- **持ち主の対応**：Upbeater のデータはすべて `owner_id = gh:<GitHub のユーザー ID>` で持つ。COMMONS. で承認した接続は、`ALLOWED_GITHUB_USERS` に載った既存の持ち主（`owners` の行）の `owner_id` で認可コードを出す（新しい持ち主を作らない）。
+- **事前の許可（`oauth_preapprovals`）は新アドレスでは使わない**（旧アドレスの道。Google → 本人照合 → Face ID を飛ばさないため）。新アドレスでは GitHub のログインも出さない。
+- **休眠**：`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC`・`ACCOUNT_HUB_URL`・`UPBEATER_OWNER_PERSON` がそろうまで、新アドレスの認可は「準備中」を返すだけ。旧アドレスには影響しない。
+- 保存先（D1・migration 0017）：`commons_logins`（Google ログインの途中経過。10 分で失効・1 回限り）・`commons_waits`（Face ID の承認待ち。5 分で失効・1 回限り）。保存するのは Google の sub の SHA-256 だけ（メール・名前は保存しない）。
+- 台数規則（1 アカウント PC 3 台・1 台 1 アカウント・外した PC は即時失効）は COMMONS. 側の規則。Upbeater には端末の台数を数える処理を持たない。
+
 ### 承認後のマージのエンドポイントと削除の手段
 
 - `POST /v1/release-merge`：外部の承認の仕組み（WORLD ruler. の release）が、利用者の承認の後にマージを依頼するエンドポイント。認証は `/mcp` と同じ（接続用トークン `upb_m_`、または OAuth の `upb_at_`）。本体は `{repo, number, request_id}`（`request_id` は必須）。未登録のリポジトリは自動登録して、`mergePrOp` に `request_id` を付けて実行する。同じ `request_id` の再依頼は、完了済みなら完了済みの結果を返す（二重にマージしない）。同じ `request_id` で別の内容は拒否する。答えは `{ok:true, merged:true, note?}` か `{ok:false, merged:false, reason, code, retryable, needs_human}`（`reason` は日本語。値・トークンは出さない）。認証の失敗は 401、入力の誤りは 400、マージの失敗は 200 で `ok:false`

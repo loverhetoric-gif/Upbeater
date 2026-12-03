@@ -4,6 +4,7 @@
  */
 import type { Env } from "./env";
 import { HttpError, json } from "./http";
+import { isMounted, resourceMetadataUrl } from "./mount";
 import { authenticateMcp, cors } from "./oauth";
 import { callTool, InvalidParams, TOOLS } from "./tools";
 
@@ -28,10 +29,10 @@ function rpcError(id: unknown, code: number, message: string) {
   return { jsonrpc: "2.0", id: id ?? null, error: { code, message } };
 }
 
-function unauthorized(origin: string, error: string): Response {
+function unauthorized(req: Request, error: string): Response {
   return json({ error }, 401, {
     ...cors(),
-    "www-authenticate": `Bearer realm="upbeater", error="${error}", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
+    "www-authenticate": `Bearer realm="upbeater", error="${error}", resource_metadata="${resourceMetadataUrl(req.url)}"`,
   });
 }
 
@@ -85,8 +86,10 @@ export async function handleMcp(req: Request, env: Env, origin: string): Promise
   try {
     owner = await authenticateMcp(req, env);
   } catch (e) {
-    return unauthorized(origin, e instanceof HttpError && e.code === "invalid_token" ? "invalid_token" : "invalid_request");
+    return unauthorized(req, e instanceof HttpError && e.code === "invalid_token" ? "invalid_token" : "invalid_request");
   }
+  // ツールの答えに出す URL（入力ページ・接続コードの Hub の URL）は、新アドレスでも旧アドレス（HUB_URL）のまま：中継の先へ行かないように
+  const toolOrigin = isMounted(req.url) && env.HUB_URL ? env.HUB_URL.replace(/\/+$/, "") : origin;
   const pv = req.headers.get("mcp-protocol-version");
   if (pv && !SUPPORTED_PROTOCOL_VERSIONS.includes(pv)) return json(rpcError(null, -32600, `対応していないプロトコルのバージョン：${pv}`), 400, cors());
 
@@ -98,9 +101,9 @@ export async function handleMcp(req: Request, env: Env, origin: string): Promise
   }
   if (Array.isArray(body)) {
     if (body.length === 0) return json(rpcError(null, -32600, "Invalid Request"), 400, cors());
-    const out = (await Promise.all(body.map((m) => handleOne(env, owner, origin, m as RpcRequest)))).filter(Boolean);
+    const out = (await Promise.all(body.map((m) => handleOne(env, owner, toolOrigin, m as RpcRequest)))).filter(Boolean);
     return out.length ? json(out, 200, cors()) : new Response(null, { status: 202, headers: cors() });
   }
-  const res = await handleOne(env, owner, origin, body as RpcRequest);
+  const res = await handleOne(env, owner, toolOrigin, body as RpcRequest);
   return res ? json(res, 200, cors()) : new Response(null, { status: 202, headers: cors() });
 }

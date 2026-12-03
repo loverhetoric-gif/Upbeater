@@ -33,6 +33,14 @@ export interface Env {
   GCP_RUN_BASE?: string;
   /** LOVE connect HUB：失敗した実行の知らせの送り先（WORLD ruler. の中継の住所。秘密情報ではない。空の間は送らない）。hubout.ts */
   HUB_WORLDRULERS_URL?: string;
+  /** LOVE connect COMMONS.（新アドレス mcp.loverhetoric.com/upbeater の認可）。commons.ts。そろうまで新アドレスの認可は準備中 */
+  GOOGLE_CLIENT_ID?: string;
+  /** account ハブ（台帳）の入口（秘密ではない住所） */
+  ACCOUNT_HUB_URL?: string;
+  /** 持ち主の人の ID（台帳の人。秘密ではない）。この人の rhetoric アカウントだけが接続を許可できる */
+  UPBEATER_OWNER_PERSON?: string;
+  /** アカウントセンター（新規登録へ移り、return_to で認可画面へ戻る） */
+  ACCOUNT_CENTER_URL?: string;
   /** アプリのアイコンの台帳（「owner/repo:path」の JSON。apps[].repo・apps[].icon）。空なら台帳を使わず自動で探す */
   APP_ICON_REGISTRY?: string;
   /** マージの可否の判定を待つ間隔（ミリ秒。既定 5000。テストで短くする） */
@@ -46,6 +54,8 @@ export interface Env {
   GITHUB_APP_PRIVATE_KEY?: string;
   /** GitHub App の Client secret（MCP の OAuth） */
   GITHUB_APP_CLIENT_SECRET?: string;
+  /** 新アドレスの認可の Google のクライアントのシークレット（WORLD ruler. と同じクライアント） */
+  GOOGLE_CLIENT_SECRET?: string;
   /** クラウド Runner を起動するサービスアカウントキー（JSON） */
   GCP_SERVICE_ACCOUNT_KEY?: string;
   GITHUB_TOKEN?: string;
