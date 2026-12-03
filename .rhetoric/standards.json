@@ -1,0 +1,14 @@
+{
+  "rhetoricism": {
+    "version": "1.5.6",
+    "note": "P34 の文言は直した。未適合：NATURAL TUNE.（第1層 11）と動きを減らす設定（第2層 10）が無い。起動演出（1.6.0）は別作業"
+  },
+  "commons": {
+    "version": "0.3.8",
+    "note": "mcp.loverhetoric.com/upbeater の認可は Googleでログイン・新規登録の画面まで入っている。未登録の Google を新規登録へ案内する所は未実装。0.3.9 の推移は別作業"
+  },
+  "lch": {
+    "version": "2.2.0",
+    "note": "取り込みは 2.2.0（key：端末の署名の確認）。record・api・event は自前で封筒を作り送る（commons.ts・hubout.ts）。2.5.4 への取り込みは別作業"
+  }
+}

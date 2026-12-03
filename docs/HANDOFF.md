@@ -8,7 +8,7 @@ Upbeater は GitHub Actions の代替（`docs/DESIGN.md`）。開発順序は DE
 
 | 項目 | 実装 |
 | --- | --- |
-| 土台 | `wrangler.jsonc`（D1・R2・Durable Object・毎分の Cron）、vitest（`@cloudflare/vitest-pool-workers`）、`migrations/0001_init.sql`（DESIGN.md「データ」の全テーブル＋補助のテーブル、全テーブルに owner_id） |
+| 基盤 | `wrangler.jsonc`（D1・R2・Durable Object・毎分の Cron）、vitest（`@cloudflare/vitest-pool-workers`）、`migrations/0001_init.sql`（DESIGN.md「データ」の全テーブル＋補助のテーブル、全テーブルに owner_id） |
 | イベント | `POST /webhook/github`（定数時間の署名検証・配信 ID での重複除去・push／pull_request／delete）、Cron の schedule（抜けた回は一度だけ補う）、手動実行の API |
 | 定義ファイル | `src/workflow/`：`.upbeater/*.yml` の取得・解析・検証。誤りはファイル名・行・列つき。on・jobs・needs・if・runs-on・env・secrets・steps（run・組み込みアクション・distribute）・timeout・concurrency・matrix・artifacts・cache・rerun に対応。Workers に依存しないモジュールで、Actions の書き方（`strategy.matrix`・`timeout-minutes`・`schedule: - cron:`）も受け付ける |
 | 実行の管理 | needs の順に待ち行列へ、matrix の展開、concurrency の取り消しと直列化（リポジトリごとの Durable Object）、取り消し・失敗したジョブの再実行 |

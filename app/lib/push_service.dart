@@ -3,7 +3,7 @@
 ///
 /// - 通知の許可を求める → ネイティブ（AppDelegate）に APNs への登録を頼んでトークンを受け取る → Hub の
 ///   MCP の道具 register_push_device に送る
-/// - トークンは端末の安全な保管場所（SecretStore）に控える。登録済みかどうかが、ポーリング通知との二重防止の判断になる
+/// - トークンは端末の安全な保管場所（SecretStore）に保存する。登録済みかどうかが、ポーリング通知との二重防止の判断になる
 /// - Android・Linux・Windows では何もしない（APNs の対象外）
 library;
 
@@ -86,14 +86,14 @@ class PushRegistrar {
     return _releaseMode ? 'production' : 'sandbox';
   }
 
-  /// 通知をやめる：Hub の登録を解除し、控えを消す
+  /// 通知をやめる：Hub の登録を解除し、保存したトークンを消す
   Future<void> unregister() async {
     final token = await _store.read(_tokenKey);
     if (token == null || token.isEmpty) return;
     try {
       await service.unregisterPushDevice(token);
     } catch (_) {
-      // 解除できなくても控えは消す（Hub 側は、Apple が無効と返した時点で止まる）
+      // 解除できなくても保存したトークンは消す（Hub 側は、Apple が無効と返した時点で止まる）
     }
     await _store.delete(_tokenKey);
   }
