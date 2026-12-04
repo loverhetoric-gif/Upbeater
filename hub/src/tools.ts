@@ -1,6 +1,8 @@
 /**
  * MCP のツール（ツール）。すべて呼び出した利用者（owner_id）のデータだけを扱う
  */
+import { openAttentionCount, reopenOperations, resolveOperations } from "./attention";
+import { listCases } from "./cases";
 import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type EventOutcome } from "./coordinator";
 import type { Env, JobRow, RepoRow, RunRow } from "./env";
@@ -463,12 +465,74 @@ export const TOOLS: Tool[] = [
       if (a.needs_human_only) where.push("o.needs_human = 1");
       if (a.kind) (where.push("o.kind = ?"), binds.push(a.kind));
       const r = await ctx.env.DB.prepare(
-        `SELECT o.id, r.full_name AS repo, o.run_id, o.job_id, o.kind, o.stage, o.status, o.reason, o.retryable, o.needs_human, o.detail, o.created_at
+        `SELECT o.id, r.full_name AS repo, o.run_id, o.job_id, o.kind, o.stage, o.status, o.reason, o.retryable, o.needs_human, o.detail, o.created_at, o.resolved_at, o.resolved_reason
          FROM operations o LEFT JOIN repos r ON r.id = o.repo_id WHERE ${where.join(" AND ")} ORDER BY o.id DESC LIMIT ${(a.limit as number | undefined) ?? 30}`,
       )
         .bind(...binds)
         .all<{ detail: string | null; retryable: number; needs_human: number }>();
-      return { ok: true, operations: r.results.map((o) => ({ ...o, retryable: o.retryable === 1, needs_human: o.needs_human === 1, detail: parseJson(o.detail) })) };
+      const operations = r.results.map((o) => ({ ...o, retryable: o.retryable === 1, needs_human: o.needs_human === 1, detail: parseJson(o.detail) }));
+      // 要対応だけの時は、未解決の総数も返す（件数で頭打ちにしない）
+      return a.needs_human_only ? { ok: true, operations, open_total: await openAttentionCount(ctx.env, ctx.owner_id) } : { ok: true, operations };
+    },
+  },
+  {
+    name: "resolve_operations",
+    title: "要対応を外す",
+    description:
+      "要対応（needs_human）を解決済みにして外す。消さずに resolved_at・理由を残す（reopen_operations で戻せる）。ids で指定するか、max_id 以下をまとめて（except_ids・except_kinds で除く）。dry_run は数えるだけ",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 500, description: "外す記録の id" },
+        max_id: { type: "integer", minimum: 1, description: "この id 以下の未解決をまとめて外す" },
+        except_ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 500, description: "外さない記録の id" },
+        except_kinds: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 20, description: "外さない種類（job など）" },
+        reason: str("外す理由（日本語）", 300),
+        dry_run: { type: "boolean", description: "数えるだけで外さない" },
+      },
+      required: ["reason"],
+    },
+    async run(ctx, a) {
+      if (!Array.isArray(a.ids) && typeof a.max_id !== "number") throw new HttpError(400, "invalid_input", "ids か max_id を指定してください");
+      const r = await resolveOperations(ctx.env, ctx.owner_id, {
+        ids: a.ids as number[] | undefined,
+        max_id: a.max_id as number | undefined,
+        except_ids: a.except_ids as number[] | undefined,
+        except_kinds: a.except_kinds as string[] | undefined,
+        reason: a.reason as string,
+        dry_run: a.dry_run === true,
+      });
+      return { ok: true, ...r, open_total: await openAttentionCount(ctx.env, ctx.owner_id) };
+    },
+  },
+  {
+    name: "reopen_operations",
+    title: "外した要対応を戻す",
+    description: "resolve_operations や自動の整理で外した要対応を、未解決に戻す",
+    inputSchema: {
+      type: "object",
+      properties: { ids: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 500, description: "戻す記録の id" } },
+      required: ["ids"],
+    },
+    async run(ctx, a) {
+      const n = await reopenOperations(ctx.env, ctx.owner_id, a.ids as number[]);
+      return { ok: true, reopened: n, open_total: await openAttentionCount(ctx.env, ctx.owner_id) };
+    },
+  },
+  {
+    name: "list_cases",
+    title: "案件の一覧",
+    description:
+      "案件（1 本の枝・1 件の PR）ごとの 5 段（push・pr・merge・deploy＝公開・testflight）の状態（done・running・failed・waiting・na＝対象外）。失敗・実行中を先に並べる。終わって 1 日たった物は include_archived の時だけ返す",
+    inputSchema: {
+      type: "object",
+      properties: { repo: repoArg, include_archived: { type: "boolean", description: "終わって 1 日たった案件（履歴）も返す" }, limit: int("件数（既定 60、最大 200）", 1, 200) },
+    },
+    annotations: { readOnlyHint: true },
+    async run(ctx, a) {
+      const repoId = a.repo ? (await ownedRepo(ctx, a.repo as string)).id : undefined;
+      const cases = await listCases(ctx.env, ctx.owner_id, { repoId, includeArchived: a.include_archived === true, limit: a.limit as number | undefined });
+      return { ok: true, cases, open_attention: await openAttentionCount(ctx.env, ctx.owner_id) };
     },
   },
 

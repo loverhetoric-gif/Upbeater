@@ -64,10 +64,24 @@ const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: 
   "cleanup: webhook_deliveries": { sql: "DELETE FROM webhook_deliveries WHERE received_at < ?", binds: [now - 7 * DAY], limit: 2 },
   "cleanup: requested_refs": { sql: "DELETE FROM requested_refs WHERE created_at < ?", binds: [now - 30 * DAY], limit: 2 },
   "checks: 権限が無いお知らせの更新": {
-    sql: `UPDATE operations SET needs_human = 0 WHERE owner_id = ? AND repo_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
+    sql: `UPDATE operations SET needs_human = 0 WHERE owner_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
   AND json_extract(detail, '$.fallback') = 'statuses'`,
-    binds: ["o1", "r1"],
-    limit: 6,
+    binds: ["o1"],
+    limit: 160, // owner ごとに 1 件へ束ねたので、未解決（151 件）の部分索引で探す。記録 3,000 件には比例しない
+  },
+  "attention: owner の一覧": { sql: "SELECT DISTINCT owner_id FROM repos", binds: [], limit: 3 },
+  "attention: 未解決の job・auto_merge（Cron）": {
+    sql: "SELECT id, repo_id, job_id, kind, stage, reason, detail FROM operations WHERE owner_id = ? AND needs_human = 1 AND kind IN ('job', 'auto_merge') ORDER BY id DESC LIMIT 200",
+    binds: ["o1"],
+    limit: 160, // 未解決は 151 件。記録 3,000 件には比例しない
+  },
+  "attention: 重複の探索（記録の時）": {
+    sql: `SELECT id, detail FROM operations WHERE owner_id = ? AND needs_human = 1 AND kind = ? AND stage = ?
+       AND COALESCE(repo_id, '') = ? AND rtrim(lower(COALESCE(json_extract(detail, '$.repo'), '')), '.') = ?
+       AND COALESCE(json_extract(detail, '$.code'), reason, '') = ? AND COALESCE(json_extract(detail, '$.pr_number'), -1) = ?
+     ORDER BY id DESC LIMIT 1`,
+    binds: ["o1", "job", "no_runner", "r1", "", "x", -1],
+    limit: 160,
   },
   "hubout: 失敗した実行": {
     sql: `SELECT x.id, x.number, x.workflow_file, x.conclusion, x.problems, x.updated_at, r.full_name AS repo

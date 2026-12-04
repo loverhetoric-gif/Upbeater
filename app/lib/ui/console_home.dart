@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../console_service.dart';
+import '../core/case_logic.dart';
 import '../core/operation_labels.dart';
 import '../notification_service.dart';
 import 'console_attention_screen.dart';
@@ -150,13 +151,14 @@ class _ConsoleHomeState extends State<ConsoleHome> with WidgetsBindingObserver {
   Future<void> _refreshSummary() async {
     if (!widget.service.configured) return;
     try {
-      final runs = await widget.service.fetchRuns(limit: 50);
-      final attention = await widget.service.fetchNeedsHuman(limit: 50);
+      // 案件の定義で数える：実行中・失敗の段がある案件の数と、要対応の未解決の総数（docs/DESIGN.md「案件」）
+      final r = await widget.service.fetchCases();
+      final sum = caseSummary(r.cases);
       if (!mounted) return;
       setState(() {
-        _running = runs.where((r) => r.isActive).length;
-        _failures = runs.where((r) => r.status == 'completed' && r.isFailure).length;
-        _attention = attention.length;
+        _running = sum.running;
+        _failures = sum.failures;
+        _attention = r.openAttention;
       });
     } catch (_) {
       // サマリーは補助表示。失敗しても各タブ側で改めて出す

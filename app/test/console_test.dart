@@ -94,28 +94,53 @@ void main() {
     expect(st.devices.single.targeted, isTrue);
   });
 
-  testWidgets('管理画面：認証を通るとタブが出て、実行一覧に失敗が出る', (t) async {
+  testWidgets('管理画面：認証を通るとタブが出て、実行タブに案件カード（5 段）と失敗が出る', (t) async {
     t.view.physicalSize = const Size(360, 740);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
+    final now = DateTime.now().millisecondsSinceEpoch;
     final s = serviceWith({
-      'list_runs': {
+      'list_cases': {
         'ok': true,
-        'runs': [
-          {'run_id': '11111111-1111-1111-1111-111111111111', 'repo': 'o/r', 'number': 3, 'workflow': 'test.yml', 'event': 'push', 'branch': 'main', 'status': 'completed', 'conclusion': 'failure', 'created_at': 1764000000000, 'updated_at': 1764000060000},
+        'open_attention': 3,
+        'cases': [
+          {
+            'id': 1, 'repo': 'o/r', 'branch': 'feat/a', 'pr_number': 12, 'title': '機能 A', 'state': 'merged', 'draft': false,
+            'created_at': now - 3600000, 'updated_at': now - 60000, 'finished': false, 'archived': false,
+            'stages': [
+              {'key': 'push', 'state': 'done', 'at': now - 3600000},
+              {'key': 'pr', 'state': 'done', 'at': now - 3000000},
+              {'key': 'merge', 'state': 'done', 'at': now - 2000000},
+              {'key': 'deploy', 'state': 'failed', 'reason': '「deploy」が失敗しました', 'run_id': '11111111-1111-1111-1111-111111111111'},
+              {'key': 'testflight', 'state': 'na', 'reason': 'このリポジトリに TestFlight の定義がありません'},
+            ],
+          },
         ],
       },
+      'list_runs': {'ok': true, 'runs': []},
       'list_repos': {'ok': true, 'repos': []},
       'list_devices': {'ok': true, 'devices': []},
-      'list_operations': {'ok': true, 'operations': []},
+      'list_operations': {'ok': true, 'operations': [], 'open_total': 3},
     });
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleLockGate(service: s, authenticator: () async => true)));
     await t.pumpAndSettle();
     expect(find.text('実行'), findsOneWidget);
     expect(find.text('配布'), findsOneWidget);
     expect(find.text('要対応'), findsOneWidget);
-    expect(find.text('#3 test.yml'), findsOneWidget);
+    expect(find.text('機能 A'), findsOneWidget);
+    expect(find.text('PR #12・feat/a'), findsOneWidget);
+    for (final l in ['プッシュ', 'PR', 'マージ', '公開', 'TestFlight']) {
+      expect(find.text(l), findsOneWidget, reason: l);
+    }
     expect(find.text('失敗'), findsOneWidget);
+    expect(find.text('対象外'), findsOneWidget);
+    // 上の集計：直近の失敗 1 件・対応待ちは Hub の総数（3 件）
+    expect(find.text('3件'), findsOneWidget);
+    // 失敗の段を押すと理由が出る
+    await t.tap(find.text('公開'));
+    await t.pumpAndSettle();
+    expect(find.text('「deploy」が失敗しました'), findsOneWidget);
+    expect(find.text('実行の詳細を見る'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 

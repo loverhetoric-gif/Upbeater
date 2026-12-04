@@ -6,6 +6,7 @@
  * - 失敗は「フェーズ・理由・再試行の可否・人の判断の要否・具体的な内容」として返す。確認画面は介さない
  * - 作ったコミットと PR は requested_refs に記録し、Upbeater 自身の書き込みでもイベントとして扱う（利用者の依頼のため）
  */
+import { resolveAfterGitHubSuccess } from "./attention";
 import { sha256Hex } from "./crypto";
 import type { Env } from "./env";
 import { GitHubError, parseRepo, type GitHubClient, type PullRequest, type RepoRef, type TreeEntry } from "./github";
@@ -88,6 +89,12 @@ export function stableStringify(v: unknown): string {
   return JSON.stringify(v);
 }
 
+/** 依頼の対象の PR 番号（入力の number、途中結果・結果の pr_number・number）。無ければ null */
+function prOf(input: Record<string, unknown>, state: Record<string, unknown>, result: Record<string, unknown> | null): number | null {
+  for (const v of [input.number, state.pr_number, result?.number, result?.pr_number]) if (typeof v === "number" && Number.isInteger(v)) return v;
+  return null;
+}
+
 async function runRequest(ctx: OpContext, tool: string, requestId: string | undefined, input: Record<string, unknown>, body: (r: Stages) => Promise<Record<string, unknown>>): Promise<OpResult> {
   const { env, owner_id } = ctx;
   const now = ctx.now ?? Date.now;
@@ -153,6 +160,9 @@ async function runRequest(ctx: OpContext, tool: string, requestId: string | unde
     await env.DB.prepare("UPDATE github_requests SET status = 'succeeded', stage = 'done', result = ?, error = NULL, updated_at = ? WHERE owner_id = ? AND request_id = ?")
       .bind(JSON.stringify(result), now(), owner_id, id)
       .run();
+    // 後の成功で、同じリポジトリ・PR の要対応を外す（docs/DESIGN.md「要対応の整理」）
+    const donePr = prOf(input, state, result);
+    await resolveAfterGitHubSuccess(env, owner_id, repo, donePr, tool, now()).catch(() => console.error("要対応を外せませんでした"));
     return { ok: true, request_id: id, result, ...(resumed ? { resumed: true } : {}) };
   } catch (e) {
     let f: OpFailure;
@@ -167,7 +177,17 @@ async function runRequest(ctx: OpContext, tool: string, requestId: string | unde
     await env.DB.prepare("UPDATE github_requests SET status = 'failed', stage = ?, error = ?, updated_at = ? WHERE owner_id = ? AND request_id = ?")
       .bind(stages.stage, JSON.stringify(f), now(), owner_id, id)
       .run();
-    await recordOperation(env, { owner_id, kind: "github", stage: stages.stage, status: "failed", reason: f.reason, retryable: f.retryable, needs_human: f.needs_human, detail: { tool, request_id: id, repo, code: f.code } });
+    const failedPr = prOf(input, state, null);
+    await recordOperation(env, {
+      owner_id,
+      kind: "github",
+      stage: stages.stage,
+      status: "failed",
+      reason: f.reason,
+      retryable: f.retryable,
+      needs_human: f.needs_human,
+      detail: { tool, request_id: id, repo, code: f.code, ...(failedPr !== null ? { pr_number: failedPr } : {}) },
+    });
     return f;
   }
 }

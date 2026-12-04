@@ -1,0 +1,349 @@
+/**
+ * 案件（実行タブのカード）。1 案件＝1 本の枝（1 件の PR）。5 段：プッシュ → PR → マージ → 公開 → TestFlight
+ * （docs/DESIGN.md「案件」）。書き込みは Webhook の時だけ。段の状態は list_cases の時に組み立てる
+ */
+import type { Env, RepoRow } from "./env";
+import { classifyWorkflow } from "./notify";
+import { repoKey } from "./attention";
+
+export type StageKey = "push" | "pr" | "merge" | "deploy" | "testflight";
+export type StageState = "done" | "running" | "failed" | "waiting" | "na";
+
+export interface Stage {
+  key: StageKey;
+  state: StageState;
+  /** 段の開始（実行中の経過時間に使う） */
+  started_at?: number;
+  /** 段の終わり */
+  at?: number;
+  /** 失敗・対象外・待ちの理由（日本語） */
+  reason?: string;
+  run_id?: string;
+}
+
+export interface CaseOut {
+  id: number;
+  repo: string;
+  branch: string | null;
+  pr_number: number | null;
+  title: string | null;
+  state: "open" | "merged" | "closed";
+  draft: boolean;
+  stages: Stage[];
+  created_at: number;
+  updated_at: number;
+  /** 全段が済・対象外（または取り下げ） */
+  finished: boolean;
+  /** 終わってから 1 日たち、実行タブから外して履歴に移した物 */
+  archived: boolean;
+}
+
+/** 終わった案件を実行タブに残す時間 */
+export const ARCHIVE_AFTER_MS = 86_400_000;
+/** push で動く公開・TestFlight を待つ時間（過ぎても動かなければ、この変更では動かさなかった＝対象外） */
+export const PUSH_GRACE_MS = 15 * 60_000;
+/** 手動だけの公開・TestFlight を待つ時間 */
+export const MANUAL_GRACE_MS = 86_400_000;
+
+interface CaseRow {
+  id: number;
+  owner_id: string;
+  repo_id: string;
+  branch: string | null;
+  pr_number: number | null;
+  title: string | null;
+  head_sha: string | null;
+  state: "open" | "merged" | "closed";
+  draft: number;
+  merge_sha: string | null;
+  merged_at: number | null;
+  created_at: number;
+  updated_at: number;
+  full_name: string;
+  default_branch: string;
+}
+
+interface RunRow {
+  id: string;
+  repo_id: string;
+  workflow_file: string;
+  workflow_name: string;
+  event: string;
+  branch: string | null;
+  sha: string;
+  status: string;
+  conclusion: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+// ───────── 書き込み（Webhook） ─────────
+
+export interface PullInfo {
+  number: number;
+  title?: string;
+  draft?: boolean;
+  merged?: boolean;
+  merge_commit_sha?: string | null;
+  head?: { sha?: string; ref?: string };
+}
+
+/** pull_request の Webhook：PR 番号で探し、無ければ同じ枝の PR 番号なしの案件に寄せ、それも無ければ作る */
+export async function noteCaseFromPull(env: Env, repo: Pick<RepoRow, "id" | "owner_id">, action: string, pr: PullInfo, now = Date.now()): Promise<void> {
+  const closed = action === "closed";
+  const state = closed ? (pr.merged ? "merged" : "closed") : "open";
+  const branch = pr.head?.ref ?? null;
+  const head = pr.head?.sha ?? null;
+  const title = (pr.title ?? "").slice(0, 300) || null;
+  let cur = await env.DB.prepare("SELECT id FROM cases WHERE repo_id = ? AND pr_number = ? ORDER BY id DESC LIMIT 1").bind(repo.id, pr.number).first<{ id: number }>();
+  if (!cur && branch) {
+    cur = await env.DB.prepare("SELECT id FROM cases WHERE repo_id = ? AND pr_number IS NULL AND branch = ? AND state = 'open' ORDER BY id DESC LIMIT 1").bind(repo.id, branch).first<{ id: number }>();
+  }
+  const merged = state === "merged";
+  if (cur) {
+    await env.DB.prepare(
+      `UPDATE cases SET pr_number = ?, branch = COALESCE(?, branch), title = COALESCE(?, title), head_sha = COALESCE(?, head_sha), state = ?, draft = ?,
+         merge_sha = CASE WHEN ? THEN ? ELSE merge_sha END, merged_at = CASE WHEN ? THEN COALESCE(merged_at, ?) ELSE merged_at END, updated_at = ? WHERE id = ?`,
+    )
+      .bind(pr.number, branch, title, head, state, pr.draft ? 1 : 0, merged ? 1 : 0, pr.merge_commit_sha ?? null, merged ? 1 : 0, now, now, cur.id)
+      .run();
+    return;
+  }
+  await env.DB.prepare(
+    `INSERT INTO cases (owner_id, repo_id, branch, pr_number, title, head_sha, state, draft, merge_sha, merged_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(repo.owner_id, repo.id, branch, pr.number, title, head, state, pr.draft ? 1 : 0, merged ? (pr.merge_commit_sha ?? null) : null, merged ? now : null, now, now)
+    .run();
+}
+
+/** 既定の枝以外への push：同じ枝の開いた案件を更新し、無ければ作る（既定の枝・タグは案件にしない） */
+export async function noteCaseFromPush(env: Env, repo: Pick<RepoRow, "id" | "owner_id" | "default_branch">, branch: string | null, sha: string | null, now = Date.now()): Promise<void> {
+  if (!branch || !sha || branch === repo.default_branch) return;
+  const cur = await env.DB.prepare("SELECT id FROM cases WHERE repo_id = ? AND branch = ? AND state = 'open' ORDER BY id DESC LIMIT 1").bind(repo.id, branch).first<{ id: number }>();
+  if (cur) {
+    await env.DB.prepare("UPDATE cases SET head_sha = ?, updated_at = ? WHERE id = ?").bind(sha, now, cur.id).run();
+    return;
+  }
+  await env.DB.prepare("INSERT INTO cases (owner_id, repo_id, branch, head_sha, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?)").bind(repo.owner_id, repo.id, branch, sha, now, now).run();
+}
+
+// ───────── 読み出し（list_cases） ─────────
+
+function runState(r: RunRow): StageState {
+  if (r.status !== "completed") return "running";
+  if (r.conclusion === "success") return "done";
+  if (r.conclusion === "cancelled") return "failed";
+  return "failed";
+}
+
+function runStage(key: StageKey, r: RunRow): Stage {
+  const st = runState(r);
+  const name = r.workflow_name || r.workflow_file;
+  return {
+    key,
+    state: st,
+    started_at: r.created_at,
+    ...(st === "running" ? {} : { at: r.updated_at }),
+    ...(st === "failed" ? { reason: r.conclusion === "cancelled" ? `「${name}」が取り消されました` : r.conclusion === "definition_error" ? `「${name}」の定義に誤りがあります` : `「${name}」が失敗しました` } : {}),
+    run_id: r.id,
+  };
+}
+
+/** 複数の実行を 1 段にまとめる：失敗 > 実行中 > 済 */
+function combine(key: StageKey, runs: RunRow[]): Stage | null {
+  if (runs.length === 0) return null;
+  const failed = runs.find((r) => runState(r) === "failed");
+  if (failed) return runStage(key, failed);
+  const running = runs.filter((r) => runState(r) === "running");
+  if (running.length > 0) return runStage(key, running.reduce((a, b) => (a.created_at <= b.created_at ? a : b)));
+  return runStage(key, runs.reduce((a, b) => (a.updated_at >= b.updated_at ? a : b)));
+}
+
+interface WorkflowClass {
+  deploy: boolean;
+  testflight: boolean;
+  /** その分類の定義が push で動くか（動かなければ手動だけ） */
+  deployOnPush: boolean;
+  testflightOnPush: boolean;
+}
+
+/** 並べる順：失敗 → 実行中 → 待ち → 済、同じ中では新しい順 */
+export function caseRank(c: Pick<CaseOut, "stages" | "finished">): number {
+  if (c.stages.some((s) => s.state === "failed")) return 0;
+  if (c.stages.some((s) => s.state === "running")) return 1;
+  if (!c.finished) return 2;
+  return 3;
+}
+
+export async function listCases(env: Env, ownerId: string, opts: { repoId?: string; includeArchived?: boolean; limit?: number; now?: number } = {}): Promise<CaseOut[]> {
+  const now = opts.now ?? Date.now();
+  const since = now - (opts.includeArchived ? 30 : 14) * 86_400_000;
+  const limit = Math.min(Math.max(opts.limit ?? 60, 1), 200);
+  const rows = (
+    await env.DB.prepare(
+      `SELECT c.*, r.full_name, r.default_branch FROM cases c JOIN repos r ON r.id = c.repo_id
+       WHERE c.owner_id = ? AND c.updated_at >= ? ${opts.repoId ? "AND c.repo_id = ?" : ""} ORDER BY c.updated_at DESC LIMIT ${limit}`,
+    )
+      .bind(...[ownerId, since, ...(opts.repoId ? [opts.repoId] : [])])
+      .all<CaseRow>()
+  ).results;
+  if (rows.length === 0) return [];
+
+  // リポジトリごとのワークフローの分類
+  const repoIds = [...new Set(rows.map((r) => r.repo_id))];
+  const classes = new Map<string, WorkflowClass>();
+  const wf = (
+    await env.DB.prepare(`SELECT repo_id, file, name, definition FROM workflows WHERE repo_id IN (${repoIds.map(() => "?").join(",")})`)
+      .bind(...repoIds)
+      .all<{ repo_id: string; file: string; name: string | null; definition: string | null }>()
+  ).results;
+  for (const id of repoIds) classes.set(id, { deploy: false, testflight: false, deployOnPush: false, testflightOnPush: false });
+  for (const w of wf) {
+    const k = classifyWorkflow(w.file, w.name ?? "");
+    if (!k) continue;
+    let onPush = false;
+    try {
+      onPush = !!(w.definition && (JSON.parse(w.definition) as { on?: { push?: unknown } }).on?.push);
+    } catch {
+      onPush = false;
+    }
+    const c = classes.get(w.repo_id)!;
+    if (k === "deploy") (c.deploy = true), (c.deployOnPush ||= onPush);
+    else (c.testflight = true), (c.testflightOnPush ||= onPush);
+  }
+
+  // head・マージの SHA の実行（リポジトリごと。runs_repo_sha を使う）
+  const runsBySha = new Map<string, RunRow[]>();
+  for (const id of repoIds) {
+    const shas = [...new Set(rows.filter((r) => r.repo_id === id).flatMap((r) => [r.head_sha, r.merge_sha]).filter((s): s is string => !!s))];
+    if (shas.length === 0) continue;
+    const rs = (
+      await env.DB.prepare(
+        `SELECT id, repo_id, workflow_file, workflow_name, event, branch, sha, status, conclusion, created_at, updated_at FROM runs WHERE repo_id = ? AND sha IN (${shas.map(() => "?").join(",")})`,
+      )
+        .bind(id, ...shas)
+        .all<RunRow>()
+    ).results;
+    for (const r of rs) {
+      const k = `${r.repo_id}:${r.sha}`;
+      runsBySha.set(k, [...(runsBySha.get(k) ?? []), r]);
+    }
+  }
+
+  // マージ後の公開・TestFlight（マージの SHA と一致しない物、例えば手動の送信）。直近 3 日のマージだけ見る（runs_owner_created を使う）
+  const laterSince = now - 3 * 86_400_000;
+  const mergedTimes = rows.filter((r) => r.state === "merged" && r.merged_at && r.merged_at >= laterSince).map((r) => r.merged_at!);
+  let later: RunRow[] = [];
+  if (mergedTimes.length > 0) {
+    later = (
+      await env.DB.prepare(
+        "SELECT id, repo_id, workflow_file, workflow_name, event, branch, sha, status, conclusion, created_at, updated_at FROM runs WHERE owner_id = ? AND created_at >= ? ORDER BY created_at LIMIT 500",
+      )
+        .bind(ownerId, Math.min(...mergedTimes))
+        .all<RunRow>()
+    ).results;
+  }
+
+  // 開いている PR の自動マージの予約と、未解決の要対応（マージの失敗）
+  const autos = new Map<string, { status: string; reason: string | null; created_at: number }>();
+  const prRows = rows.filter((r) => r.pr_number !== null && r.state === "open");
+  for (const id of repoIds) {
+    const prs = prRows.filter((r) => r.repo_id === id).map((r) => r.pr_number!);
+    if (prs.length === 0) continue;
+    const am = (
+      await env.DB.prepare(`SELECT pr_number, status, reason, created_at FROM auto_merges WHERE repo_id = ? AND pr_number IN (${prs.map(() => "?").join(",")})`)
+        .bind(id, ...prs)
+        .all<{ pr_number: number; status: string; reason: string | null; created_at: number }>()
+    ).results;
+    for (const a of am) autos.set(`${id}:${a.pr_number}`, a);
+  }
+  const attention = new Map<string, { reason: string; at: number }>();
+  if (prRows.length > 0) {
+    const ops = (
+      await env.DB.prepare("SELECT repo_id, reason, detail, created_at FROM operations WHERE owner_id = ? AND needs_human = 1 AND kind IN ('github', 'auto_merge') ORDER BY id DESC LIMIT 200")
+        .bind(ownerId)
+        .all<{ repo_id: string | null; reason: string | null; detail: string | null; created_at: number }>()
+    ).results;
+    const nameOf = new Map(rows.map((r) => [r.repo_id, repoKey(r.full_name)]));
+    for (const o of ops) {
+      let d: { repo?: string; pr_number?: number } = {};
+      try {
+        d = o.detail ? (JSON.parse(o.detail) as typeof d) : {};
+      } catch {
+        d = {};
+      }
+      const repo = repoKey(d.repo ?? (o.repo_id ? nameOf.get(o.repo_id) : ""));
+      const pr = typeof d.pr_number === "number" ? d.pr_number : Number(/PR #(\d+)/.exec(o.reason ?? "")?.[1] ?? NaN);
+      if (!repo || !Number.isFinite(pr)) continue;
+      const k = `${repo}:${pr}`;
+      if (!attention.has(k)) attention.set(k, { reason: o.reason ?? "人の判断が要ります", at: o.created_at });
+    }
+  }
+
+  const out: CaseOut[] = rows.map((c) => {
+    const cls = classes.get(c.repo_id)!;
+    const stages: Stage[] = [];
+    // ① プッシュ
+    stages.push({ key: "push", state: "done", at: c.created_at });
+    // ② PR（PR の検査。公開・TestFlight の分類は除く）
+    if (c.pr_number === null) stages.push({ key: "pr", state: c.state === "open" ? "waiting" : "na" });
+    else {
+      const checks = (c.head_sha ? (runsBySha.get(`${c.repo_id}:${c.head_sha}`) ?? []) : []).filter((r) => !classifyWorkflow(r.workflow_file, r.workflow_name));
+      const s = combine("pr", checks);
+      stages.push(s ?? { key: "pr", state: "done", at: c.created_at });
+    }
+    // ③ マージ
+    if (c.state === "merged") stages.push({ key: "merge", state: "done", ...(c.merged_at ? { at: c.merged_at } : {}) });
+    else if (c.state === "closed") stages.push({ key: "merge", state: "na", reason: "マージせずに閉じました" });
+    else if (c.pr_number === null) stages.push({ key: "merge", state: "waiting" });
+    else {
+      const am = autos.get(`${c.repo_id}:${c.pr_number}`);
+      const at = attention.get(`${repoKey(c.full_name)}:${c.pr_number}`);
+      if (am && am.status === "stopped") stages.push({ key: "merge", state: "failed", reason: am.reason ?? "自動マージが止まりました" });
+      else if (at) stages.push({ key: "merge", state: "failed", reason: at.reason, at: at.at });
+      else if (am && (am.status === "waiting" || am.status === "merging")) stages.push({ key: "merge", state: "running", started_at: am.created_at, ...(am.reason ? { reason: am.reason } : {}) });
+      else stages.push({ key: "merge", state: "waiting", ...(c.draft ? { reason: "下書きの PR です" } : {}) });
+    }
+    // ④ 公開 ⑤ TestFlight
+    for (const key of ["deploy", "testflight"] as const) {
+      const has = key === "deploy" ? cls.deploy : cls.testflight;
+      const onPush = key === "deploy" ? cls.deployOnPush : cls.testflightOnPush;
+      if (!has) {
+        stages.push({ key, state: "na", reason: key === "deploy" ? "このリポジトリに公開の定義がありません" : "このリポジトリに TestFlight の定義がありません" });
+        continue;
+      }
+      if (c.state === "closed") {
+        stages.push({ key, state: "na", reason: "マージせずに閉じました" });
+        continue;
+      }
+      if (c.state !== "merged") {
+        stages.push({ key, state: "waiting" });
+        continue;
+      }
+      const bySha = (c.merge_sha ? (runsBySha.get(`${c.repo_id}:${c.merge_sha}`) ?? []) : []).filter((r) => classifyWorkflow(r.workflow_file, r.workflow_name) === key);
+      const after = bySha.length > 0 || (c.merged_at ?? 0) < laterSince ? [] : later.filter((r) => r.repo_id === c.repo_id && r.branch === c.default_branch && r.created_at >= (c.merged_at ?? now) && classifyWorkflow(r.workflow_file, r.workflow_name) === key).slice(0, 1);
+      const s = combine(key, bySha.length > 0 ? bySha : after);
+      if (s) stages.push(s);
+      else if (now - (c.merged_at ?? c.updated_at) > (onPush ? PUSH_GRACE_MS : MANUAL_GRACE_MS)) stages.push({ key, state: "na", reason: "この変更では動きませんでした" });
+      else stages.push({ key, state: "waiting", ...(onPush ? {} : { reason: "手動で動かす定義です" }) });
+    }
+    const finished = c.state === "closed" || stages.every((s) => s.state === "done" || s.state === "na");
+    const lastAt = Math.max(c.updated_at, ...stages.map((s) => s.at ?? 0));
+    return {
+      id: c.id,
+      repo: c.full_name,
+      branch: c.branch,
+      pr_number: c.pr_number,
+      title: c.title,
+      state: c.state,
+      draft: c.draft === 1,
+      stages,
+      created_at: c.created_at,
+      updated_at: lastAt,
+      finished,
+      archived: finished && now - lastAt > ARCHIVE_AFTER_MS,
+    };
+  });
+  const list = opts.includeArchived ? out : out.filter((c) => !c.archived);
+  return list.sort((a, b) => caseRank(a) - caseRank(b) || b.updated_at - a.updated_at);
+}

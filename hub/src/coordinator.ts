@@ -3,6 +3,7 @@
  * - イベントの処理（定義ファイルの取得 → run の作成）と、ジョブの状態の遷移を直列に行う
  * - GitHub の障害・回数制限で定義ファイルを取れない時は、イベントを待ち行列（DO の永続領域）に残して間隔を広げて再試行する
  */
+import { resolveAfterFetchSuccess } from "./attention";
 import { DurableObject } from "cloudflare:workers";
 import { autoMergeAfterRun } from "./automerge";
 import { flushChecks } from "./checks";
@@ -165,6 +166,8 @@ export class RepoCoordinator extends DurableObject<Env> {
           await this.env.DB.prepare("UPDATE repos SET last_seen_sha = ? WHERE id = ?").bind(sha, repo.id).run();
         }
       }
+      // 定義を読めた：そのリポジトリの読み込みの失敗を要対応から外す
+      await resolveAfterFetchSuccess(this.env, repo.owner_id, repo.id).catch(() => undefined);
       const runs = await createRuns(this.env, repo, { ...p.event, sha }, files);
       await flushChecks(this.env, { gh }).catch(() => undefined);
       return { status: "created", runs };
