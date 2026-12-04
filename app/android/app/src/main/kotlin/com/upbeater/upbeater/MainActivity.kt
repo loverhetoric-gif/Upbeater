@@ -1,5 +1,6 @@
 package com.upbeater.upbeater
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -12,6 +13,7 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -72,6 +74,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        tearDownNaturalTune()
         unregisterReceiver(receiver)
         io.shutdown()
         super.onDestroy()
@@ -82,8 +85,77 @@ class MainActivity : FlutterActivity() {
         runOnUiThread { result.success(mapOf("status" to status, "message" to message)) }
     }
 
+    /** NATURAL TUNE.（RhetoricISM）：メモリ・発熱・節電を Dart（natural_tune_service.dart）へ渡す。値は端末の中だけで使う */
+    private var naturalTuneChannel: MethodChannel? = null
+    private var thermalListener: Any? = null
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            naturalTuneChannel?.invokeMethod("changed", null)
+        }
+    }
+
+    private fun naturalTuneReadings(): Map<String, Any?> {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        // 発熱のレベルを Apple の thermalState と同じ 0〜3 にそろえる（PLEATS. の Android と同じ対応）。Android 9 以前は読めない（「標準」とみなす）
+        val thermal: Int? = if (Build.VERSION.SDK_INT >= 29) {
+            val status = pm.currentThermalStatus
+            when {
+                status >= PowerManager.THERMAL_STATUS_CRITICAL -> 3
+                status >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+                status >= PowerManager.THERMAL_STATUS_LIGHT -> 1
+                else -> 0
+            }
+        } else {
+            null
+        }
+        return mapOf(
+            "memoryGB" to mem.totalMem / 1_073_741_824.0,
+            "thermal" to thermal,
+            "lowPower" to pm.isPowerSaveMode,
+        )
+    }
+
+    private fun setUpNaturalTune(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "upbeater/natural_tune")
+        naturalTuneChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            if (call.method == "readings") result.success(naturalTuneReadings()) else result.notImplemented()
+        }
+        // 発熱と節電は変わったらすぐ知らせる（決まり 2：即座に反映）
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(powerSaveReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(powerSaveReceiver, filter)
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            val listener = PowerManager.OnThermalStatusChangedListener { naturalTuneChannel?.invokeMethod("changed", null) }
+            pm.addThermalStatusListener(mainExecutor, listener)
+            thermalListener = listener
+        }
+    }
+
+    private fun tearDownNaturalTune() {
+        if (naturalTuneChannel == null) return
+        try {
+            unregisterReceiver(powerSaveReceiver)
+        } catch (e: IllegalArgumentException) {
+            // 登録されていなければ外す物は無い
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val listener = thermalListener as? PowerManager.OnThermalStatusChangedListener
+            if (listener != null) (getSystemService(Context.POWER_SERVICE) as PowerManager).removeThermalStatusListener(listener)
+        }
+        naturalTuneChannel = null
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        setUpNaturalTune(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "upbeater/android").setMethodCallHandler { call, result ->
             when (call.method) {
                 "canInstall" -> result.success(if (Build.VERSION.SDK_INT >= 26) packageManager.canRequestPackageInstalls() else true)

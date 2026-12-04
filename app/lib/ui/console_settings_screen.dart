@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/notification_logic.dart';
+import '../natural_tune_service.dart';
 import '../notification_service.dart';
 import '../push_service.dart';
 
@@ -310,6 +311,14 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
             ]);
           }),
       ],
+      const SizedBox(height: 32),
+      Text('動作の最適化（NATURAL TUNE.）', style: t.textTheme.titleMedium),
+      const SizedBox(height: 8),
+      Text(
+        'いまは「${NaturalTuneScope.levelOf(context).label}」です。端末のメモリ・CPU・発熱・節電の状態から自動で決めます。'
+        '「省」と、端末の「視差効果を減らす」「アニメーションを削除」が有効な時は、起動の演出と画面の切り替えの動きを止めます。端末の情報は外に送りません。',
+        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
+      ),
     ]);
   }
 

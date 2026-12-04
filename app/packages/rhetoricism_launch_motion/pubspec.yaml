@@ -1,0 +1,16 @@
+name: rhetoricism_launch_motion
+description: RhetoricISM の起動演出（Flutter）。規格は LAUNCH-MOTION.md。各アプリは path か git で取り込み、RhetoricLaunchMotion を呼ぶだけ。
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

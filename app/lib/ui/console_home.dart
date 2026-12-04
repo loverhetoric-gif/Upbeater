@@ -6,6 +6,7 @@ import 'package:local_auth/local_auth.dart';
 import '../console_service.dart';
 import '../core/case_logic.dart';
 import '../core/operation_labels.dart';
+import '../natural_tune_service.dart';
 import '../notification_service.dart';
 import 'console_attention_screen.dart';
 import 'console_distribution_screen.dart';
@@ -132,11 +133,15 @@ class _ConsoleHomeState extends State<ConsoleHome> with WidgetsBindingObserver {
   void _onServiceChanged() => _refreshSummary();
 
   /// 復帰時はその場で確認する（ポーリングの間隔を待たない）
+  /// NATURAL TUNE. の「省」では、背景の同期を前面にいる時だけにする（NATURAL-TUNE.md §2）。前面に戻ったら定期確認を再開する
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      widget.notifier?.startPolling();
       unawaited(_quietNotifyCheck());
       _refreshSummary();
+    } else if (state == AppLifecycleState.paused && NaturalTuneScope.levelOf(context).foregroundSyncOnly) {
+      widget.notifier?.stopPolling();
     }
   }
 

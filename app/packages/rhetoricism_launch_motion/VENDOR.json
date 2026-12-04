@@ -1,0 +1,8 @@
+{
+  "$comment": "RhetoricISM の起動演出の Flutter 共通部品（platforms/flutter）の写し。手で書き換えない。直す時は RhetoricISM 側を直し、lib・test・pubspec.yaml をそのまま写し直して、commit を更新する。RhetoricISM は非公開のリポジトリで、ビルドの Mac から git: で取りに行けないため、path: で写しを指す（LAUNCH-MOTION.md §7 の取り込み方）",
+  "repo": "loverhetoric-gif/RhetoricISM",
+  "path": "platforms/flutter",
+  "commit": "3ff59feee1d5ec28b883e977ba9a31d8359f940a",
+  "rhetoricism": "1.7.0",
+  "files": ["lib/rhetoric_launch_motion.dart", "lib/rhetoric_launch_motion_core.dart", "lib/rhetoric_launch_motion_tokens.dart", "test/rhetoric_launch_motion_test.dart", "pubspec.yaml"]
+}
