@@ -172,32 +172,40 @@ async function verifySig(keyText: string, envelope: Record<string, unknown>): Pr
 
 /** ほかのハブに頼んで、返事の本文を受け取る。失敗（鍵が無い・届かない・返事の署名や形が違う）は null */
 export async function hubCall(env: Env, format: string, body: Record<string, unknown>, f: typeof fetch = fetch): Promise<Record<string, unknown> | null> {
+  // 失敗した理由を Worker のログに 1 行残す（wrangler tail で見る）。返事の符号・項目名・HTTP の状態だけで、封筒の本文・署名・鍵は出さない
+  const miss = (why: string, extra: Record<string, string | number> = {}): null => {
+    console.log(JSON.stringify({ ev: "commons-hub-call-failed", f: format, why, ...extra }));
+    return null;
+  };
   const d = CALLS[format];
-  if (!d) return null;
-  if (new TextEncoder().encode(JSON.stringify(body)).byteLength > d.max) return null;
+  if (!d) return miss("unknown-format");
+  if (new TextEncoder().encode(JSON.stringify(body)).byteLength > d.max) return miss("too-large");
   const e: Record<string, unknown> = { v: 1, l: d.lane, f: format, id: newId(), co: COMPANY, by: HUB_ID, at: Date.now(), c: d.c, ...(d.ap ? { ap: true } : {}), b: body };
   const sig = await signEnvelope(env.HUB_KEY_LOVERHETORIC, e);
-  if (!sig) return null;
+  if (!sig) return miss("no-key");
   const url = d.to === "account" ? (env.ACCOUNT_HUB_URL ?? "").replace(/\/+$/, "") : `${(env.HUB_WORLDRULERS_URL ?? "").replace(/\/+$/, "")}/hub`;
-  if (!url || url === "/hub") return null;
+  if (!url || url === "/hub") return miss("no-url");
   let res: Response;
   try {
     res = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...e, sig }), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
-  } catch {
-    return null;
+  } catch (err) {
+    return miss("fetch", { error: err instanceof Error ? err.name.slice(0, 40) : "unknown" });
   }
-  if (res.status !== 200) return null;
-  const j = (await res.json().catch(() => null)) as { ok?: unknown; env?: Record<string, unknown>; b?: unknown } | null;
-  if (!j || j.ok !== true) return null;
+  const j = (await res.json().catch(() => null)) as { ok?: unknown; code?: unknown; field?: unknown; env?: Record<string, unknown>; b?: unknown } | null;
+  if (res.status !== 200 || !j || j.ok !== true) {
+    const code = typeof j?.code === "string" && /^[A-Za-z_]{1,40}$/.test(j.code) ? j.code : "none";
+    const field = typeof j?.field === "string" && /^[a-z]{1,10}$/.test(j.field) ? j.field : "none";
+    return miss("reply", { status: res.status, code, field });
+  }
   let b: unknown;
   if (d.to === "account") {
     const r = j.env;
-    if (!r || r.by !== "account" || r.f !== format || r.co !== COMPANY || !(await verifySig(env.HUB_KEY_LOVERHETORIC!, r))) return null;
+    if (!r || r.by !== "account" || r.f !== format || r.co !== COMPANY || !(await verifySig(env.HUB_KEY_LOVERHETORIC!, r))) return miss("reply-envelope");
     b = r.b;
   } else {
     b = j.b;
   }
-  return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : null;
+  return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : miss("reply-body");
 }
 
 export interface CommonsHub {

@@ -383,6 +383,17 @@ describe("COMMONS. との口（封筒）", () => {
     expect(await hubCall(e, "api.upbeater.anything", {}, ok)).toBeNull();
     expect(await hubCall({ ...e, HUB_KEY_LOVERHETORIC: undefined }, "record.account.person.find", {}, ok)).toBeNull();
   });
+
+  it("断られた時は、返事の状態・符号・項目名だけをログに残す（本文・署名は出さない）", async () => {
+    const e = ready();
+    const refused = (async () => Response.json({ ok: false, code: "FORMAT_NOT_ALLOWED", field: "f", message: "許可されていない形式です" }, { status: 403 })) as unknown as typeof fetch;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(await hubCall(e, "api.worldrulers.approval.request", { kind: "permission", summary: "ひみつの要約" }, refused)).toBeNull();
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((s) => s.includes("commons-hub-call-failed"));
+    log.mockRestore();
+    expect(lines.map((s) => JSON.parse(s))).toEqual([{ ev: "commons-hub-call-failed", f: "api.worldrulers.approval.request", why: "reply", status: 403, code: "FORMAT_NOT_ALLOWED", field: "f" }]);
+    expect(lines.join("")).not.toContain("ひみつの要約");
+  });
 });
 
 describe("新アドレスのツール", () => {
