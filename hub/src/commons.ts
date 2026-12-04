@@ -216,7 +216,11 @@ export function commonsHub(env: Env, f: typeof fetch = fetch): CommonsHub {
       if (!HEX64_RE.test(subHash)) return false;
       const b = await hubCall(env, "record.account.person.find", { auth_sha: subHash }, f);
       if (!b) throw new Error("unreachable"); // 確かめられない時は例外（「確かめられませんでした」を出す）
-      return b.code === "ok" && b.id === person;
+      const matched = b.code === "ok" && b.id === person;
+      // 照合の答えを Worker のログに残す（wrangler tail で見る。WORLD ruler. の pc-person-find と同じ形）。
+      // Google の SHA-256・sub・メールは出さない。登録済みだが持ち主と違う時だけ、台帳の人の ID（秘密ではない）を添えて、設定の食い違いを突き止められるようにする
+      console.log(JSON.stringify({ ev: "commons-person-find", code: typeof b.code === "string" ? b.code.slice(0, 40) : "none", matched, ...(b.code === "ok" && !matched && typeof b.id === "string" && UUID_RE.test(b.id) ? { found: b.id } : {}) }));
+      return matched;
     },
     async request({ summary, detail }) {
       const b = await hubCall(env, "api.worldrulers.approval.request", { kind: "permission", summary: String(summary).slice(0, 140), ...(detail ? { detail: String(detail).slice(0, 1000) } : {}) }, f);
