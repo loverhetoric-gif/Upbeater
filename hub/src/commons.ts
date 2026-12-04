@@ -12,7 +12,7 @@
  */
 import { b64url, fromB64url, randomToken, sha256Hex, timingSafeEqual } from "./crypto";
 import type { Env } from "./env";
-import { COMPANY, oneLine, signEnvelope } from "./hubout";
+import { COMPANY, oneLine, signEnvelope, verifyEnvelopeSig } from "./hubout";
 import { MOUNT_PATH } from "./mount";
 import { issueAuthCode, redirectWith, SCOPE, validateAuthorize } from "./oauth";
 import { rhetoricPage, statusPage } from "./pages";
@@ -162,14 +162,6 @@ export const CALLS: Record<string, CallDef> = {
   "api.worldrulers.approval.state": { lane: "api", to: "worldrulers", c: 1, max: 1024 },
 };
 
-/** 返事の署名を確かめる（account ハブの返事は署名つきの封筒） */
-async function verifySig(keyText: string, envelope: Record<string, unknown>): Promise<boolean> {
-  const { sig, ...rest } = envelope;
-  if (typeof sig !== "string") return false;
-  const want = await signEnvelope(keyText, rest);
-  return !!want && timingSafeEqual(sig, want);
-}
-
 /** ほかのハブに頼んで、返事の本文を受け取る。失敗（鍵が無い・届かない・返事の署名や形が違う）は null */
 /** f を渡した時（試験）はそれで送る。渡さない時（本番）は、中継あてなら Service binding、それ以外は fetch で送る */
 export async function hubCall(env: Env, format: string, body: Record<string, unknown>, f?: typeof fetch): Promise<Record<string, unknown> | null> {
@@ -204,7 +196,7 @@ export async function hubCall(env: Env, format: string, body: Record<string, unk
   let b: unknown;
   if (d.to === "account") {
     const r = j.env;
-    if (!r || r.by !== "account" || r.f !== format || r.co !== COMPANY || !(await verifySig(env.HUB_KEY_LOVERHETORIC!, r))) return miss("reply-envelope");
+    if (!r || r.by !== "account" || r.f !== format || r.co !== COMPANY || !(await verifyEnvelopeSig(env.HUB_KEY_LOVERHETORIC, r))) return miss("reply-envelope");
     b = r.b;
   } else {
     b = j.b;
@@ -212,28 +204,34 @@ export async function hubCall(env: Env, format: string, body: Record<string, unk
   return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : miss("reply-body");
 }
 
+/** 本人の照合の結果：持ち主の人／登録済みだが別の人／台帳に無い（新規登録へ案内する。COMMONS.md §14 項 12-2） */
+export type PersonMatch = "owner" | "other" | "unregistered";
+
 export interface CommonsHub {
-  isRegistered(subHash: string): Promise<boolean>;
+  match(subHash: string): Promise<PersonMatch>;
   request(p: { summary: string; detail?: string }): Promise<string | null>;
   state(approvalId: string): Promise<"pending" | "approved" | "denied" | "gone">;
 }
 
 const STATES = new Set(["pending", "approved", "denied", "gone"]);
 
-/** 登録済みの rhetoric アカウントで、かつ持ち主の人（UPBEATER_OWNER_PERSON）と一致する時だけ通す。ほかの人は承認の依頼の前に断る（持ち主の iPhone に何も出さない） */
+/** 登録済みの rhetoric アカウントで、かつ持ち主の人（UPBEATER_OWNER_PERSON）と一致する時だけ通す。ほかの人は承認の依頼の前に断る（持ち主の iPhone に何も出さない）
+ *  台帳に無い Google（person.find の返事 no_person。HUB. 規格書 第19章）だけを「未登録」とし、画面が新規登録へ案内する。人は作らない
+ *  結果は貯めない：接続のたびに台帳を読む（外した Google は、外した後の接続から通らない。COMMONS.md §14 項 8-5） */
 /** f は試験用（渡さない時は、中継あてを Service binding で送る。hubCall） */
 export function commonsHub(env: Env, f?: typeof fetch): CommonsHub {
   const person = (env.UPBEATER_OWNER_PERSON ?? "").trim();
   return {
-    async isRegistered(subHash) {
-      if (!HEX64_RE.test(subHash)) return false;
+    async match(subHash) {
+      if (!HEX64_RE.test(subHash)) return "other";
       const b = await hubCall(env, "record.account.person.find", { auth_sha: subHash }, f);
       if (!b) throw new Error("unreachable"); // 確かめられない時は例外（「確かめられませんでした」を出す）
       const matched = b.code === "ok" && b.id === person;
       // 照合の答えを Worker のログに残す（wrangler tail で見る。WORLD ruler. の pc-person-find と同じ形）。
       // Google の SHA-256・sub・メールは出さない。登録済みだが持ち主と違う時だけ、台帳の人の ID（秘密ではない）を添えて、設定の食い違いを突き止められるようにする
       console.log(JSON.stringify({ ev: "commons-person-find", code: typeof b.code === "string" ? b.code.slice(0, 40) : "none", matched, ...(b.code === "ok" && !matched && typeof b.id === "string" && UUID_RE.test(b.id) ? { found: b.id } : {}) }));
-      return matched;
+      if (matched) return "owner";
+      return b.code === "no_person" ? "unregistered" : "other";
     },
     async request({ summary, detail }) {
       const b = await hubCall(env, "api.worldrulers.approval.request", { kind: "permission", summary: String(summary).slice(0, 140), ...(detail ? { detail: String(detail).slice(0, 1000) } : {}) }, f);
@@ -287,6 +285,35 @@ function sameSite(req: Request): boolean {
   return !sfs || sfs === "same-origin" || sfs === "none";
 }
 
+/** この接続の認可画面の URL（新規登録の後に return_to で戻る先） */
+function authorizeUrl(base: string, fields: Record<string, string>): string {
+  const back = new URL(`${base}/oauth/authorize`);
+  for (const [k, val] of Object.entries(fields)) if (val) back.searchParams.set(k, val);
+  return back.toString();
+}
+
+/** アカウントセンターの新規登録（<ACCOUNT_CENTER_URL>/?return_to=<戻り先>）。設定が無い時は空（ボタンを出さない） */
+function accountCenterSignup(env: Env, back: string): string {
+  return env.ACCOUNT_CENTER_URL ? `${env.ACCOUNT_CENTER_URL.replace(/\/+$/, "")}/?return_to=${encodeURIComponent(back)}` : "";
+}
+
+/** 保存した認可の問いから、新規登録の後に戻る認可画面を作り直す（保存していない code_challenge_method は S256 だけなので足す） */
+function signupUrl(env: Env, base: string, q: KeptQuery): string {
+  return accountCenterSignup(
+    env,
+    authorizeUrl(base, {
+      response_type: "code",
+      client_id: q.client_id,
+      redirect_uri: q.redirect_uri,
+      state: q.state,
+      code_challenge: q.code_challenge,
+      code_challenge_method: "S256",
+      scope: q.scope,
+      resource: q.resource,
+    }),
+  );
+}
+
 /** GET /oauth/authorize（新アドレス）：Rhetoric アカウントの入口を出す。設定がそろわない間は準備中 */
 export async function handleCommonsAuthorize(req: Request, env: Env, base: string): Promise<Response> {
   const q = new URL(req.url).searchParams;
@@ -298,9 +325,7 @@ export async function handleCommonsAuthorize(req: Request, env: Env, base: strin
     const val = q.get(k);
     if (val) fields[k] = val;
   }
-  const back = new URL(`${base}/oauth/authorize`);
-  for (const [k, val] of Object.entries(fields)) back.searchParams.set(k, val);
-  const signup = env.ACCOUNT_CENTER_URL ? `${env.ACCOUNT_CENTER_URL.replace(/\/+$/, "")}/?return_to=${encodeURIComponent(back.toString())}` : "";
+  const signup = accountCenterSignup(env, authorizeUrl(base, fields));
   return rhetoricPage({ clientName: v.client.client_name, redirectHost: new URL(v.redirectUri).host, fields, signup });
 }
 
@@ -375,15 +400,26 @@ export async function handleGoogleCallback(
 
   // 照合・承認の依頼には、包んだ fetch（f）ではなく渡された fetcher だけを渡す（本番は undefined → 中継あてを Service binding で送る。包んだ関数を渡すと fetch で送られて 522 になる）
   const hub = opts.hub ?? commonsHub(env, opts.fetcher);
-  let registered: boolean;
+  let who: PersonMatch;
   try {
-    registered = await hub.isRegistered(await ownerHash(v.sub));
+    who = await hub.match(await ownerHash(v.sub));
   } catch {
     return statusPage(503, "共通アカウントを確かめられませんでした", "しばらくしてから、接続の最初からやり直してください。", clear);
   }
-  if (!registered) return statusPage(403, "この Google アカウントは許可されていません", "Upbeater の持ち主の rhetoric アカウントでログインしてください。", clear);
-
   const q = JSON.parse(row.q) as KeptQuery;
+  if (who === "unregistered") {
+    // 台帳に無い Google：断るだけでなく、アカウントセンターの新規登録へ案内する。済んだら return_to でこの接続の認可画面へ戻る（§14 項 12-2）
+    const signup = signupUrl(env, base, q);
+    return statusPage(
+      403,
+      "この Google アカウントは登録されていません",
+      signup ? "Rhetoric アカウントの新規登録へ進めます。登録が済むと、この接続の画面に戻ります。" : "Upbeater の持ち主の rhetoric アカウントでログインしてください。",
+      clear,
+      signup ? { link: { href: signup, label: "Googleで新規登録" } } : {},
+    );
+  }
+  if (who !== "owner") return statusPage(403, "この Google アカウントは許可されていません", "Upbeater の持ち主の rhetoric アカウントでログインしてください。", clear);
+
   const client = await env.DB.prepare("SELECT client_name FROM oauth_clients WHERE client_id = ?").bind(q.client_id).first<{ client_name: string }>();
   const name = oneLine(client?.client_name ?? "AI", 80) || "AI"; // AI の名前だけ。業務データは入れない
   let approvalId: string | null = null;
