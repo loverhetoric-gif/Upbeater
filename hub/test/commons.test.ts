@@ -352,8 +352,20 @@ describe("認可の流れ（Google → 本人照合 → Face ID → 認可コー
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM oauth_codes").first<{ n: number }>())!.n).toBe(before);
   });
 
-  it("持ち主（owners の行）が無い間は、承認が出てもコードを出さない（新しい持ち主を作らない）", async () => {
-    const e = ready();
+  it("owners の行が無い時は、ALLOWED_GITHUB_USERS の数字の GitHub ID の gh:<ID> を持ち主にする（行は作らない）", async () => {
+    const e = ready(); // ALLOWED_GITHUB_USERS は "allowed-user,424242"（vitest.config.ts）
+    expect(await resolveOwnerId(e)).toBe("gh:424242");
+    const b = await begin(e);
+    const hub = hubOf(() => "approved");
+    const cb = await callback(e, b, fake({ nonce: b.nonce }).f, hub);
+    const done = await handleCommonsWait(new Request(`${NEW}${(await waitUrl(cb))!}`), e, MOUNT_BASE, { hub });
+    expect(done.status).toBe(302);
+    expect((await env.DB.prepare("SELECT owner_id FROM oauth_codes ORDER BY rowid DESC LIMIT 1").first<{ owner_id: string }>())!.owner_id).toBe("gh:424242");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM owners").first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("持ち主（owners の行）も数字の GitHub ID も無い間は、承認が出てもコードを出さない（新しい持ち主を作らない）", async () => {
+    const e = { ...ready(), ALLOWED_GITHUB_USERS: "allowed-user" } as Env;
     expect(await resolveOwnerId(e)).toBeNull();
     const b = await begin(e);
     const hub = hubOf(() => "approved");
