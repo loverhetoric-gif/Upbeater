@@ -1,6 +1,6 @@
 /** LOVE connect COMMONS.：新アドレス（https://mcp.loverhetoric.com/upbeater）と、Rhetoric アカウントの認可（Google → 本人照合 → Face ID） */
 import { env, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CALLS, commonsReady, handleCommonsAuthorize, handleCommonsStart, handleCommonsWait, handleGoogleCallback, hubCall, ownerHash, resolveOwnerId, type CommonsHub } from "../src/commons";
 import type { Env } from "../src/env";
 import { canonicalJson, signEnvelope } from "../src/hubout";
@@ -284,9 +284,15 @@ describe("認可の流れ（Google → 本人照合 → Face ID → 認可コー
     }
     const b = await begin(e);
     const { f, calls } = fake({ nonce: b.nonce, person: "00000000-0000-4000-8000-000000000000" }); // 登録済みだが別の人
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const cb = await callback(e, b, f);
     expect(cb.status).toBe(403);
     expect(calls.hub).toEqual(["record.account.person.find"]);
+    // 照合の答えはログに残る（別の人の時は台帳の人の ID を添える。Google の SHA-256 は出さない）
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((s) => s.includes("commons-person-find"));
+    log.mockRestore();
+    expect(lines.map((s) => JSON.parse(s))).toEqual([{ ev: "commons-person-find", code: "ok", matched: false, found: "00000000-0000-4000-8000-000000000000" }]);
+    expect(lines.join("")).not.toContain(await ownerHash(SUB));
   });
 
   it("確かめられない時（account ハブが落ちている）は 503。承認は依頼しない", async () => {
