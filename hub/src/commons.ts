@@ -249,7 +249,7 @@ export function commonsHub(env: Env, f?: typeof fetch): CommonsHub {
 
 // ---- 持ち主（既存の owners の行）の対応 ----
 
-/** COMMONS. で承認した接続の持ち主：ALLOWED_GITHUB_USERS に載った既存の owners の行（古い順の先頭）。無ければ null */
+/** COMMONS. で承認した接続の持ち主：ALLOWED_GITHUB_USERS に載った既存の owners の行（古い順の先頭）。行が無ければ、載っている数字の GitHub ID の gh:<ID>。どちらも無ければ null */
 export async function resolveOwnerId(env: Env): Promise<string | null> {
   const list = (env.ALLOWED_GITHUB_USERS ?? "")
     .split(",")
@@ -262,7 +262,11 @@ export async function resolveOwnerId(env: Env): Promise<string | null> {
       : await env.DB.prepare("SELECT id, created_at FROM owners WHERE lower(github_login) = ?").bind(item).first<{ id: string; created_at: number }>();
     if (row && (!best || row.created_at < best.created_at)) best = row;
   }
-  return best?.id ?? null;
+  if (best) return best.id;
+  // owners の行がまだ無い時（GitHub ログインを使わず、事前の許可だけで接続してきた場合）：数字の GitHub ID が載っていれば、
+  // GitHub ログインと同じ規則（gh:<ID>。oauth.ts）の持ち主を使う。既存のデータ（repos など）はこの owner_id で持っている
+  const numeric = list.find((item) => /^\d+$/.test(item));
+  return numeric ? `gh:${numeric}` : null;
 }
 
 // ---- 画面と流れ ----

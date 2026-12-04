@@ -40,7 +40,8 @@
     "UPBEATER_BOT_LOGIN": "upbeater-loverhetoric[bot]",
     "MANIFEST_REVOKED_GENERATIONS": "",
     // MCP に接続できる GitHub アカウント（ログイン名か数値 ID をカンマ区切り）
-    "ALLOWED_GITHUB_USERS": "loverhetoric-gif",
+    // 数字は GitHub のユーザー ID（loverhetoric-gif。owners の行が無い時の新アドレスの持ち主 gh:<ID> に使う。commons.ts の resolveOwnerId）
+    "ALLOWED_GITHUB_USERS": "loverhetoric-gif,341025034",
     // GitHub App の Client ID（秘密情報ではない。空の間は MCP のログインが使えない）
     "GITHUB_APP_CLIENT_ID": "",
     // Hub 自身の URL（クラウド Runner に渡す）
