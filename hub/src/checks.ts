@@ -14,17 +14,13 @@ export function checkBackoff(attempts: number, retryAfterMs?: number): number {
 }
 
 export async function enqueueCheck(env: Env, repo: RepoRow, target: string, payload: CheckRunInput, now = Date.now()): Promise<void> {
+  const body = JSON.stringify(payload);
   await env.DB.batch([
-    // まだ送っていない古い表示は捨てる（最新の状態だけを送れば足りる）
-    env.DB.prepare("DELETE FROM check_updates WHERE target = ?").bind(target),
-    env.DB.prepare("INSERT INTO check_updates (owner_id, repo_id, target, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
-      repo.owner_id,
-      repo.id,
-      target,
-      JSON.stringify(payload),
-      now,
-      now,
-    ),
+    // まだ送っていない古い表示は捨てる（最新の状態だけを送れば足りる）。同じ中身が送られずに残っていれば、書き直さない
+    env.DB.prepare("DELETE FROM check_updates WHERE target = ? AND payload != ?").bind(target, body),
+    env.DB.prepare(
+      "INSERT INTO check_updates (owner_id, repo_id, target, payload, next_at, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM check_updates WHERE target = ? AND payload = ?)",
+    ).bind(repo.owner_id, repo.id, target, body, now, now, target, body),
   ]);
 }
 
@@ -49,10 +45,12 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
   let sent = 0;
   let failed = 0;
   const cleared = new Set<string>();
+  // 送った行を消す。番号は再使用されうる（AUTOINCREMENT を使わない）ので、中身も同じ行に限る（送っている間に積まれた新しい表示を消さない）
+  const done = (u: UpdateRow) => env.DB.prepare("DELETE FROM check_updates WHERE id = ? AND payload = ?").bind(u.id, u.payload).run();
   for (const u of rows.results) {
     const repo = await env.DB.prepare("SELECT full_name FROM repos WHERE id = ?").bind(u.repo_id).first<{ full_name: string }>();
     if (!repo) {
-      await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
+      await done(u);
       continue;
     }
     const payload = JSON.parse(u.payload) as CheckRunInput;
@@ -64,7 +62,7 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
         await env.DB.prepare("INSERT OR REPLACE INTO check_runs (owner_id, target, check_run_id) VALUES (?, ?, ?)").bind(u.owner_id, u.target, id).run();
       }
       // 送っている間に新しい表示が積まれていれば、それは残す
-      await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
+      await done(u);
       // Checks で表示できた＝権限がある。このリポジトリの「権限が無い」お知らせは要対応から外す（1 回の処理でリポジトリごとに 1 度）
       if (!cleared.has(u.repo_id)) {
         cleared.add(u.repo_id);
@@ -76,7 +74,7 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
       if (e0 instanceof GitHubError && e0.status === 403 && !e0.retryable) {
         try {
           await gh.setCommitStatus(parseRepo(repo.full_name), payload.head_sha, toCommitStatus(payload));
-          await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
+          await done(u);
           // 権限の不足は人の判断が要る。実行のたびに積まず、リポジトリごとに 1 件へまとめる（完了の時）
           if (payload.status === "completed") await noteFallback(env, u.owner_id, u.repo_id, u.target);
           sent++;
@@ -90,7 +88,7 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
       const retryable = !(e instanceof GitHubError) || e.retryable;
       const reason = e instanceof Error ? e.message.slice(0, 300) : "不明な失敗";
       if (!retryable || attempts >= CHECK_MAX_ATTEMPTS) {
-        await env.DB.prepare("DELETE FROM check_updates WHERE id = ?").bind(u.id).run();
+        await done(u);
         await recordOperation(env, {
           owner_id: u.owner_id,
           repo_id: u.repo_id,
@@ -103,7 +101,7 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
         });
       } else {
         const wait = checkBackoff(attempts, e instanceof GitHubError ? e.retryAfterMs : undefined);
-        await env.DB.prepare("UPDATE check_updates SET attempts = ?, next_at = ?, last_error = ? WHERE id = ?").bind(attempts, now + wait, reason, u.id).run();
+        await env.DB.prepare("UPDATE check_updates SET attempts = ?, next_at = ?, last_error = ? WHERE id = ? AND payload = ?").bind(attempts, now + wait, reason, u.id, u.payload).run();
         await recordOperation(env, { owner_id: u.owner_id, repo_id: u.repo_id, kind: "checks", stage: "report", status: "retry", reason, retryable: true, detail: { target: u.target, attempts } });
       }
     }

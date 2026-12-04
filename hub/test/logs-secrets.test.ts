@@ -28,10 +28,12 @@ describe("ログの逐次受信", () => {
     const done = await jobCall(t, c.job.id, c.job_token, "complete", { conclusion: "success", last_seq: 4 });
     expect(done.body.missing).toEqual([2, 4]);
     expect(await logs(c.job.id)).toBe("一\n\n[ログの欠落：通番 2〜2]\n三\n");
-    // Runner が保持していた分を再送（重複を含む）
-    const r = await send([{ seq: 4, text: "四\n" }, { seq: 2, text: "二\n" }, { seq: 3, text: "三（重複）\n" }], 4);
+    // Runner が保持していた分を再送（重複を含む。Runner はディスクに保持した同じ中身を送るので、上書きで冪等）
+    const r = await send([{ seq: 4, text: "四\n" }, { seq: 2, text: "二\n" }, { seq: 3, text: "三\n" }], 4);
     expect(r.body).toMatchObject({ contiguous_through: 4, missing: [] });
     expect(await logs(c.job.id)).toBe("一\n二\n三\n四\n");
+    // ログの台帳は D1 に書かない（本体と同じく R2 のキーで引く）
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM log_chunks").first<{ n: number }>())!.n).toBe(0);
   });
 });
 

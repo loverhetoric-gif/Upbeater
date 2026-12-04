@@ -107,7 +107,8 @@ describe("定期処理の読み取り行数", () => {
     for (const [k, q] of Object.entries(Q(now))) expect(after[k], k).toBeLessThanOrEqual(q.limit);
     // 比較用：この変更の索引を外した状態（全件走査になることを確かめ、試験が索引の有無を見分けられるようにする）
     await env.DB.batch([
-      env.DB.prepare("DROP INDEX jobs_status"),
+      env.DB.prepare("DROP INDEX jobs_claimed"),
+      env.DB.prepare("DROP INDEX jobs_queued"),
       env.DB.prepare("DROP INDEX runners_ephemeral_expires"),
       env.DB.prepare("DROP INDEX oauth_codes_expires"),
       env.DB.prepare("DROP INDEX runners_owner_online"),
@@ -115,8 +116,7 @@ describe("定期処理の読み取り行数", () => {
       env.DB.prepare("DROP INDEX runs_updated"),
       env.DB.prepare("DROP INDEX runs_failed_updated"),
       env.DB.prepare("DROP INDEX operations_open_human"),
-      env.DB.prepare("DROP INDEX jobs_run_status"),
-      env.DB.prepare("DROP INDEX jobs_run"), // 本番では jobs_status が選ばれていた状態を再現する
+      env.DB.prepare("DROP INDEX jobs_run"),
     ]);
     const before = await measure(now);
     console.log("CRONROWS " + JSON.stringify({ before, after }, null, 1));

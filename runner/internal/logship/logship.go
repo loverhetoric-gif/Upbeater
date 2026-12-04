@@ -40,10 +40,11 @@ type Meta struct {
 	CreatedAt  int64       `json:"created_at"`
 }
 
-// Completion は、まだ Hub に届いていない終了の報告。
+// Completion は、まだ Hub に届いていない終了の報告（手順の状態を含む）。
 type Completion struct {
-	Conclusion string `json:"conclusion"`
-	Reason     string `json:"reason,omitempty"`
+	Conclusion string           `json:"conclusion"`
+	Reason     string           `json:"reason,omitempty"`
+	Steps      []hub.StepReport `json:"steps,omitempty"`
 }
 
 // Shipper は 1 つのジョブのログを送る。
@@ -196,12 +197,13 @@ func (s *Shipper) sendOnce(ctx context.Context) error {
 	}
 	last := s.meta.LastSeq
 	token := s.meta.JobToken
+	acked := s.acked
 	done := len(chunks) == 0 && s.acked >= last
 	s.mu.Unlock()
 	if done {
 		return nil
 	}
-	r, err := s.c.Logs(ctx, s.meta.JobID, token, chunks, last)
+	r, err := s.c.Logs(ctx, s.meta.JobID, token, chunks, last, acked)
 	if err != nil {
 		if hub.IsStale(err) || isNotFound(err) {
 			s.mu.Lock()
@@ -347,7 +349,7 @@ func Recover(ctx context.Context, c *hub.Client, spoolRoot string) int {
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		s.Flush(fctx)
 		if !s.Stale() && s.Drained() && s.meta.Completion != nil {
-			r, err := c.Complete(fctx, s.meta.JobID, s.meta.JobToken, s.meta.Completion.Conclusion, s.meta.Completion.Reason, s.meta.LastSeq)
+			r, err := c.Complete(fctx, s.meta.JobID, s.meta.JobToken, s.meta.Completion.Conclusion, s.meta.Completion.Reason, s.meta.LastSeq, s.meta.Completion.Steps)
 			switch {
 			case err == nil:
 				s.SetCompletion(nil)

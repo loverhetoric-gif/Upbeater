@@ -204,6 +204,21 @@ type Job struct {
 	Artifacts           []Artifact        `json:"artifacts"`
 	Cache               *Cache            `json:"cache"`
 	HeartbeatIntervalMS int               `json:"heartbeat_interval_ms"`
+	// StepsReport が "batch" なら、手順ごとに送らず、心拍と終了の報告に載せる（Hub の D1 の書き込みを減らす）
+	StepsReport string `json:"steps_report"`
+}
+
+// StepsBatch は、手順の状態を心拍と終了の報告に載せる Hub か。
+func (j *Job) StepsBatch() bool { return j.StepsReport == "batch" }
+
+// StepReport は手順の状態（心拍・終了の報告に載せる。時刻は UNIX ミリ秒）。
+type StepReport struct {
+	Index      int    `json:"index"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	ExitCode   *int   `json:"exit_code,omitempty"`
+	StartedAt  int64  `json:"started_at,omitempty"`
+	FinishedAt int64  `json:"finished_at,omitempty"`
 }
 
 // Claim はラベルに合うジョブを 1 件受け取る。無ければ nil。
@@ -229,10 +244,14 @@ type HeartbeatResult struct {
 
 func jobPath(id, what string) string { return "/v1/runners/jobs/" + url.PathEscape(id) + "/" + what }
 
-// Heartbeat は心拍を送る。
-func (c *Client) Heartbeat(ctx context.Context, jobID, jobToken string) (*HeartbeatResult, error) {
+// Heartbeat は心拍を送る。steps があれば、実行中の手順の表示に使う手順の状態を載せる。
+func (c *Client) Heartbeat(ctx context.Context, jobID, jobToken string, steps []StepReport) (*HeartbeatResult, error) {
 	var r HeartbeatResult
-	if _, err := c.do(ctx, "POST", jobPath(jobID, "heartbeat"), jobToken, map[string]any{}, &r); err != nil {
+	body := map[string]any{}
+	if steps != nil {
+		body["steps"] = steps
+	}
+	if _, err := c.do(ctx, "POST", jobPath(jobID, "heartbeat"), jobToken, body, &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -250,10 +269,10 @@ type LogsResult struct {
 	Missing           []int `json:"missing"`
 }
 
-// Logs はログの断片を送る。
-func (c *Client) Logs(ctx context.Context, jobID, jobToken string, chunks []Chunk, lastSeq int) (*LogsResult, error) {
+// Logs はログの断片を送る。acked は Hub が前に「連続して受け取った」と答えた通番（Hub が一覧を取らずに確かめられる）。
+func (c *Client) Logs(ctx context.Context, jobID, jobToken string, chunks []Chunk, lastSeq, acked int) (*LogsResult, error) {
 	var r LogsResult
-	if _, err := c.do(ctx, "POST", jobPath(jobID, "logs"), jobToken, map[string]any{"chunks": chunks, "last_seq": lastSeq}, &r); err != nil {
+	if _, err := c.do(ctx, "POST", jobPath(jobID, "logs"), jobToken, map[string]any{"chunks": chunks, "last_seq": lastSeq, "acked": acked}, &r); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -275,12 +294,15 @@ type CompleteResult struct {
 	Missing []int  `json:"missing"`
 }
 
-// Complete は終了を報告する。conclusion は success・failure・cancelled。
-func (c *Client) Complete(ctx context.Context, jobID, jobToken, conclusion, reason string, lastSeq int) (*CompleteResult, error) {
+// Complete は終了を報告する。conclusion は success・failure・cancelled。steps があれば全手順の状態を載せる。
+func (c *Client) Complete(ctx context.Context, jobID, jobToken, conclusion, reason string, lastSeq int, steps []StepReport) (*CompleteResult, error) {
 	var r CompleteResult
 	body := map[string]any{"conclusion": conclusion, "last_seq": lastSeq}
 	if reason != "" {
 		body["reason"] = reason
+	}
+	if steps != nil {
+		body["steps"] = steps
 	}
 	if _, err := c.do(ctx, "POST", jobPath(jobID, "complete"), jobToken, body, &r); err != nil {
 		return nil, err
