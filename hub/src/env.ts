@@ -33,6 +33,12 @@ export interface Env {
   GCP_RUN_BASE?: string;
   /** LOVE connect HUB：失敗した実行の知らせの送り先（WORLD ruler. の中継の住所。秘密情報ではない。空の間は送らない）。hubout.ts */
   HUB_WORLDRULERS_URL?: string;
+  /**
+   * WORLD ruler. の中継（world-rulers-relay）への Service binding。新アドレスの要求は中継から Service binding で届くので、
+   * その途中で中継自身の独自ドメインへ fetch し直すと Cloudflare に自分あての呼び出しとみなされ 522 になる。新アドレスの認可の承認の依頼・状態の問い合わせはこちらで送る（commons.ts）。
+   * 無い時（試験・結んでいない時）は HUB_WORLDRULERS_URL へ普通に送る
+   */
+  WORLDRULERS_RELAY?: Fetcher;
   /** LOVE connect COMMONS.（新アドレス mcp.loverhetoric.com/upbeater の認可）。commons.ts。そろうまで新アドレスの認可は準備中 */
   GOOGLE_CLIENT_ID?: string;
   /** account ハブ（台帳）の入口（秘密ではない住所） */

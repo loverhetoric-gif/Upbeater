@@ -28,6 +28,9 @@
   // GitHub を定期的に読む「取りこぼしの照合」は動かさない（RECONCILE_GITHUB が "1" のときだけ）。
   // 2026-11-07〜10 に GitHub への 1 分ごとのアクセスなどでアカウントが止められたため、毎分（元 ["* * * * *"]）には戻さない
   "triggers": { "crons": ["*/5 * * * *"] },
+  // WORLD ruler. の中継への Service binding（新アドレスの認可の承認の依頼・状態の問い合わせ。中継から Service binding で届いた要求の中で、
+  // 中継の独自ドメインへ fetch し直すと 522 になるため。中継の側も upbeater-hub へ Service binding で渡している。env.ts の WORLDRULERS_RELAY）
+  "services": [{ "binding": "WORLDRULERS_RELAY", "service": "world-rulers-relay" }],
   "vars": {
     "GITHUB_API_BASE": "https://api.github.com",
     "GITHUB_WEB_BASE": "https://github.com",
