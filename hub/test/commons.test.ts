@@ -390,6 +390,8 @@ describe("COMMONS. との口（封筒）", () => {
     expect(await hubCall(e, "api.worldrulers.approval.request", { kind: "permission", summary: "接続を許可する" })).toEqual({ id: "via-binding" });
     expect(await commonsHub(e).request({ summary: "接続を許可する" })).toBe("via-binding");
     expect(await commonsHub(e).state("via-binding")).toBe("pending");
+    // Google ログインの後の処理（handleGoogleCallback）は、本番では fetcher を渡さない（undefined）。その時も binding で送る（包んだ fetch を渡して 522 になった不具合の再発防止）
+    expect(await commonsHub(e, undefined).request({ summary: "接続を許可する" })).toBe("via-binding");
     // binding が無い時は今までどおり HUB_WORLDRULERS_URL へ送る（渡した fetch が呼ばれる）
     let called = "";
     const plain = (async (u: string) => ((called = u), Response.json({ ok: true, id: "x", b: { id: "via-fetch" } }))) as unknown as typeof fetch;
