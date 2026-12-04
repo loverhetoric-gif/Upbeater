@@ -1,7 +1,7 @@
 /** LOVE connect COMMONS.：新アドレス（https://mcp.loverhetoric.com/upbeater）と、Rhetoric アカウントの認可（Google → 本人照合 → Face ID） */
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { CALLS, commonsReady, handleCommonsAuthorize, handleCommonsStart, handleCommonsWait, handleGoogleCallback, hubCall, ownerHash, resolveOwnerId, type CommonsHub } from "../src/commons";
+import { CALLS, commonsHub, commonsReady, handleCommonsAuthorize, handleCommonsStart, handleCommonsWait, handleGoogleCallback, hubCall, ownerHash, resolveOwnerId, type CommonsHub } from "../src/commons";
 import type { Env } from "../src/env";
 import { canonicalJson, signEnvelope } from "../src/hubout";
 import { isMounted, MOUNT_BASE, mountResponse, publicBase, resourceMetadataUrl } from "../src/mount";
@@ -382,6 +382,19 @@ describe("COMMONS. との口（封筒）", () => {
     expect(await hubCall(e, "record.account.person.find", { auth_sha: "a".repeat(64) }, forged)).toBeNull();
     expect(await hubCall(e, "api.upbeater.anything", {}, ok)).toBeNull();
     expect(await hubCall({ ...e, HUB_KEY_LOVERHETORIC: undefined }, "record.account.person.find", {}, ok)).toBeNull();
+  });
+
+  it("中継あての依頼は Service binding（WORLDRULERS_RELAY）で送る（中継の独自ドメインへの fetch は 522 になるため）", async () => {
+    const e = ready();
+    // fetch を渡さない＝本番と同じ。中継の代わり（vitest.config.ts）が決まった ID を返す
+    expect(await hubCall(e, "api.worldrulers.approval.request", { kind: "permission", summary: "接続を許可する" })).toEqual({ id: "via-binding" });
+    expect(await commonsHub(e).request({ summary: "接続を許可する" })).toBe("via-binding");
+    expect(await commonsHub(e).state("via-binding")).toBe("pending");
+    // binding が無い時は今までどおり HUB_WORLDRULERS_URL へ送る（渡した fetch が呼ばれる）
+    let called = "";
+    const plain = (async (u: string) => ((called = u), Response.json({ ok: true, id: "x", b: { id: "via-fetch" } }))) as unknown as typeof fetch;
+    expect(await hubCall({ ...e, WORLDRULERS_RELAY: undefined }, "api.worldrulers.approval.request", { kind: "permission", summary: "s" }, plain)).toEqual({ id: "via-fetch" });
+    expect(called).toBe("https://world-rulers.loverhetoric.com/hub");
   });
 
   it("断られた時は、返事の状態・符号・項目名だけをログに残す（本文・署名は出さない）", async () => {

@@ -187,7 +187,10 @@ export async function hubCall(env: Env, format: string, body: Record<string, unk
   if (!url || url === "/hub") return miss("no-url");
   let res: Response;
   try {
-    res = await f(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...e, sig }), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+    // 中継あての依頼は、Service binding があればそれで送る（新アドレスの要求は中継から届くため、中継の独自ドメインへの fetch は 522 になる。env.ts）
+    const relay = d.to === "worldrulers" && f === fetch ? env.WORLDRULERS_RELAY : undefined;
+    const init: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...e, sig }), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) };
+    res = relay ? await relay.fetch(url, init) : await f(url, init);
   } catch (err) {
     return miss("fetch", { error: err instanceof Error ? err.name.slice(0, 40) : "unknown" });
   }
