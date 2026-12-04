@@ -50,7 +50,8 @@
     "APP_ICON_REGISTRY": "loverhetoric-gif/Rhetoric-Studio:registry/apps.json",
     // LOVE connect COMMONS.（新アドレス mcp.loverhetoric.com/upbeater の認可。秘密情報ではない。LOVE connect COMMONS. の各アプリで共通の値）
     "ACCOUNT_HUB_URL": "https://kgwvlbghtngdurdpsloy.supabase.co/functions/v1/account/lch/v1/envelope",
-    "UPBEATER_OWNER_PERSON": "d63f576c-f7ae-41f6-b9b7-1b0dfbf36b69",
+    // 持ち主の人の ID：持ち主の Google（アカウントセンターでログインできるもの）で照合した台帳の人（2026-12-04 の照合のログ commons-person-find で確かめた）
+    "UPBEATER_OWNER_PERSON": "86e43625-8186-4c06-8eb8-afa278cb5838",
     "ACCOUNT_CENTER_URL": "https://account.loverhetoric.com",
     // クラウド Runner（cloud-runner/deploy.sh が出す値。空の間は使わない）
     "GCP_PROJECT": "",
