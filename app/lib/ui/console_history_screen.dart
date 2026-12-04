@@ -5,6 +5,8 @@ import '../core/console_models.dart';
 import '../core/operation_labels.dart';
 import 'app_badge.dart';
 import 'console_common.dart';
+import 'console_run_detail_screen.dart';
+import 'console_runs_screen.dart';
 
 /// 管理：履歴（操作の記録）。いつ・どのアプリで・何があったかを具体的に出す。
 /// マージ、TestFlight 送信、手動実行、配布、導入などを日付ごとに時系列で並べる
@@ -18,6 +20,8 @@ class ConsoleHistoryScreen extends StatefulWidget {
 
 class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadable {
   List<OperationItem> _items = [];
+  List<CaseItem> _finished = [];
+  bool _showAllCases = false;
   String? _repoFilter;
 
   @override
@@ -27,7 +31,15 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
   }
 
   Future<void> _reload() => load(() async {
-        if (widget.service.configured) _items = await widget.service.fetchOperations(limit: 100);
+        if (!widget.service.configured) return;
+        _items = await widget.service.fetchOperations(limit: 100);
+        // 終わって 1 日たった案件（実行タブから移した物）。取れなくても記録は出す
+        try {
+          final r = await widget.service.fetchCases(includeArchived: true, limit: 120);
+          _finished = r.cases.where((c) => c.archived).toList()..sort((a, b) => (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
+        } catch (_) {
+          _finished = [];
+        }
       });
 
   List<String> get _repos {
@@ -43,6 +55,8 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
+    final cases = _repoFilter == null ? _finished : _finished.where((c) => c.repo == _repoFilter).toList();
+    final shownCases = _showAllCases ? cases : cases.take(4).toList();
     return LoadView(
       loading: loading && _items.isEmpty,
       error: _items.isEmpty ? loadError : null,
@@ -54,6 +68,20 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
           if (loadError != null)
             ListTile(leading: const Icon(Icons.warning_amber), title: Text(loadError!), trailing: IconButton(icon: const Icon(Icons.refresh), onPressed: _reload)),
           RepoFilterChips(repos: _repos, selected: _repoFilter, onSelected: (r) => setState(() => _repoFilter = r)),
+          if (cases.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              child: Text('終わった案件', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            CaseGrid(cases: shownCases, onOpenRun: _openRun),
+            if (cases.length > shownCases.length)
+              Center(child: TextButton(onPressed: () => setState(() => _showAllCases = true), child: Text('ほかの ${cases.length - shownCases.length} 件も表示'))),
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+              child: Text('操作の記録', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+          ],
           if (visible.isEmpty)
             const Padding(
               padding: EdgeInsets.all(24),
@@ -70,6 +98,10 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
         ]),
       ),
     );
+  }
+
+  void _openRun(String runId) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConsoleRunDetailScreen(service: widget.service, runId: runId)));
   }
 
   Map<String, List<OperationItem>> _groups(List<OperationItem> items) {

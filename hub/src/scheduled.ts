@@ -1,6 +1,7 @@
 /**
  * Cron（5 分ごと）：定期実行・心拍の途絶と時間超過の検知・結果表示の再試行・Runner 不在の通知（Webhook の取りこぼしの照合は RECONCILE_GITHUB="1" のときだけ）
  */
+import { noteNoRunner, sweepAttention } from "./attention";
 import { sweepAutoMerges } from "./automerge";
 import { dispatchCloudRunners } from "./cloud";
 import { flushChecks } from "./checks";
@@ -108,20 +109,16 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
 export async function noticeWaitingJobs(env: Env, now = Date.now()): Promise<number> {
   const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?").bind(now - NO_RUNNER_NOTICE_MS).all<JobRow>();
   for (const j of rows.results) {
-    await env.DB.batch([
-      env.DB.prepare("UPDATE jobs SET waiting_notified = 1 WHERE id = ?").bind(j.id),
-      operationStatement(env, {
-        owner_id: j.owner_id,
-        repo_id: j.repo_id,
-        run_id: j.run_id,
-        job_id: j.id,
-        kind: "job",
-        stage: "no_runner",
-        status: "retry",
-        reason: `ラベル ${JSON.parse(j.runs_on).join("・")} の Runner が ${Math.round(NO_RUNNER_NOTICE_MS / 60_000)} 分以上受け取っていません`,
-        needs_human: true,
-      }, now),
-    ]);
+    const claimed = await env.DB.prepare("UPDATE jobs SET waiting_notified = 1 WHERE id = ? AND waiting_notified = 0").bind(j.id).run();
+    if ((claimed.meta.changes ?? 0) !== 1) continue;
+    // 同じラベルの「受け取らない」は 1 件に束ねる（docs/DESIGN.md「要対応の整理」）
+    await noteNoRunner(env, {
+      owner_id: j.owner_id,
+      repo_id: j.repo_id,
+      run_id: j.run_id,
+      job_id: j.id,
+      reason: `ラベル ${JSON.parse(j.runs_on).join("・")} の Runner が ${Math.round(NO_RUNNER_NOTICE_MS / 60_000)} 分以上受け取っていません`,
+    }, now).catch(() => console.error("Runner 不在のお知らせを記録できませんでした"));
   }
   return rows.results.length;
 }
@@ -173,6 +170,8 @@ export async function runCron(env: Env, now = Date.now()): Promise<void> {
     ["hub-out", () => runHubOut(env, now)],
     // 完了通知（APNs）の送り直し（送る物が無ければ索引を見るだけ）
     ["notify", () => flushNotifyEvents(env, now)],
+    // 要対応の片付け（未解決の行だけを見る。Runner が受け取った・自動マージの予約が終わった物を外す）
+    ["attention", () => sweepAttention(env, now)],
     [
       "cleanup",
       () =>

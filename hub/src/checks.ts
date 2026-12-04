@@ -111,15 +111,18 @@ export async function flushChecks(env: Env, opts: { gh?: GitHubClient; now?: num
 
 export const FALLBACK_REASON = "GitHub App に Checks の権限が無いため、コミットの状態で表示しました（Checks の読み書きを許可すると、詳しい表示になります）";
 
-/** 要対応のまま残っている「Checks の権限が無い」お知らせ（リポジトリごとに 1 件だけ持つ） */
-const OPEN_FALLBACK = `owner_id = ? AND repo_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
+/**
+ * 要対応のまま残っている「Checks の権限が無い」お知らせ。GitHub App の権限の問題なので、
+ * リポジトリを問わず owner ごとに 1 件だけ持つ（docs/DESIGN.md「要対応の整理」）。索引は operations_open_checks の owner_id の前方を使う
+ */
+const OPEN_FALLBACK = `owner_id = ? AND kind = 'checks' AND stage = 'report' AND status = 'ok' AND needs_human = 1
   AND json_extract(detail, '$.fallback') = 'statuses'`;
 
-/** 権限の不足のお知らせを、リポジトリごとに 1 件へまとめて残す。あれば回数・最新の対象・時刻を更新し、無ければ足す */
+/** 権限の不足のお知らせを、owner ごとに 1 件へまとめて残す。あれば回数・最新の対象・リポジトリ・時刻を更新し、無ければ足す */
 export async function noteFallback(env: Env, ownerId: string, repoId: string, target: string, now = Date.now()): Promise<void> {
   try {
     const cur = await env.DB.prepare(`SELECT id, detail FROM operations WHERE ${OPEN_FALLBACK} ORDER BY id DESC LIMIT 1`)
-      .bind(ownerId, repoId)
+      .bind(ownerId)
       .first<{ id: number; detail: string | null }>();
     if (cur) {
       let prev: { count?: number; first_at?: number } = {};
@@ -129,7 +132,7 @@ export async function noteFallback(env: Env, ownerId: string, repoId: string, ta
         prev = {};
       }
       const detail = { target, fallback: "statuses", count: (prev.count ?? 1) + 1, first_at: prev.first_at ?? now };
-      await env.DB.prepare("UPDATE operations SET detail = ?, created_at = ? WHERE id = ?").bind(JSON.stringify(detail), now, cur.id).run();
+      await env.DB.prepare("UPDATE operations SET detail = ?, repo_id = ?, created_at = ? WHERE id = ?").bind(JSON.stringify(detail), repoId, now, cur.id).run();
       return;
     }
   } catch {
@@ -147,10 +150,12 @@ export async function noteFallback(env: Env, ownerId: string, repoId: string, ta
   });
 }
 
-/** Checks で表示できたリポジトリの「権限が無い」お知らせを要対応から外す（記録は残す）。失敗しても表示の処理は止めない */
-export async function clearFallbackNotice(env: Env, ownerId: string, repoId: string): Promise<void> {
+/** Checks で表示できたら（権限が付いた）「権限が無い」お知らせを要対応から外す（記録は残す）。失敗しても表示の処理は止めない */
+export async function clearFallbackNotice(env: Env, ownerId: string, _repoId: string, now = Date.now()): Promise<void> {
   try {
-    await env.DB.prepare(`UPDATE operations SET needs_human = 0 WHERE ${OPEN_FALLBACK}`).bind(ownerId, repoId).run();
+    await env.DB.prepare(`UPDATE operations SET needs_human = 0, resolved_at = ?, resolved_reason = ? WHERE ${OPEN_FALLBACK}`)
+      .bind(now, "Checks で表示できました（権限が付きました）", ownerId)
+      .run();
   } catch {
     console.error("権限の不足のお知らせを外せませんでした");
   }

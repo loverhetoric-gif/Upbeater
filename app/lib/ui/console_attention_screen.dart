@@ -18,6 +18,7 @@ class ConsoleAttentionScreen extends StatefulWidget {
 
 class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Loadable {
   List<OperationItem> _items = [];
+  int _total = 0;
 
   @override
   void initState() {
@@ -26,8 +27,39 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
   }
 
   Future<void> _reload() => load(() async {
-        if (widget.service.configured) _items = await widget.service.fetchNeedsHuman();
+        if (!widget.service.configured) return;
+        _items = await widget.service.fetchNeedsHuman(limit: 100);
+        try {
+          _total = await widget.service.fetchAttentionTotal();
+        } catch (_) {
+          _total = _items.length;
+        }
       });
+
+  /// 解決済みにして外す（消さない。Hub の reopen_operations で戻せる）
+  Future<void> _resolve(OperationItem o) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('解決済みにしますか'),
+        content: Text('「${operationTitle(o)}」を要対応から外します。記録は残り、あとで戻せます。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('やめる')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('解決済みにする')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await widget.service.resolveOperation(o.id);
+      setState(() {
+        _items = _items.where((x) => x.id != o.id).toList();
+        _total = _total > 0 ? _total - 1 : 0;
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('外せませんでした：$e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +79,14 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
                 SizedBox(height: 10),
                 Text('人の判断が要るものはありません', textAlign: TextAlign.center),
               ]),
+            ),
+          if (_items.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+              child: Text(
+                _total > _items.length ? '未解決 $_total 件（新しい ${_items.length} 件を表示）' : '未解決 $_total 件',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant, letterSpacing: 0.4),
+              ),
             ),
           for (final o in _items) _card(context, o),
         ]),
@@ -93,7 +133,7 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
                   Row(children: [
                     Icon(Icons.schedule, size: 14, color: t.colorScheme.onSurfaceVariant),
                     const SizedBox(width: 4),
-                    Text('${formatTime(o.createdAt)}（${formatRelative(o.createdAt)}）', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                    Text('${formatTime(o.createdAt)}（${formatRelative(o.createdAt)}）${_countLabel(o)}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
                     if (o.retryable) ...[
                       const SizedBox(width: 12),
                       Icon(Icons.refresh, size: 14, color: t.colorScheme.onSurfaceVariant),
@@ -101,6 +141,10 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
                       Text('再試行できる場合があります', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
                     ],
                   ]),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(onPressed: () => _resolve(o), icon: const Icon(Icons.done_all, size: 18), label: const Text('解決済みにする')),
+                  ),
                 ]),
               ),
             ),
@@ -108,5 +152,11 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
         ),
       ),
     );
+  }
+
+  /// 束ねた件数（同じ原因の重複）
+  String _countLabel(OperationItem o) {
+    final n = o.detail['count'];
+    return n is num && n > 1 ? '・${n.toInt()} 回' : '';
   }
 }

@@ -1,4 +1,6 @@
 /** POST /webhook/github：push・pull_request・delete を受ける */
+import { resolveClosedPull } from "../attention";
+import { noteCaseFromPull, noteCaseFromPush, type PullInfo } from "../cases";
 import { enqueueDone } from "../notify";
 import { onPullRequestEvent, type PullEventPayload } from "../automerge";
 import { coordinatorCall, type EventOutcome } from "../coordinator";
@@ -23,7 +25,7 @@ interface Payload {
   pusher?: { name?: string };
   repository?: { full_name?: string };
   commits?: { added?: string[]; modified?: string[]; removed?: string[] }[];
-  pull_request?: { number?: number; title?: string; merged?: boolean; draft?: boolean; head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }; base?: { ref?: string; repo?: { full_name?: string } } };
+  pull_request?: { number?: number; title?: string; merged?: boolean; draft?: boolean; merge_commit_sha?: string | null; head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null }; base?: { ref?: string; repo?: { full_name?: string } } };
 }
 
 /** Webhook の中身をイベントとして扱う。扱わないものは null */
@@ -113,6 +115,27 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   if (event === "pull_request" && payload.action === "closed" && payload.pull_request?.merged === true && typeof payload.pull_request.number === "number") {
     const pr = payload.pull_request as { number: number; title?: string };
     await enqueueDone(env, { repo: payload.repository?.full_name ?? "", kind: "merge", key: `pr${pr.number}`, title: `PR #${pr.number} ${pr.title ?? ""}` });
+  }
+
+  // PR が閉じた（マージ・クローズ）：そのリポジトリ・PR の要対応を外す（登録していないリポジトリも対象。docs/DESIGN.md「要対応の整理」）
+  if (event === "pull_request" && payload.action === "closed" && typeof payload.pull_request?.number === "number") {
+    await resolveClosedPull(env, payload.repository?.full_name ?? "", payload.pull_request.number, payload.pull_request.merged === true).catch(() => console.error("要対応を外せませんでした"));
+  }
+
+  // 案件（実行タブのカード）の記録：登録したリポジトリの PR と、既定の枝以外への push だけ（docs/DESIGN.md「案件」）
+  if (event === "pull_request" || event === "push") {
+    const owned = (await env.DB.prepare("SELECT id, owner_id, default_branch FROM repos WHERE full_name = ?").bind((payload.repository?.full_name ?? "").toLowerCase()).all<Pick<RepoRow, "id" | "owner_id" | "default_branch">>()).results;
+    for (const r of owned) {
+      try {
+        if (event === "pull_request" && typeof payload.pull_request?.number === "number") {
+          await noteCaseFromPull(env, r, payload.action ?? "", payload.pull_request as PullInfo);
+        } else if (event === "push" && !payload.deleted && payload.after && !/^0+$/.test(payload.after) && (payload.ref ?? "").startsWith("refs/heads/")) {
+          await noteCaseFromPush(env, r, (payload.ref ?? "").slice(11), payload.after);
+        }
+      } catch {
+        console.error("案件を記録できませんでした");
+      }
+    }
   }
 
   // 自動マージの予約への反映（新しいコミット・クローズ・準備完了）。run の作成のイベントとは別に、Upbeater 自身の書き込みでも反映する

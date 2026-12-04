@@ -150,4 +150,20 @@ class ConsoleService extends ChangeNotifier {
   }
 
   Future<List<OperationItem>> fetchNeedsHuman({int limit = 50}) => fetchOperations(limit: limit, needsHumanOnly: true);
+
+  /// 要対応の未解決の総数（50 件などで頭打ちにしない。Hub が数える）
+  Future<int> fetchAttentionTotal() async {
+    final r = await client.callTool('list_operations', {'limit': 1, 'needs_human_only': true});
+    final n = r['open_total'];
+    return n is num ? n.toInt() : ((r['operations'] as List?)?.length ?? 0);
+  }
+
+  /// 案件（実行タブのカード）。includeArchived で、終わって 1 日たった物（履歴）も返す
+  Future<CasesResult> fetchCases({bool includeArchived = false, int limit = 60}) async =>
+      CasesResult.fromJson(await client.callTool('list_cases', {'limit': limit, if (includeArchived) 'include_archived': true}));
+
+  /// 要対応を解決済みにして外す（消さない。Hub の reopen_operations で戻せる）
+  Future<void> resolveOperation(int id, {String reason = '管理アプリで解決済みにしました'}) async {
+    await client.callTool('resolve_operations', {'ids': [id], 'reason': reason});
+  }
 }

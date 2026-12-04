@@ -1,4 +1,5 @@
 /** operations への記録。記録の失敗で本来の処理を止めない */
+import { bumpOpenDuplicate } from "./attention";
 import type { Env } from "./env";
 
 export interface OperationInput {
@@ -37,6 +38,8 @@ export function operationStatement(env: Env, op: OperationInput, now = Date.now(
 
 export async function recordOperation(env: Env, op: OperationInput): Promise<void> {
   try {
+    // 要対応は、同じ原因の未解決があれば束ねる（新しい行を足さない）
+    if (op.needs_human && (await bumpOpenDuplicate(env, op))) return;
     await operationStatement(env, op).run();
   } catch {
     console.error("operations への記録に失敗", op.kind, op.stage);
