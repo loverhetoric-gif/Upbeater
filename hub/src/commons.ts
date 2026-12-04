@@ -171,7 +171,8 @@ async function verifySig(keyText: string, envelope: Record<string, unknown>): Pr
 }
 
 /** ほかのハブに頼んで、返事の本文を受け取る。失敗（鍵が無い・届かない・返事の署名や形が違う）は null */
-export async function hubCall(env: Env, format: string, body: Record<string, unknown>, f: typeof fetch = fetch): Promise<Record<string, unknown> | null> {
+/** f を渡した時（試験）はそれで送る。渡さない時（本番）は、中継あてなら Service binding、それ以外は fetch で送る */
+export async function hubCall(env: Env, format: string, body: Record<string, unknown>, f?: typeof fetch): Promise<Record<string, unknown> | null> {
   // 失敗した理由を Worker のログに 1 行残す（wrangler tail で見る）。返事の符号・項目名・HTTP の状態だけで、封筒の本文・署名・鍵は出さない
   const miss = (why: string, extra: Record<string, string | number> = {}): null => {
     console.log(JSON.stringify({ ev: "commons-hub-call-failed", f: format, why, ...extra }));
@@ -188,9 +189,9 @@ export async function hubCall(env: Env, format: string, body: Record<string, unk
   let res: Response;
   try {
     // 中継あての依頼は、Service binding があればそれで送る（新アドレスの要求は中継から届くため、中継の独自ドメインへの fetch は 522 になる。env.ts）
-    const relay = d.to === "worldrulers" && f === fetch ? env.WORLDRULERS_RELAY : undefined;
+    const relay = d.to === "worldrulers" && !f ? env.WORLDRULERS_RELAY : undefined;
     const init: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...e, sig }), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) };
-    res = relay ? await relay.fetch(url, init) : await f(url, init);
+    res = relay ? await relay.fetch(url, init) : await (f ?? fetch)(url, init);
   } catch (err) {
     return miss("fetch", { error: err instanceof Error ? err.name.slice(0, 40) : "unknown" });
   }
@@ -220,7 +221,8 @@ export interface CommonsHub {
 const STATES = new Set(["pending", "approved", "denied", "gone"]);
 
 /** 登録済みの rhetoric アカウントで、かつ持ち主の人（UPBEATER_OWNER_PERSON）と一致する時だけ通す。ほかの人は承認の依頼の前に断る（持ち主の iPhone に何も出さない） */
-export function commonsHub(env: Env, f: typeof fetch = fetch): CommonsHub {
+/** f は試験用（渡さない時は、中継あてを Service binding で送る。hubCall） */
+export function commonsHub(env: Env, f?: typeof fetch): CommonsHub {
   const person = (env.UPBEATER_OWNER_PERSON ?? "").trim();
   return {
     async isRegistered(subHash) {
@@ -367,7 +369,8 @@ export async function handleGoogleCallback(
   const v = await verifyIdToken(idToken, await googleKeys(kid, f, now), { clientId: env.GOOGLE_CLIENT_ID!, nonce: row.nonce, now });
   if (!v.ok) return bad("Google の確認に失敗しました");
 
-  const hub = opts.hub ?? commonsHub(env, f);
+  // 照合・承認の依頼には、包んだ fetch（f）ではなく渡された fetcher だけを渡す（本番は undefined → 中継あてを Service binding で送る。包んだ関数を渡すと fetch で送られて 522 になる）
+  const hub = opts.hub ?? commonsHub(env, opts.fetcher);
   let registered: boolean;
   try {
     registered = await hub.isRegistered(await ownerHash(v.sub));
