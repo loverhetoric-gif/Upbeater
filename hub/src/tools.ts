@@ -9,7 +9,7 @@ import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRe
 import { HttpError } from "./http";
 import { operationStatement, recordOperation } from "./operations";
 import { sha256Hex } from "./crypto";
-import { assembleLogs, RUNNER_ONLINE_MS } from "./routes/runner";
+import { assembleLogs, parseSteps, RUNNER_ONLINE_MS } from "./routes/runner";
 import { createSecretForm } from "./routes/secret-form";
 import { createDeviceCode, targetsOf } from "./distribute";
 import { createConsoleCode } from "./console";
@@ -357,20 +357,27 @@ export const TOOLS: Tool[] = [
       const run = await ownedRun(ctx, a.run_id as string);
       const repo = await ctx.env.DB.prepare("SELECT full_name FROM repos WHERE id = ?").bind(run.repo_id).first<{ full_name: string }>();
       const jobs = await ctx.env.DB.prepare(
-        `SELECT j.id AS job_id, j.name, j.status, j.reason, j.attempt, j.runs_on, j.claimed_at, j.finished_at, n.name AS runner
+        `SELECT j.id AS job_id, j.name, j.status, j.reason, j.attempt, j.runs_on, j.claimed_at, j.finished_at, n.name AS runner, j.steps_json
          FROM jobs j LEFT JOIN runners n ON n.id = j.runner_id WHERE j.run_id = ? ORDER BY j.created_at`,
       )
         .bind(run.id)
-        .all<{ job_id: string; attempt: number; runs_on: string }>();
-      const steps = await ctx.env.DB.prepare(
-        "SELECT s.job_id, s.attempt, s.idx, s.name, s.status, s.exit_code, s.started_at, s.finished_at FROM steps s JOIN jobs j ON j.id = s.job_id AND j.attempt = s.attempt WHERE j.run_id = ? ORDER BY s.idx",
-      )
-        .bind(run.id)
-        .all<{ job_id: string }>();
+        .all<{ job_id: string; attempt: number; runs_on: string; steps_json: string | null }>();
+      // 手順の状態は jobs.steps_json が正。無いジョブ（2026-12-04 より前）だけ従来の steps 表を読む
+      const legacy = jobs.results.some((j) => j.steps_json === null)
+        ? (
+            await ctx.env.DB.prepare(
+              "SELECT s.job_id, s.attempt, s.idx, s.name, s.status, s.exit_code, s.started_at, s.finished_at FROM steps s JOIN jobs j ON j.id = s.job_id AND j.attempt = s.attempt WHERE j.run_id = ? AND j.steps_json IS NULL ORDER BY s.idx",
+            )
+              .bind(run.id)
+              .all<{ job_id: string }>()
+          ).results
+        : [];
+      const stepsOf = (j: { job_id: string; attempt: number; steps_json: string | null }) =>
+        parseSteps(j.steps_json)?.map((s) => ({ attempt: j.attempt, ...s })) ?? legacy.filter((s) => s.job_id === j.job_id).map(({ job_id: _j, ...s }) => s);
       return {
         ok: true,
         run: { run_id: run.id, repo: repo?.full_name, number: run.number, workflow: run.workflow_file, event: run.event, branch: run.branch, sha: run.sha, actor: run.actor, status: run.status, conclusion: run.conclusion, problems: parseJson(run.problems), created_at: run.created_at, updated_at: run.updated_at },
-        jobs: jobs.results.map((j) => ({ ...j, runs_on: parseJson(j.runs_on), steps: steps.results.filter((s) => s.job_id === j.job_id).map(({ job_id: _j, ...s }) => s) })),
+        jobs: jobs.results.map(({ steps_json: _s, ...j }) => ({ ...j, runs_on: parseJson(j.runs_on), steps: stepsOf({ ...j, steps_json: _s }) })),
       };
     },
   },

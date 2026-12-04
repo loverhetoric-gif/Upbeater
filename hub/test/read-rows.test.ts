@@ -2,7 +2,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-const INDEXES = ["jobs_status", "jobs_runner", "runs_owner_created", "operations_owner_id"];
+const INDEXES = ["jobs_queued", "jobs_claimed", "runs_owner_created", "operations_owner_id"];
 
 async function seed() {
   const now = Date.now();
@@ -35,6 +35,9 @@ async function seed() {
 const QUERIES: Record<string, { sql: string; binds?: unknown[] }> = {
   "Cron: sweepJobs（claimed を探す）": { sql: "SELECT * FROM jobs WHERE status = 'claimed'" },
   "Cron: noticeWaitingJobs（queued を探す）": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?", binds: [Date.now()] },
+  "Runner: claim（queued を古い順に 1 件）": {
+    sql: "SELECT j.id FROM jobs j WHERE j.owner_id = 'o1' AND j.status = 'queued' AND (NULL IS NULL OR j.id = NULL) ORDER BY j.created_at, j.id LIMIT 1",
+  },
   "MCP: list_runners（Runner の動作中ジョブ）": { sql: "SELECT json_group_array(j.id) FROM jobs j WHERE j.runner_id = 'n1' AND j.status = 'claimed'" },
   "MCP: list_runs（新しい順 20 件）": {
     sql: "SELECT x.id FROM runs x JOIN repos r ON r.id = x.repo_id WHERE x.owner_id = 'o1' ORDER BY x.created_at DESC LIMIT 20",

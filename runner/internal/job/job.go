@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/loverhetoric-gif/Upbeater/runner/internal/expr"
@@ -68,6 +69,9 @@ type runner struct {
 	saveCaches []cacheSpec
 	hubReason  string
 	hubCancel  bool
+	// 手順の状態（Hub が steps_report: "batch" の時、心拍と終了の報告に載せる）
+	stepsMu sync.Mutex
+	steps   []hub.StepReport
 }
 
 // Run はジョブを実行する。parent が終わったら（Runner の停止）、終了を報告せずに止める（Hub が心拍の途絶として扱う）。
@@ -164,7 +168,7 @@ func Run(parent context.Context, opt Options, j *hub.Job) Result {
 	}
 	res.Reported = r.complete(fctx, conclusion, reason, last)
 	if !res.Reported && !ship.Stale() {
-		ship.SetCompletion(&logship.Completion{Conclusion: conclusion, Reason: reason})
+		ship.SetCompletion(&logship.Completion{Conclusion: conclusion, Reason: reason, Steps: r.stepsSnapshot()})
 	}
 	if ship.Stale() {
 		res.Stale = true
@@ -175,7 +179,7 @@ func Run(parent context.Context, opt Options, j *hub.Job) Result {
 
 // reportNow は実行を始める前の失敗を報告する。
 func (r *runner) reportNow(ctx context.Context, conclusion, reason string) Result {
-	_, err := r.opt.Client.Complete(ctx, r.j.Job.ID, r.j.JobToken, conclusion, reason, 0)
+	_, err := r.opt.Client.Complete(ctx, r.j.Job.ID, r.j.JobToken, conclusion, reason, 0, nil)
 	return Result{Conclusion: conclusion, Reason: reason, Reported: err == nil}
 }
 
@@ -183,7 +187,7 @@ func (r *runner) reportNow(ctx context.Context, conclusion, reason string) Resul
 func (r *runner) complete(ctx context.Context, conclusion, reason string, last int) bool {
 	backoff := time.Second
 	for attempt := 0; ; attempt++ {
-		res, err := r.opt.Client.Complete(ctx, r.j.Job.ID, r.j.JobToken, conclusion, reason, last)
+		res, err := r.opt.Client.Complete(ctx, r.j.Job.ID, r.j.JobToken, conclusion, reason, last, r.stepsSnapshot())
 		if err == nil {
 			if len(res.Missing) > 0 && attempt < 5 {
 				r.ship.Resend(res.Missing)
@@ -219,7 +223,7 @@ func (r *runner) heartbeat(ctx context.Context, cancel context.CancelCauseFunc) 
 		case <-t.C:
 		}
 		hctx, hcancel := context.WithTimeout(ctx, 20*time.Second)
-		res, err := r.opt.Client.Heartbeat(hctx, r.j.Job.ID, r.j.JobToken)
+		res, err := r.opt.Client.Heartbeat(hctx, r.j.Job.ID, r.j.JobToken, r.stepsSnapshot())
 		hcancel()
 		switch {
 		case err == nil && !res.Continue:
@@ -397,7 +401,12 @@ func (r *runner) execute(ctx context.Context) (string, string) {
 }
 
 // step は手順の状態を Hub へ送る（届かなくても実行は止めない）。
+// Hub が steps_report: "batch" の時は送らずに手元に記録し、心拍と終了の報告に載せる（Hub の D1 の書き込みを減らす）。
 func (r *runner) step(ctx context.Context, i int, name, status string, code *int) {
+	if r.j.StepsBatch() {
+		r.recordStep(i, name, status, code, time.Now().UnixMilli())
+		return
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		err := r.opt.Client.StepStatus(sctx, r.j.Job.ID, r.j.JobToken, i, name, status, code)
@@ -407,6 +416,34 @@ func (r *runner) step(ctx context.Context, i int, name, status string, code *int
 		}
 		time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
 	}
+}
+
+// recordStep は手順の状態を手元に記録する（同じ番号は上書きし、開始の時刻は保つ）。
+func (r *runner) recordStep(i int, name, status string, code *int, now int64) {
+	r.stepsMu.Lock()
+	defer r.stepsMu.Unlock()
+	s := hub.StepReport{Index: i, Name: name, Status: status, ExitCode: code, StartedAt: now}
+	if status != "running" {
+		s.FinishedAt = now
+	}
+	for k := range r.steps {
+		if r.steps[k].Index == i {
+			s.StartedAt = r.steps[k].StartedAt
+			r.steps[k] = s
+			return
+		}
+	}
+	r.steps = append(r.steps, s)
+}
+
+// stepsSnapshot は心拍・終了の報告に載せる手順の状態。Hub が batch でなければ nil（載せない）。
+func (r *runner) stepsSnapshot() []hub.StepReport {
+	if !r.j.StepsBatch() {
+		return nil
+	}
+	r.stepsMu.Lock()
+	defer r.stepsMu.Unlock()
+	return append([]hub.StepReport{}, r.steps...)
 }
 
 func displayName(j *hub.Job) string {

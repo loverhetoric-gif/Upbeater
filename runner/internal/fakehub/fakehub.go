@@ -35,6 +35,11 @@ type JobState struct {
 	Reason     string
 	Cancel     bool
 	Heartbeats int
+	// StepCalls は手順ごとの報告（/steps）の回数。HeartbeatSteps は心拍に載った最後の手順の状態
+	StepCalls      int
+	HeartbeatSteps []hub.StepReport
+	// Acked は、ログの送信に載った確かめ済みの通番（最後の値）
+	Acked int
 }
 
 type blob struct {
@@ -59,6 +64,8 @@ type Hub struct {
 	DropSeqs map[int]bool
 	// Down なら、すべての要求に 503 を返す（Hub の停止）
 	Down bool
+	// StepsBatch なら、受け取りの応答で steps_report: "batch" を返す（手順の状態は心拍と終了の報告に載る）
+	StepsBatch bool
 }
 
 // New は模擬 Hub を起動する。
@@ -92,6 +99,7 @@ func (h *Hub) State(id string) JobState {
 		s.Logs[k] = v
 	}
 	s.Steps = append([]StepRec(nil), h.jobs[id].Steps...)
+	s.HeartbeatSteps = append([]hub.StepReport(nil), h.jobs[id].HeartbeatSteps...)
 	return s
 }
 
@@ -206,6 +214,9 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		j := h.queue[0]
 		h.queue = h.queue[1:]
 		h.jobs[j.Job.ID].Status = "claimed"
+		if h.StepsBatch {
+			j.StepsReport = "batch"
+		}
 		writeJSON(w, 200, j)
 		return
 	}
@@ -227,6 +238,13 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case what == "heartbeat":
 		st.Heartbeats++
+		var hb struct {
+			Steps []hub.StepReport `json:"steps"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&hb)
+		if hb.Steps != nil {
+			st.HeartbeatSteps = hb.Steps
+		}
 		if st.Status != "claimed" || st.Cancel {
 			if st.Cancel && st.Status == "claimed" {
 				st.Status = "cancelled"
@@ -244,8 +262,10 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Chunks  []hub.Chunk `json:"chunks"`
 			LastSeq int         `json:"last_seq"`
+			Acked   int         `json:"acked"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
+		st.Acked = b.Acked
 		for _, c := range b.Chunks {
 			if h.DropSeqs[c.Seq] {
 				delete(h.DropSeqs, c.Seq)
@@ -269,18 +289,24 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 			ExitCode *int   `json:"exit_code"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
+		st.StepCalls++
 		st.Steps = append(st.Steps, StepRec{b.Index, b.Name, b.Status, b.ExitCode})
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case what == "complete":
 		var b struct {
-			Conclusion string `json:"conclusion"`
-			Reason     string `json:"reason"`
-			LastSeq    int    `json:"last_seq"`
+			Conclusion string           `json:"conclusion"`
+			Reason     string           `json:"reason"`
+			LastSeq    int              `json:"last_seq"`
+			Steps      []hub.StepReport `json:"steps"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		status := st.Status
 		if st.Status == "claimed" {
 			st.Conclusion, st.Reason = b.Conclusion, b.Reason
+			// 終了の報告に載った全手順の状態（steps_report: "batch"）
+			for _, x := range b.Steps {
+				st.Steps = append(st.Steps, StepRec{x.Index, x.Name, x.Status, x.ExitCode})
+			}
 			st.Status = map[string]string{"success": "succeeded", "failure": "failed", "cancelled": "cancelled"}[b.Conclusion]
 			status = "recorded"
 		}

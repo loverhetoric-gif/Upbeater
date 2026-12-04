@@ -189,7 +189,17 @@ Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わな�
 - `repos`・`workflows`（定義の写し）・`runs`・`jobs`・`steps`（ログ本体は R2）・`runners`・`secrets`（暗号化）・`artifacts`
 - 配布用：`releases`・`devices`・`installs`
 - 共通：`operations`（すべての操作のフェーズ・結果・理由）・`webhook_deliveries`
-- 補助（開発順序1で追加）：`schedules`（定期実行の最後の予定時刻。抜けた回を一度だけ補う）・`log_chunks`（ログの断片の索引。本体は R2）・`runner_registration_codes`（一回限りの登録コード）・`check_updates`／`check_runs`（GitHub への結果表示の待ち行列と対応表）
+- 補助（開発順序1で追加）：`schedules`（定期実行の最後の予定時刻。抜けた回を一度だけ補う）・`log_chunks`（ログの断片の索引。本体は R2。2026-12-04 から書かない。下記）・`runner_registration_codes`（一回限りの登録コード）・`check_updates`／`check_runs`（GitHub への結果表示の待ち行列と対応表）
+
+### D1 の書き込み行を減らす（2026-12-04・migration 0018）
+
+D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料枠）。行数は「書いた表の行＋変わった索引の行＋AUTOINCREMENT の `sqlite_sequence`」で数える。CI の実行回数に比例して増える書き込みを、次のように減らす。
+
+- **ログの台帳を D1 に書かない**：ログの断片は R2 の `logs/<owner>/<ジョブ>/<回>/<通番 8 桁>` に置く（キーが決まっているので、同じ通番の再送は上書きで冪等）。受け取りの確かめ（`contiguous_through`・`missing`）は R2 の一覧（`list`、前置きは `/` で終える）で行う。Runner が自分の確かめ済みの通番（`acked`）を送り、今回の断片がその続きで途切れていなければ、一覧を取らずに答える（R2 の一覧は Class A の操作のため、送るたびには取らない）。終了の報告では必ず一覧で確かめる。読み出しは「R2 の一覧が正、空なら従来の `log_chunks`」の順
+- **手順の状態はジョブの行にまとめて持つ**：`jobs.steps_json`（索引なし）。新しい Runner は受け取りの応答の `steps_report: "batch"` を見て、手順ごとの報告（`/steps`）をやめ、実行中の手順を心拍に、全手順を終了の報告に載せる。どちらも既にある `UPDATE jobs` に列を足すだけで、書き込み行は増えない。古い Runner の `/steps` も受け付け、`steps_json` へ 1 行の更新で書く（`steps` 表には書かない）。読み出しは `steps_json` が正、無ければ従来の `steps` 表。受け取り・再実行で `steps_json` を空に戻す
+- **jobs の索引を部分索引にする**：状態を含む全件の索引（`jobs_queue`・`jobs_status`・`jobs_runner`・`jobs_run_status`）は状態が変わるたびに書き直されていた。`jobs_queued (owner_id, created_at) WHERE status = 'queued'`・`jobs_claimed (runner_id) WHERE status = 'claimed'` に置き換え、`jobs_group` は `concurrency_group IS NOT NULL` の部分索引にする。`run_id` は変わらない `jobs_run` で引く（全件の `jobs_status` が無くなるため、0013 で避けた「状態だけの索引が選ばれる」ことは起きない）。すべての問い合わせが索引を使うことを EXPLAIN QUERY PLAN の試験で確かめる
+- **GitHub への結果表示の待ち行列**：表示はジョブごとに「待ち行列に入った」「終わった」の約 2 回で、重複は無い（実行中は送っていない）。`check_updates` の AUTOINCREMENT（1 回ごとに `sqlite_sequence` を 1 行書く）を外す。番号の再使用で新しい表示を消さないよう、送った後の削除・再試行の更新は「番号と中身が同じ行」に限る
+- `operations` は表の行＋`operations_owner_id`＋`sqlite_sequence` の 3 行で、外せる索引は無い（AUTOINCREMENT を外すには全件の書き直しが要り、1 日の上限を超えるおそれがあるため今は行わない）
 
 ## Hub の処理（開発順序1で実装）
 
@@ -209,7 +219,8 @@ Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わな�
 - 手順：`run` は `bash -eo pipefail`（無ければ `sh -e`）。`if` は Hub と同じ式（`runner/internal/expr`）。`${{ secrets.X }}`・`${{ env.X }}` はスクリプトの中では環境変数の参照に置き換え、値をファイルに書かない。`continue-on-error`・手順の `timeout`・`working-directory` に対応
 - 組み込みアクション：`checkout`・`setup-*`（ツールが入っていてバージョンが合うかを確かめる。ツールは Runner の端末・コンテナのイメージに入れておく。普段使いと違うバージョンが要る時は `~/.upbeater/tools/<名前>/` に置くと、`install.sh` がその bin を Runner の PATH の先頭に足す）・`cache`・`upload-artifact`・`download-artifact`。`distribute` はファイルを Hub に送る（署名・通知は開発順序6）
 - 子プロセス：手順ごとにプロセスグループを作り、ジョブの終わり・時間超過・中断でグループごと止める（TERM → 5 秒 → KILL）。setsid で抜けたものは環境変数の印（`UPBEATER_JOB_MARK`）で探して止める
-- ログ：Runner でも伏せてから（Hub と同じ変形。書き込みの境目で分かれた値も）通番つきの断片にし、ディスクに保持して送る。Hub が連続して受け取った通番までを消す。届かなかったログと終了の報告は次の起動で送る
+- ログ：Runner でも伏せてから（Hub と同じ変形。書き込みの境目で分かれた値も）通番つきの断片にし、ディスクに保持して送る。Hub が連続して受け取った通番までを消す。届かなかったログと終了の報告（手順の状態を含む）は次の起動で送る
+- 手順の状態：Hub が `steps_report: "batch"` を返した時は、手順ごとに送らず、心拍と終了の報告に載せる（返さない古い Hub には従来どおり手順ごとに送る）
 - 心拍：`heartbeat_interval_ms` ごと。`continue: false` なら止める。`stale_job` なら止めて報告しない。Runner の停止（SIGTERM）では報告せず、Hub が心拍の途絶として扱う（`rerun` の指定に従う）
 - 成果物・キャッシュの Hub API：`PUT/GET /v1/runners/jobs/:id/artifacts/:name`（同じ実行の中）・`/cache/:key`（同じリポジトリの中、一度保存したら変えない、フォークからは保存できない）。送る時は SHA-256 を付け、R2 が照合してから保存する。取り出した Runner も照合してから展開する。展開では置き場所の外へ書くもの（`..`・絶対パス・外を指すリンク）を拒否する
 

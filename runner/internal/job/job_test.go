@@ -362,3 +362,66 @@ func TestCompletionKeptWhenHubDown(t *testing.T) {
 		t.Fatal("復旧後に報告されていない")
 	}
 }
+
+// Hub が steps_report: "batch" を返したら、手順ごとに送らず、心拍に実行中の手順、終了の報告に全手順を載せる（Hub の D1 の書き込みを減らす）
+func TestStepsBatchedIntoHeartbeatAndCompletion(t *testing.T) {
+	e := setup(t)
+	e.hub.StepsBatch = true
+	res := e.exec(e.job("job-batch", sh("echo 一"), sh("sleep 0.5; exit 4"), sh("echo 走らない")))
+	if res.Conclusion != "failure" || !res.Reported {
+		t.Fatalf("失敗として報告するべき：%+v", res)
+	}
+	st := e.hub.State("job-batch")
+	if st.StepCalls != 0 {
+		t.Fatalf("手順ごとの報告（/steps）を送っている：%d 回", st.StepCalls)
+	}
+	got := map[int]string{}
+	for _, s := range st.Steps {
+		got[s.Index] = s.Status
+	}
+	if got[0] != "success" || got[1] != "failure" || got[2] != "skipped" || len(st.Steps) != 3 {
+		t.Fatalf("終了の報告の手順の状態が違う：%+v", st.Steps)
+	}
+	if len(st.HeartbeatSteps) == 0 {
+		t.Fatal("心拍に手順の状態が載っていない")
+	}
+	e.noLeftovers()
+}
+
+// batch を返さない Hub（古い Hub）には、従来どおり手順ごとに送る
+func TestStepsPerStepWithOldHub(t *testing.T) {
+	e := setup(t)
+	e.exec(e.job("job-old", sh("echo 一")))
+	if st := e.hub.State("job-old"); st.StepCalls != 2 || len(st.HeartbeatSteps) != 0 {
+		t.Fatalf("古い Hub には手順ごとに送るべき：/steps %d 回・心拍 %d 件", st.StepCalls, len(st.HeartbeatSteps))
+	}
+}
+
+// Hub が止まったまま終わったら、手順の状態も終了の報告と一緒に保持し、次の起動で送る
+func TestCompletionKeepsStepsWhenHubDown(t *testing.T) {
+	e := setup(t)
+	e.hub.StepsBatch = true
+	e.hub.Enqueue(e.job("job-down-steps", sh("echo 終わり")))
+	j, _ := e.client.Claim(context.Background(), nil)
+	e.hub.SetDown(true)
+	res := Run(context.Background(), Options{Client: e.client, Workspaces: e.ws, SpoolDir: e.spool, Version: "test", FinishTimeout: 2 * time.Second}, j)
+	if res.Reported {
+		t.Fatalf("Hub が止まっているので報告できないはず：%+v", res)
+	}
+	e.hub.SetDown(false)
+	recoverAll(t, e)
+	st := e.hub.State("job-down-steps")
+	if st.Conclusion != "success" || len(st.Steps) != 1 || st.Steps[0].Status != "success" {
+		t.Fatalf("復旧後に手順の状態が送られていない：%+v", st)
+	}
+}
+
+// ログの送信に、Hub が前に確かめた通番（acked）を載せる（Hub が R2 の一覧を取らずに確かめられる）
+func TestLogsCarryAcked(t *testing.T) {
+	e := setup(t)
+	e.exec(e.job("job-acked", sh("for i in $(seq 1 3000); do echo 行$i-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done")))
+	st := e.hub.State("job-acked")
+	if len(st.Logs) < 2 || st.Acked == 0 {
+		t.Fatalf("2 回目以降の送信に確かめ済みの通番が載っていない：断片 %d・acked %d", len(st.Logs), st.Acked)
+	}
+}

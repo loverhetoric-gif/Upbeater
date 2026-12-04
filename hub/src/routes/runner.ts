@@ -4,8 +4,8 @@
  * - POST /v1/runners/claim                ラベルに合うジョブを 1 件受け取る（同じジョブを二重に渡さない）
  * - POST /v1/runners/jobs/:id/heartbeat   心拍。取り消し・時間超過なら中断を指示する
  * - POST /v1/runners/jobs/:id/logs        ログの断片（通番つき。重複・順不同を許し、欠けている通番を返す）
- * - POST /v1/runners/jobs/:id/steps       手順ごとの状態
- * - POST /v1/runners/jobs/:id/complete    終了の報告
+ * - POST /v1/runners/jobs/:id/steps       手順ごとの状態（古い Runner だけ。新しい Runner は心拍と終了の報告に載せる）
+ * - POST /v1/runners/jobs/:id/complete    終了の報告（手順の状態を含む）
  * ジョブごとの報告は、受け取った時に渡したジョブトークンが必要（再実行に移った古い実行の報告は受け付けない）。
  */
 import { settleReleases } from "../distribute";
@@ -94,7 +94,7 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const token = randomToken("upb_j_");
   // runs-on のラベルがすべてこの Runner にあるジョブを、古い順に 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）
   const job = await env.DB.prepare(
-    `UPDATE jobs SET status = 'claimed', runner_id = ?, job_token_hash = ?, attempt = attempt + 1, claimed_at = ?, heartbeat_at = ?, cancel_requested = 0, updated_at = ?
+    `UPDATE jobs SET status = 'claimed', runner_id = ?, job_token_hash = ?, attempt = attempt + 1, claimed_at = ?, heartbeat_at = ?, cancel_requested = 0, steps_json = NULL, updated_at = ?
      WHERE id = (
        SELECT j.id FROM jobs j WHERE j.owner_id = ? AND j.status = 'queued' AND (? IS NULL OR j.id = ?)
          AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?)))
@@ -160,6 +160,8 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
     artifacts: spec.artifacts,
     cache: spec.cache ?? null,
     heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
+    // 手順の状態は心拍と終了の報告に載せる（手順ごとに /steps へ送らない。D1 の書き込みを減らす）
+    steps_report: "batch",
   });
 }
 
@@ -168,8 +170,10 @@ export async function handleHeartbeat(req: Request, env: Env, id: string): Promi
   const job = await authJob(req, env, runner, id, true);
   if (job.status !== "claimed") return json({ continue: false, status: job.status, reason: job.reason });
   const now = Date.now();
+  const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
   await env.DB.batch([
-    env.DB.prepare("UPDATE jobs SET heartbeat_at = ?, updated_at = ? WHERE id = ? AND status = 'claimed'").bind(now, now, id),
+    // 実行中の手順の表示：心拍に載った手順の状態を同じ更新で書く（書き込み行は増えない）
+    env.DB.prepare("UPDATE jobs SET heartbeat_at = ?, updated_at = ?, steps_json = COALESCE(?, steps_json) WHERE id = ? AND status = 'claimed'").bind(now, now, stepsJson(b.steps), id),
     touchRunner(env, runner.id, now),
   ]);
   return json({ continue: job.cancel_requested === 0, cancel: job.cancel_requested === 1 });
@@ -196,18 +200,40 @@ async function maskerFor(env: Env, job: JobRow): Promise<Masker> {
   return masker;
 }
 
-async function missingSeqs(env: Env, job: JobRow, upTo: number): Promise<{ contiguous: number; missing: number[] }> {
-  const rows = await env.DB.prepare("SELECT seq FROM log_chunks WHERE job_id = ? AND attempt = ? ORDER BY seq").bind(job.id, job.attempt).all<{ seq: number }>();
-  const have = new Set(rows.results.map((r) => r.seq));
-  const max = Math.max(upTo, ...rows.results.map((r) => r.seq), 0);
+/** ログの断片の R2 のキー。前置き（logPrefix）は "/" で終える（回 1 の一覧に回 10〜19 を混ぜない） */
+export const logPrefix = (ownerId: string, jobId: string, attempt: number) => `logs/${ownerId}/${jobId}/${attempt}/`;
+const logKey = (job: JobRow, seq: number) => `${logPrefix(job.owner_id, job.id, job.attempt)}${String(seq).padStart(8, "0")}`;
+
+/** R2 にある断片の通番（一覧を最後までたどる）。R2 の一覧は Class A の操作なので、必要な時だけ呼ぶ */
+async function storedSeqs(env: Env, ownerId: string, jobId: string, attempt: number): Promise<Map<number, string>> {
+  const prefix = logPrefix(ownerId, jobId, attempt);
+  const out = new Map<number, string>();
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await env.BLOBS.list({ prefix, cursor, limit: 1000 });
+    for (const o of page.objects) {
+      const seq = Number(o.key.slice(prefix.length));
+      if (Number.isInteger(seq) && seq > 0) out.set(seq, o.key);
+    }
+    if (!page.truncated) return out;
+    cursor = page.cursor;
+  }
+}
+
+function gaps(have: (s: number) => boolean, upTo: number, from = 0): { contiguous: number; missing: number[] } {
   const missing: number[] = [];
-  let contiguous = 0;
-  for (let s = 1; s <= max; s++) {
-    if (have.has(s)) {
+  let contiguous = from;
+  for (let s = from + 1; s <= upTo; s++) {
+    if (have(s)) {
       if (missing.length === 0) contiguous = s;
     } else missing.push(s);
   }
   return { contiguous, missing: missing.slice(0, 1000) };
+}
+
+async function missingSeqs(env: Env, job: JobRow, upTo: number): Promise<{ contiguous: number; missing: number[] }> {
+  const have = await storedSeqs(env, job.owner_id, job.id, job.attempt);
+  return gaps((s) => have.has(s), Math.max(upTo, ...have.keys(), 0));
 }
 
 export async function handleLogs(req: Request, env: Env, id: string): Promise<Response> {
@@ -217,42 +243,89 @@ export async function handleLogs(req: Request, env: Env, id: string): Promise<Re
   const b = await readJson(req, 2 * 1024 * 1024);
   if (!Array.isArray(b.chunks)) throw new HttpError(400, "invalid_chunks");
   const masker = await maskerFor(env, job);
-  const now = Date.now();
+  const seqs: number[] = [];
   for (const c of b.chunks as { seq?: unknown; text?: unknown }[]) {
     const seq = int(c.seq, "seq", 1);
     if (typeof c.text !== "string" || c.text.length > MAX_CHUNK) throw new HttpError(400, "invalid_chunk");
-    const key = `logs/${job.owner_id}/${job.id}/${job.attempt}/${String(seq).padStart(8, "0")}`;
-    // 同じ通番の再送は捨てる（冪等）
-    const ins = await env.DB.prepare("INSERT OR IGNORE INTO log_chunks (owner_id, job_id, attempt, seq, r2_key, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(job.owner_id, job.id, job.attempt, seq, key, c.text.length, now)
-      .run();
-    if ((ins.meta.changes ?? 0) === 1) {
-      try {
-        await env.BLOBS.put(key, masker.mask(c.text));
-      } catch (e) {
-        await env.DB.prepare("DELETE FROM log_chunks WHERE job_id = ? AND attempt = ? AND seq = ?").bind(job.id, job.attempt, seq).run();
-        throw e;
-      }
-    }
+    // 台帳は D1 に書かない。キーが通番で決まるので、同じ通番の再送は上書きになる（冪等）
+    await env.BLOBS.put(logKey(job, seq), masker.mask(c.text));
+    seqs.push(seq);
   }
-  const m = await missingSeqs(env, job, typeof b.last_seq === "number" ? b.last_seq : 0);
+  const lastSeq = typeof b.last_seq === "number" ? b.last_seq : 0;
+  // 新しい Runner は確かめ済みの通番（acked）を送る。今回の断片がその続きで途切れていなければ、R2 の一覧を取らずに答える
+  // （断片が無いのに確かめ済みが最後の通番に届いていない時は、届いたが確かめていない断片があるので一覧で確かめる）
+  const acked = b.acked;
+  if (typeof acked === "number" && Number.isInteger(acked) && acked >= 0 && (seqs.length > 0 || acked >= lastSeq)) {
+    const sent = new Set(seqs);
+    // 最後の通番まで途切れずに届いた時だけ。途中までなら、前に届いて確かめていない断片があるかもしれないので一覧で確かめる
+    const m = gaps((s) => sent.has(s), Math.max(lastSeq, ...seqs, acked), acked);
+    if (m.missing.length === 0 && seqs.every((s) => s > acked)) return json({ ok: true, contiguous_through: m.contiguous, missing: [] });
+  }
+  const m = await missingSeqs(env, job, lastSeq);
   return json({ ok: true, contiguous_through: m.contiguous, missing: m.missing });
 }
 
+/** 手順の状態（jobs.steps_json に持つ。手順の番号をキーにした JSON） */
+export interface StepState {
+  idx: number;
+  name: string | null;
+  status: string;
+  exit_code: number | null;
+  started_at: number | null;
+  finished_at: number | null;
+}
+const STEP_STATUS = /^(running|success|failure|skipped|cancelled)$/;
+
+/** 心拍・終了の報告に載った手順の状態を、steps_json の文字列にする。無い・壊れている時は null（書き換えない） */
+export function stepsJson(v: unknown): string | null {
+  if (!Array.isArray(v)) return null;
+  const out: Record<string, StepState> = {};
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.trunc(x) : null);
+  for (const s of v.slice(0, 500) as Record<string, unknown>[]) {
+    if (!s || typeof s !== "object") continue;
+    const idx = num(s.index);
+    if (idx === null || idx < 0 || typeof s.status !== "string" || !STEP_STATUS.test(s.status)) continue;
+    out[String(idx)] = {
+      idx,
+      name: typeof s.name === "string" ? s.name.slice(0, 200) : null,
+      status: s.status,
+      exit_code: num(s.exit_code),
+      started_at: num(s.started_at),
+      finished_at: s.status === "running" ? null : num(s.finished_at),
+    };
+  }
+  return JSON.stringify(out);
+}
+
+/** 手順ごとの報告（古い Runner だけが送る。新しい Runner は心拍と終了の報告に載せる）。steps 表には書かず、jobs の 1 行を更新する */
 export async function handleStep(req: Request, env: Env, id: string): Promise<Response> {
   const runner = await authRunner(req, env);
   const job = await authJob(req, env, runner, id);
   const b = await readJson(req);
   const idx = int(b.index, "index", 0);
-  const status = str(b.status, "status", { max: 20, pattern: /^(running|success|failure|skipped|cancelled)$/ });
+  const status = str(b.status, "status", { max: 20, pattern: STEP_STATUS });
   const now = Date.now();
+  const path = `$."${idx}"`;
   await env.DB.prepare(
-    `INSERT INTO steps (owner_id, job_id, attempt, idx, name, status, exit_code, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (job_id, attempt, idx) DO UPDATE SET status = excluded.status, exit_code = excluded.exit_code, finished_at = excluded.finished_at`,
+    `UPDATE jobs SET steps_json = json_set(COALESCE(steps_json, '{}'), ?1, json_object(
+       'idx', ?2, 'name', COALESCE(?3, json_extract(steps_json, ?1 || '.name')), 'status', ?4, 'exit_code', ?5,
+       'started_at', COALESCE(json_extract(steps_json, ?1 || '.started_at'), ?6), 'finished_at', ?7))
+     WHERE id = ?8 AND status = 'claimed'`,
   )
-    .bind(job.owner_id, job.id, job.attempt, idx, typeof b.name === "string" ? b.name.slice(0, 200) : null, status, typeof b.exit_code === "number" ? b.exit_code : null, now, status === "running" ? null : now)
+    .bind(path, idx, typeof b.name === "string" ? b.name.slice(0, 200) : null, status, typeof b.exit_code === "number" ? b.exit_code : null, now, status === "running" ? null : now, job.id)
     .run();
   return json({ ok: true });
+}
+
+/** ジョブの手順の状態：steps_json が正、無ければ従来の steps 表（2026-12-04 より前のジョブ） */
+export function parseSteps(stepsJsonText: string | null): StepState[] | null {
+  if (!stepsJsonText) return null;
+  try {
+    const o = JSON.parse(stepsJsonText) as Record<string, StepState>;
+    return Object.values(o).sort((a, b) => a.idx - b.idx);
+  } catch {
+    return null;
+  }
 }
 
 export async function handleComplete(req: Request, env: Env, id: string): Promise<Response> {
@@ -266,7 +339,14 @@ export async function handleComplete(req: Request, env: Env, id: string): Promis
     const now = Date.now();
     const status = conclusion === "success" ? "succeeded" : conclusion === "cancelled" ? "cancelled" : "failed";
     await env.DB.batch([
-      env.DB.prepare("UPDATE jobs SET status = ?, reason = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'claimed'").bind(status, reason ?? (job.cancel_requested ? "取り消しました" : null), now, now, id),
+      env.DB.prepare("UPDATE jobs SET status = ?, reason = ?, finished_at = ?, updated_at = ?, steps_json = COALESCE(?, steps_json) WHERE id = ? AND status = 'claimed'").bind(
+        status,
+        reason ?? (job.cancel_requested ? "取り消しました" : null),
+        now,
+        now,
+        stepsJson(b.steps),
+        id,
+      ),
       operationStatement(env, { owner_id: job.owner_id, repo_id: job.repo_id, run_id: job.run_id, job_id: id, kind: "job", stage: "completed", status: status === "failed" ? "failed" : "ok", reason }, now),
     ]);
     await settleReleases(env, id, status === "succeeded", now);
@@ -277,12 +357,16 @@ export async function handleComplete(req: Request, env: Env, id: string): Promis
   return json({ ok: true, status: job.status === "claimed" ? "recorded" : job.status, missing: m.missing });
 }
 
-/** ログを通番の順につなぐ。欠けている所は印を入れる */
+/** ログを通番の順につなぐ。欠けている所は印を入れる。R2 の一覧が正、空なら従来の log_chunks（台帳を D1 に書いていた頃のジョブ） */
 export async function assembleLogs(env: Env, job: JobRow, attempt = job.attempt): Promise<string> {
-  const rows = await env.DB.prepare("SELECT seq, r2_key FROM log_chunks WHERE job_id = ? AND attempt = ? ORDER BY seq").bind(job.id, attempt).all<{ seq: number; r2_key: string }>();
+  const listed = await storedSeqs(env, job.owner_id, job.id, attempt);
+  const rows =
+    listed.size > 0
+      ? [...listed].sort((a, b) => a[0] - b[0]).map(([seq, r2_key]) => ({ seq, r2_key }))
+      : (await env.DB.prepare("SELECT seq, r2_key FROM log_chunks WHERE job_id = ? AND attempt = ? ORDER BY seq").bind(job.id, attempt).all<{ seq: number; r2_key: string }>()).results;
   let out = "";
   let expect = 1;
-  for (const r of rows.results) {
+  for (const r of rows) {
     if (r.seq > expect) out += `\n[ログの欠落：通番 ${expect}〜${r.seq - 1}]\n`;
     out += (await (await env.BLOBS.get(r.r2_key))?.text()) ?? `\n[ログの欠落：通番 ${r.seq}]\n`;
     expect = r.seq + 1;
