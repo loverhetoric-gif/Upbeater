@@ -3,13 +3,14 @@
  * Upbeater は通知サービスを持たない（失敗は GitHub のコミットの状態に出るだけ）ので、利用者の iPhone に届く経路をここで足す。
  *
  * - 規格：LOVE connect HUB 規格書 第4・5・19・20章。受ける側の決まりは WORLD ruler. 設計書 9.3
- * - 実行時の外部ライブラリは入れない。署名は Web Crypto（HMAC-SHA256）だけ。love-connect-hub のパッケージは別のリポジトリ（private・TypeScript のソースのまま）で、
- *   この Hub から取り込む道が無いため、封筒の検査に要る最小の部分（項目名を並べ替えた JSON と署名）をここに自前で書く。規格のバージョンが上がったらこのファイルを差し替える
+ * - 封筒の正規の JSON・署名・署名の確かめは、取り込んだ LOVE connect HUB. の共通部品（hub/src/vendor/love-connect-hub.mjs。.lch/vendor.json）を使う。
+ *   自前の署名は持たない（寄せる前に署名して hub_outbox に残った封筒も、同じ署名のまま届く。test/hub-compat.test.ts）。送り方（outbox・送り直し）は Upbeater の物
  * - 署名鍵は会社ごとに 1 本（env:HUB_KEY_LOVERHETORIC。Worker の秘密情報）。値は書かない・出さない。無い間は何もしない（失敗は GitHub の表示に出るまま）
  * - 送り損ねても失わない：封筒を作って保存し（hub_outbox）、Cron で送る。再送は同じ封筒（番号・時刻・署名）のまま。エンドポイントが DUPLICATE を返したら届いたとみなす
  * - 本文は最小：repo・workflow・run・reason・at。ログの本文は入れない
  */
 import type { Env } from "./env";
+import * as hub from "./vendor/love-connect-hub.mjs";
 
 export const HUB_ID = "upbeater";
 export const COMPANY = "loverhetoric";
@@ -22,45 +23,32 @@ const RETRY_BASE_MS = 5 * 60_000;
 const RETRY_MAX_MS = 60 * 60_000;
 const WATERMARK = "failed_watermark";
 
-const enc = new TextEncoder();
-
-function b64uEncode(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function b64uDecode(text: string): Uint8Array | null {
-  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return null;
+/** 署名鍵の文字（base64url の 32 バイト以上）を HUB. の部品で読む。読めなければ null（鍵が無い間は何もしない） */
+async function signingKey(keyText: string | undefined): Promise<CryptoKey | null> {
+  let raw: Uint8Array;
   try {
-    const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4));
-    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    raw = keyText ? hub.fromBase64Url(keyText.trim()) : new Uint8Array();
   } catch {
     return null;
   }
+  return raw.byteLength >= 32 ? hub.importSigningKey(raw) : null;
 }
 
-/** 項目名を並べ替えた JSON（LOVE connect HUB 規格の canonicalJson と同じ規則） */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    const s = JSON.stringify(value);
-    if (s === undefined) throw new Error("署名できない値が含まれています");
-    return s;
-  }
-  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v === undefined ? null : v)).join(",")}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj)
-    .filter((k) => obj[k] !== undefined)
-    .sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
-}
+/** 項目名を並べ替えた JSON（LOVE connect HUB. の共通部品 canonicalJson そのもの） */
+export const canonicalJson = (value: unknown): string => hub.canonicalJson(value);
 
-/** 署名（HMAC-SHA256。sig を除く封筒全体の正規の JSON）。署名鍵は base64url の 32 バイト以上。読めなければ null */
+/** 署名（HMAC-SHA256。sig を除く封筒全体の正規の JSON。HUB. の共通部品 signEnvelope）。読めない鍵は null */
 export async function signEnvelope(keyText: string | undefined, envelope: Record<string, unknown>): Promise<string | null> {
-  const raw = keyText ? b64uDecode(keyText.trim()) : null;
-  if (!raw || raw.byteLength < 32) return null;
-  const key = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64uEncode(new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(canonicalJson(envelope)))));
+  const key = await signingKey(keyText);
+  if (!key) return null;
+  const { sig: _sig, ...rest } = envelope;
+  return ((await hub.signEnvelope(rest, key)) as { sig: string }).sig;
+}
+
+/** 署名つきの封筒（返事）を確かめる（HUB. の共通部品 verifyEnvelope。比較は一定時間） */
+export async function verifyEnvelopeSig(keyText: string | undefined, envelope: Record<string, unknown>): Promise<boolean> {
+  const key = await signingKey(keyText);
+  return !!key && (await hub.verifyEnvelope(envelope, key));
 }
 
 /** 1 行の文字だけにして長さを切る（改行・制御文字は空白に） */

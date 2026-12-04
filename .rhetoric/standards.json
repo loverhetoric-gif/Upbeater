@@ -4,11 +4,11 @@
     "note": "P34 の文言は直した。未適合：NATURAL TUNE.（第1層 11）と動きを減らす設定（第2層 10）が無い。起動演出（1.6.0）は別作業"
   },
   "commons": {
-    "version": "0.3.8",
-    "note": "mcp.loverhetoric.com/upbeater の認可は Googleでログイン・新規登録の画面まで入っている。未登録の Google を新規登録へ案内する所は未実装。0.3.9 の推移は別作業"
+    "version": "0.3.10",
+    "note": "mcp.loverhetoric.com/upbeater の認可（hub/src/commons.ts）：Googleでログイン → record.account.person.find で本人照合 → api.worldrulers.approval.request（kind permission）で Face ID 承認 → 認可コード。「Googleで新規登録」はアカウントセンターへ return_to 付きで移る。未登録の Google（no_person）は断るだけでなく新規登録へ案内（§14 項 12-2）。照合は接続のたびに台帳を読み、結果を貯めない（項 8-5）。アプリ自身は独自のログインを持たず、紐づけは認証コードだけ（項 12-3 は対象外）。台数規則は PC 常駐アプリの規則で Upbeater は数えない。旧アドレスは移行完了まで残す"
   },
   "lch": {
-    "version": "2.2.0",
-    "note": "取り込みは 2.2.0（key：端末の署名の確認）。record・api・event は自前で封筒を作り送る（commons.ts・hubout.ts）。2.5.4 への取り込みは別作業"
+    "version": "2.5.6",
+    "note": "取り込みは 2.5.6（hub/src/vendor/love-connect-hub.mjs。.lch/vendor.json）。封筒の正規の JSON・署名・返事の署名の確かめは共通部品（canonicalJson・signEnvelope・verifyEnvelope）を使い、自前の署名は持たない。送り方（失敗の知らせの outbox・COMMONS. の依頼の Service binding）は Upbeater の物。端末の公開鍵は verifyDeviceSignature・pairingMessage"
   }
 }

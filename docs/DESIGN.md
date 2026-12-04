@@ -115,7 +115,9 @@ jobs:
 
 - 本体（loverhetoric-gif/love-connect-hub の `src/`）を `tools/build-love-connect-hub.sh` で 1 つの `.mjs` にまとめ、`hub/src/vendor/love-connect-hub.mjs` に置く（自動生成・手で編集しない。1 行目にバージョンとコミット）。外部ライブラリは無く、標準機能（Web Crypto）だけなので Workers で動く。N.S Connection と同じ方式
 - 取り込み方は `.lch/vendor.json`（`file`・`build`・`test`）。Rhetoric Studio のバージョン上げ（`lch-rollout`）が、本体の更新のたびにビルドし直して PR を作る（マージ・公開は人が行う）。Upbeater 自身には、本体を調べる定期処理は置かない
-- 使っているモジュール：`verifyDeviceSignature`・`pairingMessage`（端末の公開鍵）。そのほかは取り込むだけ（Hub は封筒・レーンを使わない）
+- 取り込みのバージョン：2.5.6（2026-12-05。2.2.0 から上げた）
+- 使っているモジュール：`verifyDeviceSignature`・`pairingMessage`（端末の公開鍵）、`canonicalJson`・`importSigningKey`・`signEnvelope`・`verifyEnvelope`・`fromBase64Url`（封筒の正規の JSON・署名・返事の署名の確かめ。`hubout.ts` の `signEnvelope`・`verifyEnvelopeSig` が包む）。**封筒の署名を自前で書かない**。送り方（失敗の知らせの outbox と送り直し・COMMONS. の依頼の Service binding・ログ）は Upbeater の物として残す
+- 寄せる前（自前の実装）に署名して `hub_outbox` に残った封筒は、同じ文面のまま送り直す。共通部品の署名が自前の署名と 1 文字も違わないことを、固定の鍵と封筒で確かめる（`hub/test/hub-compat.test.ts`）
 
 ## 接続口：MCP コネクタ
 
@@ -138,7 +140,11 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 
 - **新アドレス**：`https://mcp.loverhetoric.com/upbeater`。ホストは全アプリで 1 つ（WORLD ruler. の中継が持つ）で、アプリはパスで分ける。中継が `/upbeater` 以下をこの Hub へ渡し、パスの頭（`/upbeater`）を外し、ホスト名は `mcp.loverhetoric.com` のまま渡す（`/upbeater` → `/mcp`、`/.well-known/oauth-*/upbeater` → `/.well-known/oauth-*`）。このため、ホスト名が `mcp.loverhetoric.com` の要求だけが新アドレスの要求（`hub/src/mount.ts`）。**旧アドレス（`upbeater.loverhetoric.com`）はそのまま動かし、消さない**（移行が終わるまで）。検査・マージ・配布・Runner・Webhook は旧アドレスのまま、何も変えない。
 - 新アドレスで返す外向きの URL（資源・発行元・各エンドポイント・401 の案内・転送先・画面のリンクと送信先）は、頭に `/upbeater` を付ける。Cookie は `__Secure-` 始まり・Path は `/upbeater/oauth`（mcp.loverhetoric.com は全アプリで共有のため、Path=/ は使わない）。ツールの答えに出す URL（入力ページ・接続コードの Hub の URL）は `HUB_URL`（旧アドレス）を使う。
-- **認可の流れ（新アドレスだけ）**：Google ログイン → 本人照合（`record.account.person.find`。持ち主の人 `UPBEATER_OWNER_PERSON` と一致した時だけ通す）→ COMMONS. で Face ID の承認（`api.worldrulers.approval.request`／`.state`、kind は permission）→ 認可コード → claude.ai へ戻る。認可画面は「Rhetoric アカウント」の見出しに「Googleでログイン」「Googleで新規登録」。新規登録はアカウントセンター（`ACCOUNT_CENTER_URL`）へ移り、`return_to` で認可画面へ戻る。認証・トークンの保持は COMMONS. に一本化する（Upbeater が持つのは OAuth のトークン〈今までどおり〉と、ログインの途中経過・承認待ちの 5 分だけ）。
+- **認可の流れ（新アドレスだけ）**：Google ログイン → 本人照合（`record.account.person.find`。持ち主の人 `UPBEATER_OWNER_PERSON` と一致した時だけ通す）→ COMMONS. で Face ID の承認（`api.worldrulers.approval.request`／`.state`、kind は permission）→ 認可コード → claude.ai へ戻る。認可画面は「Rhetoric アカウント」の見出しに「Googleでログイン」「Googleで新規登録」。新規登録はアカウントセンター（`ACCOUNT_CENTER_URL`）へ移り、`return_to` で認可画面へ戻る。
+- **未登録の Google の案内**（COMMONS.md §14 項 12-2・Commons. 0.3.9）：本人照合の返事が `no_person`（台帳に無い Google）の時は、断るだけでなく「Googleで新規登録」のボタンでアカウントセンターの新規登録へ案内する。`return_to` は、保存した認可の問いから作り直したこの接続の認可画面（`https://mcp.loverhetoric.com/upbeater/oauth/authorize?…`。保存していない `code_challenge_method` は `S256` を足す）。登録済みだが持ち主と違う人（`ok` で人の ID が違う）には案内しない（新規登録しても通らないため）。`ACCOUNT_CENTER_URL` が無い時はボタンを出さない。人は作らない。
+- **照合の結果を貯めない**（COMMONS.md §14 項 8-5・Commons. 0.3.10）：本人照合は接続（Google ログイン）のたびに台帳（`person.find`）を読み、結果を保存しない。アカウントセンターで外した Google は、外した後の接続から通らない。発行済みの OAuth のトークン（アプリ向けの接続）は人ごとの接続で、Google を外しても止まらない（止めるのは接続の解除。項 8-5 の決まりどおり）。
+- **アプリ自身のログイン**（項 12-3）：Upbeater のアプリ（iPhone・Mac）は独自のログインを持たない。Hub との紐づけは MCP で発行する認証コード（`create_console_code`・`create_device_code`。項 4 の「認証コードの入力」）だけ。
+- 認証・トークンの保持は COMMONS. に一本化する（Upbeater が持つのは OAuth のトークン〈今までどおり〉と、ログインの途中経過・承認待ちの 5 分だけ）。
 - **照合の記録**：本人照合の答えは Worker のログに `{"ev":"commons-person-find","code","matched"}` の 1 行で残す（WORLD ruler. の `pc-person-find` と同じ形）。登録済みだが持ち主と違う時だけ、台帳の人の ID（秘密ではない）を `found` に添える。Google の SHA-256・sub・メールは出さない。持ち主が断られた時に、未登録（`no_person`）か `UPBEATER_OWNER_PERSON` の食い違いかを `wrangler tail` で見分けるため。
 - **中継あての依頼は Service binding で送る**：新アドレスの要求は、WORLD ruler. の中継（`world-rulers-relay`）から Service binding（`UPBEATER`）で届く。その途中で中継自身の独自ドメイン（`world-rulers.loverhetoric.com`）へ fetch し直すと、Cloudflare に自分あての呼び出しとみなされて 522 になる（2026-12-04 にログで確認）。このため、新アドレスの認可の承認の依頼・状態の問い合わせは、Upbeater から中継への Service binding（`WORLDRULERS_RELAY`）で送る。binding が無い時は `HUB_WORLDRULERS_URL` へ普通に送る。失敗の知らせ（`hubout.ts`・定期処理から送る）は中継を経ない要求なので、今までどおり fetch のまま。
 - **ほかのハブへの依頼の失敗の記録**：照合・承認の依頼・状態の問い合わせが失敗した時は `{"ev":"commons-hub-call-failed","f","why","status","code","field"}` の 1 行を残す（`why` は reply・fetch・no-key など。返事の符号と項目名だけで、封筒の本文・署名・鍵は出さない）。「承認を依頼できませんでした」の理由を `wrangler tail` で見分けるため（WORLD ruler. の中継は別の Cloudflare アカウントにあり、Upbeater の側からはそのログを読めない）。

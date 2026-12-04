@@ -101,10 +101,12 @@ ${p.signup ? `<a class="btn" href="${esc(p.signup)}">Googleで新規登録</a>` 
 }
 
 /** 新アドレスの途中・終わりの画面（待ち・断り） */
-export function statusPage(status: number, title: string, detail: string, headers: HeadersInit = {}, opts: { refreshTo?: string; busy?: boolean } = {}): Response {
+/** link：次に進む先のボタン（未登録の Google をアカウントセンターの新規登録へ案内する時など。COMMONS.md §14 項 12-2） */
+export function statusPage(status: number, title: string, detail: string, headers: HeadersInit = {}, opts: { refreshTo?: string; busy?: boolean; link?: { href: string; label: string } } = {}): Response {
   const head = opts.refreshTo ? `<meta http-equiv="refresh" content="2;url=${esc(opts.refreshTo)}">\n` : "";
+  const link = opts.link ? `<a class="btn" href="${esc(opts.link.href)}">${esc(opts.link.label)}</a>` : "";
   return htmlResponse(
-    layout(title, `${opts.busy ? '<div class="spin" aria-hidden="true"></div>' : ""}<h1${status >= 400 ? ' class="error"' : ""}>${esc(title)}</h1><p>${esc(detail)}</p>`, head),
+    layout(title, `${opts.busy ? '<div class="spin" aria-hidden="true"></div>' : ""}<h1${status >= 400 ? ' class="error"' : ""}>${esc(title)}</h1><p>${esc(detail)}</p>${link}`, head),
     status,
     headers,
   );

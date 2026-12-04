@@ -1,4 +1,4 @@
-// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.2.0（5654bd6）の src/。
+// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.5.6（aab7d74）の src/。
 // love-connect-hub/src/lanes.ts
 var SPEC_VERSION = 2;
 var SPEC_VERSIONS = [1, 2];
@@ -8,7 +8,7 @@ function versionFor(tk) {
 }
 var KiB = 1024;
 var LANES = Object.freeze({
-  // 鍵：値は運ばない。置き場所の参照だけを運ぶ
+  // キー：値は運ばない。置き場所の参照だけを運ぶ
   key: Object.freeze({
     delivery: "once",
     priority: 0,
@@ -28,7 +28,7 @@ var LANES = Object.freeze({
     required: ["sq"],
     minClass: 0
   }),
-  // 同期：元の版（bv）を添え、ぶつかったら土台がまとめる
+  // 同期：元のバージョン（bv）を添え、ぶつかったらサーバーがまとめる
   sync: Object.freeze({
     delivery: "bidirectional",
     priority: 2,
@@ -58,7 +58,7 @@ var LANES = Object.freeze({
     required: [],
     minClass: 1
   }),
-  // レコード：表のデータを 1 件ずつ。更新には元の版（bv）を添える
+  // レコード：表のデータを 1 件ずつ。更新には元のバージョン（bv）を添える
   record: Object.freeze({
     delivery: "once",
     priority: 5,
@@ -142,15 +142,15 @@ function bodyBytes(b) {
 }
 function checkEnvelope(input, opts = {}) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    return fail("NOT_OBJECT", "", "\u5C01\u7B52\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+    return fail("NOT_OBJECT", "", "\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
   }
   const o = input;
   for (const k of Object.keys(o)) {
     if (!FIELDS.has(k)) return fail("UNKNOWN_FIELD", k, `\u898F\u683C\u306B\u7121\u3044\u9805\u76EE\u3067\u3059\uFF1A${k}`);
   }
-  if (typeof o.v !== "number" || !SPEC_VERSIONS.includes(o.v)) return fail("BAD_VERSION", "v", "\u5BFE\u5FDC\u3057\u3066\u3044\u306A\u3044\u898F\u683C\u7248\u3067\u3059");
+  if (typeof o.v !== "number" || !SPEC_VERSIONS.includes(o.v)) return fail("BAD_VERSION", "v", "\u5BFE\u5FDC\u3057\u3066\u3044\u306A\u3044\u898F\u683C\u30D0\u30FC\u30B8\u30E7\u30F3\u3067\u3059");
   if (o.tk !== void 0) {
-    if (o.v < 2) return fail("UNKNOWN_FIELD", "tk", "\u4F5C\u696D ID\uFF08tk\uFF09\u306F\u7B2C2\u7248\u306E\u5C01\u7B52\u3060\u3051\u306B\u4ED8\u3051\u3089\u308C\u307E\u3059");
+    if (o.v < 2) return fail("UNKNOWN_FIELD", "tk", "\u4F5C\u696D ID\uFF08tk\uFF09\u306F\u30D0\u30FC\u30B8\u30E7\u30F3 2 \u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u3060\u3051\u306B\u4ED8\u3051\u3089\u308C\u307E\u3059");
     if (typeof o.tk !== "string" || !TASK_ID_RE.test(o.tk)) return fail("BAD_FIELD", "tk", "\u4F5C\u696D ID \u306F w- \u3068\u82F1\u6570\u5B57 8 \u6587\u5B57\u3067\u3059\uFF08\u4F8B w-a1B2c3D4\uFF09");
   }
   if (!isLane(o.l)) return fail("BAD_LANE", "l", "\u898F\u683C\u306B\u7121\u3044\u30EC\u30FC\u30F3\u3067\u3059");
@@ -171,7 +171,7 @@ function checkEnvelope(input, opts = {}) {
   if (o.ap !== void 0 && typeof o.ap !== "boolean") return fail("BAD_FIELD", "ap", "\u627F\u8A8D\u306E\u6307\u5B9A\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   if (o.ret !== void 0 && !isUint(o.ret, RETENTION_MAX_SEC)) return fail("BAD_FIELD", "ret", "\u4FDD\u5B58\u671F\u9593\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   if (o.sq !== void 0 && !isUint(o.sq)) return fail("BAD_FIELD", "sq", "\u9806\u756A\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
-  if (o.bv !== void 0 && !isUint(o.bv)) return fail("BAD_FIELD", "bv", "\u5143\u306E\u7248\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+  if (o.bv !== void 0 && !isUint(o.bv)) return fail("BAD_FIELD", "bv", "\u5143\u306E\u30D0\u30FC\u30B8\u30E7\u30F3\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   if (o.ref !== void 0 && (typeof o.ref !== "string" || !REF_RE.test(o.ref))) return fail("BAD_FIELD", "ref", "\u7F6E\u304D\u5834\u6240\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   if (o.len !== void 0 && !isUint(o.len)) return fail("BAD_FIELD", "len", "\u5927\u304D\u3055\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   if (o.h !== void 0 && (typeof o.h !== "string" || !HASH_RE.test(o.h))) return fail("BAD_FIELD", "h", "\u30CF\u30C3\u30B7\u30E5\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
@@ -182,7 +182,7 @@ function checkEnvelope(input, opts = {}) {
   }
   const c = o.c;
   if (c < lane.minClass) return fail("CLASS_TOO_LOW", "c", "\u3053\u306E\u30EC\u30FC\u30F3\u306E\u6A5F\u5BC6\u5EA6\u306E\u4E0B\u9650\u3092\u4E0B\u56DE\u3063\u3066\u3044\u307E\u3059");
-  if (o.l === "key" && o.ret !== void 0 && o.ret !== 0) return fail("BAD_FIELD", "ret", "\u9375\u30EC\u30FC\u30F3\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093");
+  if (o.l === "key" && o.ret !== void 0 && o.ret !== 0) return fail("BAD_FIELD", "ret", "key \u30EC\u30FC\u30F3\u306F\u4FDD\u5B58\u3067\u304D\u307E\u305B\u3093");
   if (c >= 2 && o.sig === void 0) return fail("SIGNATURE_REQUIRED", "sig", "\u6A5F\u5BC6\u4EE5\u4E0A\u306F\u7F72\u540D\u304C\u5FC5\u9808\u3067\u3059");
   const hasBody = o.b !== void 0;
   const headerBytes = encoder.encode(JSON.stringify(o, (k, val) => k === "b" ? void 0 : val)).byteLength;
@@ -252,7 +252,7 @@ function signingBytes(env) {
   return encoder2.encode(canonicalJson(rest));
 }
 function importSigningKey(raw) {
-  if (raw.byteLength < 32) throw new Error("\u7F72\u540D\u7528\u306E\u9375\u306F 32 \u30D0\u30A4\u30C8\u4EE5\u4E0A\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
+  if (raw.byteLength < 32) throw new Error("\u7F72\u540D\u7528\u306E\u30AD\u30FC\u306F 32 \u30D0\u30A4\u30C8\u4EE5\u4E0A\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
   return subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
 async function signEnvelope(env, key) {
@@ -282,7 +282,7 @@ async function matchesBody(env, data) {
   return await sha256Hex(data) === env.h;
 }
 function importSealKey(raw) {
-  if (raw.byteLength !== 32) throw new Error("\u6697\u53F7\u5316\u7528\u306E\u9375\u306F 32 \u30D0\u30A4\u30C8\u3067\u3059");
+  if (raw.byteLength !== 32) throw new Error("\u6697\u53F7\u5316\u7528\u306E\u30AD\u30FC\u306F 32 \u30D0\u30A4\u30C8\u3067\u3059");
   return subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 function aadOf(env) {
@@ -382,7 +382,7 @@ function createSender(opts) {
       }
       if (input.b !== void 0) {
         if (c === 3) {
-          if (!opts.sealKey) throw new SendError("NO_SEAL_KEY", "e", "\u6975\u79D8\u306E\u672C\u6587\u3092\u9001\u308B\u306B\u306F\u6697\u53F7\u5316\u7528\u306E\u9375\u304C\u5FC5\u8981\u3067\u3059");
+          if (!opts.sealKey) throw new SendError("NO_SEAL_KEY", "e", "\u6975\u79D8\u306E\u672C\u6587\u3092\u9001\u308B\u306B\u306F\u6697\u53F7\u5316\u7528\u306E\u30AD\u30FC\u304C\u5FC5\u8981\u3067\u3059");
           env.e = "A256GCM";
           env.b = await sealBody(env, JSON.stringify(input.b), opts.sealKey);
         } else {
@@ -390,7 +390,7 @@ function createSender(opts) {
         }
       }
       if (opts.signingKey) env = await signEnvelope(env, opts.signingKey);
-      else if (c >= 2) throw new SendError("NO_SIGNING_KEY", "sig", "\u6A5F\u5BC6\u4EE5\u4E0A\u3092\u9001\u308B\u306B\u306F\u7F72\u540D\u7528\u306E\u9375\u304C\u5FC5\u8981\u3067\u3059");
+      else if (c >= 2) throw new SendError("NO_SIGNING_KEY", "sig", "\u6A5F\u5BC6\u4EE5\u4E0A\u3092\u9001\u308B\u306B\u306F\u7F72\u540D\u7528\u306E\u30AD\u30FC\u304C\u5FC5\u8981\u3067\u3059");
       const r = checkEnvelope(env);
       if (!r.ok) throw new SendError(r.code, r.field, r.message);
       return env;
@@ -426,10 +426,13 @@ function createReceiver(opts) {
       const now = opts.now();
       if (env.at > now + skew) return no("FUTURE_TIME", "at", "\u6642\u523B\u304C\u672A\u6765\u306B\u306A\u3063\u3066\u3044\u307E\u3059");
       if (isExpired(env, now)) return no("EXPIRED", "dl", "\u7DE0\u3081\u5207\u308A\u3092\u904E\u304E\u3066\u3044\u307E\u3059");
+      if (env.sig === void 0 && opts.requireSignature === true) {
+        return no("SIGNATURE_REQUIRED", "sig", "\u3053\u306E\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306F\u7F72\u540D\u304C\u5FC5\u9808\u3067\u3059");
+      }
       if (env.sig !== void 0) {
         const got = await opts.signingKey(env.co);
         const keys = got === void 0 ? [] : Array.isArray(got) ? got : [got];
-        if (keys.length === 0) return no("NO_KEY", "sig", "\u3053\u306E\u4F1A\u793E\u306E\u7F72\u540D\u7528\u306E\u9375\u304C\u3042\u308A\u307E\u305B\u3093");
+        if (keys.length === 0) return no("NO_KEY", "sig", "\u3053\u306E\u4F1A\u793E\u306E\u7F72\u540D\u7528\u306E\u30AD\u30FC\u304C\u3042\u308A\u307E\u305B\u3093");
         let valid = false;
         for (const key of keys) {
           if (await verifyEnvelope(env, key)) {
@@ -439,7 +442,7 @@ function createReceiver(opts) {
         }
         if (!valid) return no("BAD_SIGNATURE", "sig", "\u7F72\u540D\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093");
       }
-      if (!await dedupe.first(env.co, env.id, now)) return no("DUPLICATE", "id", "\u540C\u3058\u756A\u53F7\u306E\u5C01\u7B52\u3092\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
+      if (!await dedupe.first(env.co, env.id, now)) return no("DUPLICATE", "id", "\u540C\u3058\u756A\u53F7\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u3092\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
       return { ok: true, env };
     }
   };
@@ -447,7 +450,7 @@ function createReceiver(opts) {
 async function readBody(env, sealKey) {
   if (env.e === void 0) return env.b;
   const keys = sealKey === void 0 ? [] : Array.isArray(sealKey) ? sealKey : [sealKey];
-  if (keys.length === 0) throw new Error("\u6697\u53F7\u5316\u7528\u306E\u9375\u304C\u3042\u308A\u307E\u305B\u3093");
+  if (keys.length === 0) throw new Error("\u6697\u53F7\u5316\u7528\u306E\u30AD\u30FC\u304C\u3042\u308A\u307E\u305B\u3093");
   let last;
   for (const key of keys) {
     try {
@@ -524,12 +527,12 @@ function createBatchAssembler(opts = {}) {
       const m = PART_RE.exec(env.id);
       if (!m) return err("BAD_ID", "\u4E00\u62EC\u306E\u756A\u53F7\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
       if (batchId === void 0) batchId = m[1];
-      else if (batchId !== m[1]) return err("OTHER_BATCH", "\u5225\u306E\u4E00\u62EC\u306E\u5C01\u7B52\u3067\u3059");
+      else if (batchId !== m[1]) return err("OTHER_BATCH", "\u5225\u306E\u4E00\u62EC\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u3067\u3059");
       if (m[2] === "end") {
         const b = env.b;
-        if (end) return err("DUPLICATE_END", "\u7D42\u308F\u308A\u306E\u5C01\u7B52\u304C\u4E8C\u5EA6\u5C4A\u304D\u307E\u3057\u305F");
+        if (end) return err("DUPLICATE_END", "\u7D42\u308F\u308A\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u304C\u4E8C\u5EA6\u5C4A\u304D\u307E\u3057\u305F");
         if (!b || !Number.isInteger(b.parts) || !Number.isInteger(b.rows) || typeof env.h !== "string") {
-          return err("BAD_END", "\u7D42\u308F\u308A\u306E\u5C01\u7B52\u306B\u306F parts\u30FBrows\u30FBh \u304C\u5FC5\u8981\u3067\u3059");
+          return err("BAD_END", "\u7D42\u308F\u308A\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u306B\u306F parts\u30FBrows\u30FBh \u304C\u5FC5\u8981\u3067\u3059");
         }
         const p = b.parts;
         const r = b.rows;
@@ -788,16 +791,16 @@ function createAiAssembler(opts = {}) {
   return {
     add(env) {
       if (finished) return err("FINISHED", "\u3053\u306E\u5FDC\u7B54\u306F\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
-      if (env.l !== "ai") return err("BAD_LANE", "AI \u30EC\u30FC\u30F3\u306E\u5C01\u7B52\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+      if (env.l !== "ai") return err("BAD_LANE", "AI \u30EC\u30FC\u30F3\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
       const p = parseSeqId(env.id);
       if (!p) return err("BAD_ID", "\u65AD\u7247\u306E\u756A\u53F7\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
       if (group === void 0) group = p.group;
       else if (group !== p.group) return err("OTHER_GROUP", "\u5225\u306E\u5FDC\u7B54\u306E\u65AD\u7247\u3067\u3059");
       const b = env.b;
       if (p.sq === "end") {
-        if (total !== void 0) return err("DUPLICATE_END", "\u7D42\u308F\u308A\u306E\u5C01\u7B52\u304C\u4E8C\u5EA6\u5C4A\u304D\u307E\u3057\u305F");
+        if (total !== void 0) return err("DUPLICATE_END", "\u7D42\u308F\u308A\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u304C\u4E8C\u5EA6\u5C4A\u304D\u307E\u3057\u305F");
         if (!b || !Number.isInteger(b.n) || b.n < 0 || b.n > maxParts) {
-          return err("BAD_END", "\u7D42\u308F\u308A\u306E\u5C01\u7B52\u306B\u306F\u65AD\u7247\u306E\u6570\uFF08n\uFF09\u304C\u5FC5\u8981\u3067\u3059");
+          return err("BAD_END", "\u7D42\u308F\u308A\u306E\u30A8\u30F3\u30D9\u30ED\u30FC\u30D7\u306B\u306F\u65AD\u7247\u306E\u6570\uFF08n\uFF09\u304C\u5FC5\u8981\u3067\u3059");
         }
         const n2 = b.n;
         if (next > n2 || [...pending.keys()].some((k) => k >= n2)) return err("BAD_PART", "\u65AD\u7247\u306E\u6570\u304C\u5408\u3044\u307E\u305B\u3093");
@@ -898,7 +901,7 @@ function createHttpHandler(opts) {
   const path = opts.path ?? HTTP_PATH;
   return async (req) => {
     const url = new URL(req.url);
-    if (url.pathname !== path) return reject("NOT_FOUND", "", "\u5165\u53E3\u304C\u9055\u3044\u307E\u3059");
+    if (url.pathname !== path) return reject("NOT_FOUND", "", "\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u304C\u9055\u3044\u307E\u3059");
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, allow: "POST" } });
     const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") return reject("CONTENT_TYPE", "", "application/json \u3067\u9001\u3063\u3066\u304F\u3060\u3055\u3044");
@@ -1042,7 +1045,7 @@ async function importPublic(jwk, alg) {
   }
 }
 function createTokenVerifier(opts) {
-  if (!opts.jwks && !opts.hsKey) throw new Error("\u516C\u958B\u9375\u306E\u4E00\u89A7\uFF08jwks\uFF09\u304B\u5171\u901A\u9375\uFF08hsKey\uFF09\u306E\u3069\u3061\u3089\u304B\u304C\u5FC5\u8981\u3067\u3059");
+  if (!opts.jwks && !opts.hsKey) throw new Error("\u516C\u958B\u30AD\u30FC\u306E\u4E00\u89A7\uFF08jwks\uFF09\u304B\u5171\u901A\u30AD\u30FC\uFF08hsKey\uFF09\u306E\u3069\u3061\u3089\u304B\u304C\u5FC5\u8981\u3067\u3059");
   if (!opts.issuer || !opts.audience) throw new Error("\u767A\u884C\u5143\uFF08issuer\uFF09\u3068\u5B9B\u5148\uFF08audience\uFF09\u306F\u5FC5\u9808\u3067\u3059");
   const skew = opts.skewSec ?? 30;
   const maxLife = opts.maxLifetimeSec ?? 3600;
@@ -1107,9 +1110,9 @@ function createTokenVerifier(opts) {
       } else {
         if (!opts.jwks) return bad("\u53D7\u3051\u4ED8\u3051\u306A\u3044\u7F72\u540D\u65B9\u5F0F\u3067\u3059");
         const kid = header.kid;
-        if (typeof kid !== "string" || kid === "" || kid.length > 256) return bad("\u9375\u306E\u756A\u53F7\uFF08kid\uFF09\u304C\u3042\u308A\u307E\u305B\u3093");
+        if (typeof kid !== "string" || kid === "" || kid.length > 256) return bad("\u30AD\u30FC\u306E\u756A\u53F7\uFF08kid\uFF09\u304C\u3042\u308A\u307E\u305B\u3093");
         const key = await publicKey(alg, kid);
-        if (!key) return bad("\u77E5\u3089\u306A\u3044\u9375\u3067\u7F72\u540D\u3055\u308C\u3066\u3044\u307E\u3059");
+        if (!key) return bad("\u77E5\u3089\u306A\u3044\u30AD\u30FC\u3067\u7F72\u540D\u3055\u308C\u3066\u3044\u307E\u3059");
         valid = alg === "ES256" ? sig.byteLength === 64 && await subtle2.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, data) : await subtle2.verify("RSASSA-PKCS1-v1_5", key, sig, data);
       }
       if (!valid) return bad("\u7F72\u540D\u304C\u4E00\u81F4\u3057\u307E\u305B\u3093");
@@ -1134,6 +1137,571 @@ function createTokenVerifier(opts) {
   };
 }
 
+// love-connect-hub/src/oauth-jwt.ts
+var enc = new TextEncoder();
+var dec = new TextDecoder();
+var KID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+var B64U_43 = /^[A-Za-z0-9_-]{43}$/;
+var MAX_PREVIOUS_KEYS = 4;
+var TOKEN_MAX = 8192;
+function toPublic(j) {
+  if (j.kty !== "EC" || j.crv !== "P-256" || typeof j.x !== "string" || typeof j.y !== "string") return null;
+  if (!B64U_43.test(j.x) || !B64U_43.test(j.y)) return null;
+  if (typeof j.kid !== "string" || !KID_RE.test(j.kid)) return null;
+  return { kty: "EC", crv: "P-256", x: j.x, y: j.y, kid: j.kid, alg: "ES256", use: "sig" };
+}
+async function loadSigningKey(json3) {
+  if (!json3) return null;
+  try {
+    const j = JSON.parse(json3);
+    const pub = toPublic(j);
+    if (!pub || typeof j.d !== "string" || !B64U_43.test(j.d)) return null;
+    const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: pub.x, y: pub.y, d: j.d }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    return { kid: pub.kid, key, publicJwk: pub };
+  } catch {
+    return null;
+  }
+}
+function parsePreviousJwks(json3) {
+  if (!json3) return [];
+  try {
+    const a = JSON.parse(json3);
+    if (!Array.isArray(a) || a.length > MAX_PREVIOUS_KEYS) return null;
+    const out = [];
+    for (const it of a) {
+      const p = it && typeof it === "object" ? toPublic(it) : null;
+      if (!p || out.some((o) => o.kid === p.kid)) return null;
+      out.push(p);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+function buildJwks(sk, previous) {
+  const keys = [sk.publicJwk, ...previous];
+  if (new Set(keys.map((k) => k.kid)).size !== keys.length) return null;
+  return { keys };
+}
+async function signJwt(sk, claims) {
+  const head = toBase64Url(enc.encode(JSON.stringify({ alg: "ES256", typ: "at+jwt", kid: sk.kid })));
+  const body = toBase64Url(enc.encode(JSON.stringify(claims)));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, sk.key, enc.encode(`${head}.${body}`)));
+  return `${head}.${body}.${toBase64Url(sig)}`;
+}
+function parseSegment(t) {
+  try {
+    const v = JSON.parse(dec.decode(fromBase64Url(t)));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+async function verifyOwnJwt(token, keys) {
+  if (token.length > TOKEN_MAX) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [h, p, s2] = parts;
+  const head = parseSegment(h);
+  let sig;
+  try {
+    sig = fromBase64Url(s2);
+  } catch {
+    return null;
+  }
+  if (!head || head.alg !== "ES256" || typeof head.kid !== "string" || sig.byteLength !== 64) return null;
+  const jwk = keys.find((k) => k.kid === head.kid);
+  if (!jwk) return null;
+  const pub = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, sig, enc.encode(`${h}.${p}`));
+  return ok ? parseSegment(p) : null;
+}
+async function generateSigningJwk(kid) {
+  if (!KID_RE.test(kid)) throw new Error("kid \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const j = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const privateJwk = { kty: "EC", crv: "P-256", x: j.x, y: j.y, d: j.d, kid };
+  const publicJwk = toPublic(privateJwk);
+  return { privateJwk, publicJwk };
+}
+
+// love-connect-hub/src/oauth.ts
+var CLIENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+var APP_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+var CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
+var VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+var OPAQUE_RE = /^[A-Za-z0-9_-]{43}$/;
+var STATE_MAX = 512;
+var BODY_MAX = 4096;
+var MAX_CLIENTS = 50;
+var MAX_REDIRECT_URIS = 10;
+var DEFAULT_ACCESS_TTL = 3600;
+var DEFAULT_REFRESH_TTL = 2592e3;
+var DEFAULT_CODE_TTL = 60;
+var ACCESS_TTL_MAX = 3600;
+var ACCESS_TTL_MIN = 60;
+var REFRESH_TTL_MIN = 60;
+var REFRESH_TTL_MAX = 3456e4;
+var CODE_TTL_MIN = 10;
+var CODE_TTL_MAX = 600;
+async function pkceChallenge(verifier) {
+  return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+}
+function isCodeChallenge(v) {
+  return typeof v === "string" && CHALLENGE_RE.test(v);
+}
+function isCodeVerifier(v) {
+  return typeof v === "string" && VERIFIER_RE.test(v);
+}
+var FORBIDDEN_SCHEMES = ["javascript", "data", "file", "blob", "vbscript", "about"];
+function validRedirectUri(v) {
+  if (typeof v !== "string" || v.length < 1 || v.length > 512 || v.includes("#")) return false;
+  try {
+    const u = new URL(v);
+    if (u.protocol === "https:") return u.username === "" && u.password === "";
+    const scheme = u.protocol.slice(0, -1);
+    return /^[a-z][a-z0-9+.-]*$/.test(scheme) && scheme.includes(".") && !FORBIDDEN_SCHEMES.includes(scheme);
+  } catch {
+    return false;
+  }
+}
+function parseClients(json3) {
+  if (!json3) return null;
+  try {
+    return checkClients(JSON.parse(json3));
+  } catch {
+    return null;
+  }
+}
+function checkClients(a) {
+  if (!Array.isArray(a) || a.length === 0 || a.length > MAX_CLIENTS) return null;
+  const out = [];
+  for (const it of a) {
+    const uris = it?.redirect_uris;
+    if (typeof it?.client_id !== "string" || !CLIENT_ID_RE.test(it.client_id)) return null;
+    if (typeof it.app !== "string" || !APP_ID_RE.test(it.app)) return null;
+    if (typeof it.aud !== "string" || it.aud.length < 1 || it.aud.length > 200) return null;
+    if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS || !uris.every(validRedirectUri)) return null;
+    if (out.some((c) => c.id === it.client_id)) return null;
+    out.push({ id: it.client_id, app: it.app, aud: it.aud, redirectUris: [...uris] });
+  }
+  return out;
+}
+function parseTtl(v, def, min, max) {
+  if (v === void 0 || v === "") return def;
+  const n2 = typeof v === "number" ? v : /^[0-9]{1,9}$/.test(v.trim()) ? Number(v.trim()) : Number.NaN;
+  return Number.isInteger(n2) && n2 >= min && n2 <= max ? n2 : null;
+}
+var AppTokenConfigError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "AppTokenConfigError";
+  }
+};
+var APP_TOKEN_PATHS = {
+  authorize: "/app/authorize",
+  token: "/app/token",
+  revoke: "/app/revoke",
+  jwks: "/.well-known/jwks.json",
+  metadata: "/.well-known/oauth-authorization-server"
+};
+function createAppTokenServer(opts) {
+  if (!/^https:\/\/[^/]+$/.test(opts.issuer)) throw new AppTokenConfigError("issuer \u306F https:// \uFF0B \u30DB\u30B9\u30C8\uFF08\u672B\u5C3E\u306E / \u306A\u3057\uFF09\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
+  const clients = checkClients(opts.clients.map((c) => ({ client_id: c.id, app: c.app, aud: c.aud, redirect_uris: c.redirectUris })));
+  if (!clients) throw new AppTokenConfigError("\u30A2\u30D7\u30EA\u306E\u767B\u9332\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+  const access = parseTtl(opts.ttl?.access, DEFAULT_ACCESS_TTL, ACCESS_TTL_MIN, ACCESS_TTL_MAX);
+  const refresh = parseTtl(opts.ttl?.refresh, DEFAULT_REFRESH_TTL, REFRESH_TTL_MIN, REFRESH_TTL_MAX);
+  const codeTtl = parseTtl(opts.ttl?.code, DEFAULT_CODE_TTL, CODE_TTL_MIN, CODE_TTL_MAX);
+  if (access === null || refresh === null || codeTtl === null) throw new AppTokenConfigError("\u6709\u52B9\u671F\u9593\u306E\u8A2D\u5B9A\u304C\u7BC4\u56F2\u5916\u3067\u3059\uFF08\u30A2\u30AF\u30BB\u30B9\u306F 60 \u79D2\u301C1 \u6642\u9593\uFF09");
+  const jwks = buildJwks(opts.signingKey, opts.previousKeys ?? []);
+  if (!jwks) throw new AppTokenConfigError("\u516C\u958B\u30AD\u30FC\u306E kid \u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059");
+  const publicKeys = jwks.keys;
+  const { issuer, store, hooks } = opts;
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? (() => {
+  });
+  const json3 = (status, body) => Response.json(body, { status });
+  const noStore = (res) => {
+    res.headers.set("cache-control", "no-store");
+    res.headers.set("pragma", "no-cache");
+    return res;
+  };
+  const oauthError = (status, error, description) => noStore(json3(status, description ? { error, error_description: description } : { error }));
+  const redirect = (location) => new Response(null, { status: 302, headers: { location } });
+  const randomToken = (bytes) => toBase64Url(crypto.getRandomValues(new Uint8Array(bytes)));
+  const clientOf = (id) => clients.find((c) => c.id === id);
+  async function authorize(request, o = {}) {
+    if (request.method !== "GET") return oauthError(405, "invalid_request");
+    const q = new URL(request.url).searchParams;
+    const resume = o.resume;
+    const p = resume ? { client: resume.client, redirect: resume.redirect, challenge: resume.challenge, state: resume.state } : { client: q.get("client_id"), redirect: q.get("redirect_uri"), challenge: q.get("code_challenge"), state: q.get("state") };
+    const client = clientOf(p.client);
+    if (!client || p.redirect === null || !client.redirectUris.includes(p.redirect)) return oauthError(400, "invalid_request", "client_id_or_redirect_uri");
+    const redirectUri = p.redirect;
+    const finish = (res, event) => hooks.finish ? hooks.finish(res, event, { request }) : res;
+    const back = (params, event) => {
+      const u = new URL(redirectUri);
+      for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+      if (p.state !== null) u.searchParams.set("state", p.state);
+      u.searchParams.set("iss", issuer);
+      return finish(noStore(redirect(u.toString())), event);
+    };
+    if (p.state !== null && (p.state.length > STATE_MAX || /[\u0000-\u001f]/.test(p.state))) {
+      p.state = null;
+      return back({ error: "invalid_request" }, "denied");
+    }
+    if (!resume) {
+      if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" }, "denied");
+      if (q.get("code_challenge_method") !== "S256" || !isCodeChallenge(p.challenge)) return back({ error: "invalid_request" }, "denied");
+    }
+    const flow = { client: client.id, redirect: redirectUri, challenge: p.challenge, state: p.state };
+    const person = await hooks.person(request, { forceLogin: !resume && q.get("prompt") === "login" });
+    if (!person) {
+      if (resume) return back({ error: "access_denied" }, "denied");
+      return hooks.startLogin(flow, { request, reason: "login" });
+    }
+    const code = randomToken(32);
+    const got = await store.issueCode({ person, client: client.id, redirect: redirectUri, challenge: flow.challenge, codeSha: await sha256Hex(code), ttl: codeTtl });
+    if (got.code === "ok") return back({ code }, "issued");
+    if (got.code === "no_person") {
+      if (resume) return back({ error: "access_denied" }, "denied_no_person");
+      return hooks.startLogin(flow, { request, reason: "no_person" });
+    }
+    log({ at: "app_authorize", store: got.code });
+    return back({ error: got.code === "bad_input" ? "server_error" : "temporarily_unavailable" }, "denied");
+  }
+  async function readForm(request) {
+    if (request.method !== "POST") return null;
+    if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return null;
+    const text = await request.text();
+    if (text.length > BODY_MAX) return null;
+    const f = new URLSearchParams(text);
+    const seen = /* @__PURE__ */ new Set();
+    for (const k of f.keys()) {
+      if (seen.has(k)) return null;
+      seen.add(k);
+    }
+    return f;
+  }
+  async function mint(client, person, grant, nowSec) {
+    return signJwt(opts.signingKey, { iss: issuer, sub: person, aud: client.aud, exp: nowSec + access, iat: nowSec, jti: randomToken(12), client_id: client.id, gid: grant });
+  }
+  async function token(request) {
+    if (request.method !== "POST") return oauthError(405, "invalid_request");
+    const f = await readForm(request);
+    if (!f) return oauthError(400, "invalid_request");
+    const client = clientOf(f.get("client_id"));
+    if (!client) return oauthError(400, "invalid_client");
+    const nowSec = Math.floor(now() / 1e3);
+    const grantType = f.get("grant_type");
+    const refreshToken = randomToken(32);
+    let got;
+    if (grantType === "authorization_code") {
+      const code = f.get("code"), verifier = f.get("code_verifier"), redirectUri = f.get("redirect_uri");
+      if (!code || !verifier || !redirectUri) return oauthError(400, "invalid_request");
+      if (!OPAQUE_RE.test(code) || !isCodeVerifier(verifier) || !client.redirectUris.includes(redirectUri)) return oauthError(400, "invalid_grant");
+      got = await store.redeemCode({
+        codeSha: await sha256Hex(code),
+        client: client.id,
+        app: client.app,
+        redirect: redirectUri,
+        challenge: await pkceChallenge(verifier),
+        refreshSha: await sha256Hex(refreshToken),
+        ttl: refresh
+      });
+    } else if (grantType === "refresh_token") {
+      const old = f.get("refresh_token");
+      if (!old) return oauthError(400, "invalid_request");
+      if (!OPAQUE_RE.test(old)) return oauthError(400, "invalid_grant");
+      got = await store.refresh({ refreshSha: await sha256Hex(old), client: client.id, newSha: await sha256Hex(refreshToken), ttl: refresh });
+    } else {
+      return oauthError(400, "unsupported_grant_type");
+    }
+    if (got.code !== "ok") {
+      if (got.code === "unreachable" || got.code === "not_configured") return oauthError(503, "temporarily_unavailable");
+      if (got.code === "reuse") log({ at: "app_token", reuse: String(grantType) });
+      return oauthError(400, got.code === "bad_input" ? "invalid_request" : "invalid_grant");
+    }
+    const accessToken = await mint(client, got.person, got.grant, nowSec);
+    return noStore(json3(200, { access_token: accessToken, token_type: "Bearer", expires_in: access, refresh_token: refreshToken }));
+  }
+  async function revoke(request) {
+    if (request.method !== "POST") return oauthError(405, "invalid_request");
+    const f = await readForm(request);
+    if (!f) return oauthError(400, "invalid_request");
+    const client = clientOf(f.get("client_id"));
+    if (!client) return oauthError(400, "invalid_client");
+    const t = f.get("token");
+    if (!t) return oauthError(400, "invalid_request");
+    let r;
+    if (t.split(".").length === 3) {
+      const c = await verifyOwnJwt(t, publicKeys);
+      if (!c || c.iss !== issuer || c.client_id !== client.id || typeof c.gid !== "string") return noStore(json3(200, {}));
+      r = await store.revoke({ client: client.id, grant: c.gid });
+    } else if (OPAQUE_RE.test(t)) {
+      r = await store.revoke({ client: client.id, refreshSha: await sha256Hex(t) });
+    } else {
+      return noStore(json3(200, {}));
+    }
+    if (r.code === "unreachable" || r.code === "not_configured") return oauthError(503, "temporarily_unavailable");
+    return noStore(json3(200, {}));
+  }
+  const cached = (res) => {
+    res.headers.set("cache-control", "public, max-age=300");
+    return res;
+  };
+  const jwksResponse = () => cached(json3(200, { keys: publicKeys }));
+  const metadataResponse = () => cached(
+    json3(200, {
+      issuer,
+      authorization_endpoint: `${issuer}${APP_TOKEN_PATHS.authorize}`,
+      token_endpoint: `${issuer}${APP_TOKEN_PATHS.token}`,
+      revocation_endpoint: `${issuer}${APP_TOKEN_PATHS.revoke}`,
+      jwks_uri: `${issuer}${APP_TOKEN_PATHS.jwks}`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      authorization_response_iss_parameter_supported: true
+    })
+  );
+  async function handle(request) {
+    switch (new URL(request.url).pathname) {
+      case APP_TOKEN_PATHS.authorize:
+        return authorize(request);
+      case APP_TOKEN_PATHS.token:
+        return token(request);
+      case APP_TOKEN_PATHS.revoke:
+        return revoke(request);
+      case APP_TOKEN_PATHS.jwks:
+        return request.method === "GET" ? jwksResponse() : oauthError(405, "invalid_request");
+      case APP_TOKEN_PATHS.metadata:
+        return request.method === "GET" ? metadataResponse() : oauthError(405, "invalid_request");
+      default:
+        return null;
+    }
+  }
+  return { authorize, token, revoke, jwks: jwksResponse, metadata: metadataResponse, handle };
+}
+
+// love-connect-hub/src/oauth-store.ts
+var SHA_RE = /^[0-9a-f]{64}$/;
+function createMemoryAppTokenStore(opts = {}) {
+  const now = opts.now ?? Date.now;
+  const people = /* @__PURE__ */ new Map();
+  const codes = /* @__PURE__ */ new Map();
+  const refreshes = /* @__PURE__ */ new Map();
+  const grants = /* @__PURE__ */ new Map();
+  const sec = () => Math.floor(now() / 1e3);
+  const revokeGrant = (g) => {
+    const row = grants.get(g);
+    if (row) row.revoked = true;
+  };
+  const active = (person) => people.get(person) === true;
+  return {
+    addPerson: (p) => void people.set(p, true),
+    stopPerson: (p) => void people.set(p, false),
+    grantActive: (g) => grants.get(g)?.revoked === false,
+    async issueCode(i) {
+      if (!SHA_RE.test(i.codeSha) || !i.person || !i.client || !i.redirect || !i.challenge || !(i.ttl > 0)) return { code: "bad_input" };
+      if (!active(i.person)) return { code: "no_person" };
+      if (codes.has(i.codeSha)) return { code: "bad_input" };
+      codes.set(i.codeSha, { person: i.person, client: i.client, redirect: i.redirect, challenge: i.challenge, expires: sec() + i.ttl, used: false });
+      return { code: "ok" };
+    },
+    async redeemCode(i) {
+      if (!SHA_RE.test(i.codeSha) || !SHA_RE.test(i.refreshSha) || !i.client || !i.app || !i.redirect || !i.challenge || !(i.ttl > 0)) return { code: "bad_input" };
+      const row = codes.get(i.codeSha);
+      if (!row) return { code: "invalid" };
+      if (row.used) {
+        if (row.grant) revokeGrant(row.grant);
+        return { code: "reuse" };
+      }
+      row.used = true;
+      if (row.expires <= sec() || row.client !== i.client || row.redirect !== i.redirect || row.challenge !== i.challenge) return { code: "invalid" };
+      if (!active(row.person)) return { code: "no_person" };
+      if (refreshes.has(i.refreshSha)) return { code: "bad_input" };
+      const grant = crypto.randomUUID();
+      grants.set(grant, { person: row.person, client: row.client, app: i.app, revoked: false });
+      refreshes.set(i.refreshSha, { grant, expires: sec() + i.ttl, used: false });
+      row.grant = grant;
+      return { code: "ok", person: row.person, grant };
+    },
+    async refresh(i) {
+      if (!SHA_RE.test(i.refreshSha) || !SHA_RE.test(i.newSha) || !i.client || !(i.ttl > 0) || i.refreshSha === i.newSha) return { code: "bad_input" };
+      const row = refreshes.get(i.refreshSha);
+      if (!row) return { code: "invalid" };
+      const g = grants.get(row.grant);
+      if (!g || g.client !== i.client) return { code: "invalid" };
+      if (row.used) {
+        revokeGrant(row.grant);
+        return { code: "reuse" };
+      }
+      if (g.revoked || row.expires <= sec()) return { code: "invalid" };
+      if (!active(g.person)) return { code: "no_person" };
+      if (refreshes.has(i.newSha)) return { code: "bad_input" };
+      row.used = true;
+      refreshes.set(i.newSha, { grant: row.grant, expires: sec() + i.ttl, used: false });
+      return { code: "ok", person: g.person, grant: row.grant, app: g.app };
+    },
+    async revoke(i) {
+      if ("refreshSha" in i) {
+        if (!SHA_RE.test(i.refreshSha)) return { code: "bad_input" };
+        const row = refreshes.get(i.refreshSha);
+        const g2 = row ? grants.get(row.grant) : void 0;
+        if (row && g2 && g2.client === i.client) revokeGrant(row.grant);
+        return { code: "ok" };
+      }
+      if (!i.grant) return { code: "bad_input" };
+      const g = grants.get(i.grant);
+      if (g && g.client === i.client) revokeGrant(i.grant);
+      return { code: "ok" };
+    }
+  };
+}
+
+// love-connect-hub/src/oauth-client.ts
+function createMemoryTokenStorage() {
+  let v = null;
+  return {
+    get: async () => v ? { ...v } : null,
+    set: async (t) => void (v = { ...t }),
+    clear: async () => void (v = null)
+  };
+}
+var ReauthRequired = class extends Error {
+  constructor() {
+    super("\u30ED\u30B0\u30A4\u30F3\u304B\u3089\u3084\u308A\u76F4\u3057\u3066\u304F\u3060\u3055\u3044");
+    this.name = "ReauthRequired";
+  }
+};
+var AuthorizationError = class extends Error {
+  reason;
+  constructor(reason) {
+    super(`\u8A8D\u53EF\u306B\u5931\u6557\u3057\u307E\u3057\u305F\uFF08${reason}\uFF09`);
+    this.name = "AuthorizationError";
+    this.reason = reason;
+  }
+};
+var TemporaryFailure = class extends Error {
+  constructor() {
+    super("\u51FA\u3059\u5074\u306B\u5C4A\u304D\u307E\u305B\u3093\u3067\u3057\u305F\u3002\u3042\u3068\u3067\u3084\u308A\u76F4\u3057\u3066\u304F\u3060\u3055\u3044");
+    this.name = "TemporaryFailure";
+  }
+};
+function checkIssuer(issuer) {
+  let u;
+  try {
+    u = new URL(issuer);
+  } catch {
+    throw new Error("issuer \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (!(u.protocol === "https:" || u.protocol === "http:" && local) || u.pathname !== "/" || u.search || u.hash || u.username) {
+    throw new Error("issuer \u306F https \u306E\u30A2\u30C9\u30EC\u30B9\u306B\u3057\u3066\u304F\u3060\u3055\u3044\uFF08\u624B\u5143\u306E\u958B\u767A\u306E localhost \u3060\u3051 http \u53EF\uFF09");
+  }
+  return u.origin;
+}
+function createAppTokenClient(opts) {
+  const issuer = checkIssuer(opts.issuer);
+  const doFetch = opts.fetch ?? globalThis.fetch.bind(globalThis);
+  const now = opts.now ?? Date.now;
+  const skew = opts.skewMs ?? 6e4;
+  const { storage, clientId, redirectUri } = opts;
+  const random = (n2) => toBase64Url(crypto.getRandomValues(new Uint8Array(n2)));
+  async function post(path, form) {
+    let res;
+    try {
+      res = await doFetch(`${issuer}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        body: new URLSearchParams(form).toString(),
+        redirect: "error"
+      });
+    } catch {
+      throw new TemporaryFailure();
+    }
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, body: body && typeof body === "object" ? body : {} };
+  }
+  async function saveFrom(body) {
+    const at = body.access_token, rt = body.refresh_token, exp = body.expires_in;
+    if (typeof at !== "string" || typeof rt !== "string" || typeof exp !== "number" || !(exp > 0) || body.token_type !== "Bearer") throw new TemporaryFailure();
+    const tokens = { accessToken: at, refreshToken: rt, expiresAt: now() + exp * 1e3 };
+    await storage.set(tokens);
+    return tokens;
+  }
+  function fail4(status, body) {
+    if (status === 400 && body.error === "invalid_grant") throw new AuthorizationError("invalid_grant");
+    if (status === 400 && typeof body.error === "string") throw new AuthorizationError(body.error);
+    throw new TemporaryFailure();
+  }
+  let inflight = null;
+  function refreshOnce(refreshToken) {
+    inflight ??= (async () => {
+      try {
+        const r = await post("/app/token", { grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken });
+        if (r.status === 200) return await saveFrom(r.body);
+        if (r.status === 400 && r.body.error === "invalid_grant") {
+          await storage.clear();
+          throw new ReauthRequired();
+        }
+        throw new TemporaryFailure();
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+  return {
+    async startAuthorization(o = {}) {
+      const verifier = random(32);
+      const state = random(16);
+      const u = new URL(`${issuer}/app/authorize`);
+      u.searchParams.set("response_type", "code");
+      u.searchParams.set("client_id", clientId);
+      u.searchParams.set("redirect_uri", redirectUri);
+      u.searchParams.set("code_challenge", await pkceChallenge(verifier));
+      u.searchParams.set("code_challenge_method", "S256");
+      u.searchParams.set("state", state);
+      if (o.forceLogin) u.searchParams.set("prompt", "login");
+      return { url: u.toString(), state, verifier };
+    },
+    async finishAuthorization(pending, callbackUrl) {
+      let q;
+      try {
+        q = new URL(callbackUrl).searchParams;
+      } catch {
+        throw new AuthorizationError("invalid_callback");
+      }
+      if (q.get("state") !== pending.state) throw new AuthorizationError("state_mismatch");
+      if (q.get("iss") !== issuer) throw new AuthorizationError("iss_mismatch");
+      const error = q.get("error");
+      if (error) throw new AuthorizationError(error.length <= 40 && /^[a-z_]+$/.test(error) ? error : "error");
+      const code = q.get("code");
+      if (!code) throw new AuthorizationError("no_code");
+      const r = await post("/app/token", { grant_type: "authorization_code", client_id: clientId, code, redirect_uri: redirectUri, code_verifier: pending.verifier });
+      if (r.status !== 200) fail4(r.status, r.body);
+      await saveFrom(r.body);
+    },
+    async accessToken() {
+      const cur = await storage.get();
+      if (!cur) throw new ReauthRequired();
+      if (cur.expiresAt - skew > now()) return cur.accessToken;
+      return (await refreshOnce(cur.refreshToken)).accessToken;
+    },
+    async signOut() {
+      const cur = await storage.get();
+      try {
+        if (cur) await post("/app/revoke", { client_id: clientId, token: cur.refreshToken });
+      } catch {
+      } finally {
+        await storage.clear();
+      }
+    }
+  };
+}
+
 // love-connect-hub/src/device.ts
 var DEVICE_HEADER = "lch-device";
 var DEVICE_PATH = "/lch/v1/device";
@@ -1152,7 +1720,7 @@ var DEVICE_HTTP_STATUS = Object.freeze({
   PAIR_CODE: 403,
   PAIR_ATTEST: 403
 });
-var enc = new TextEncoder();
+var enc2 = new TextEncoder();
 var PUB_RE = /^[A-Za-z0-9_-]{87}$/;
 var SIG_RE2 = /^[A-Za-z0-9_-]{86}$/;
 var NONCE_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -1176,7 +1744,7 @@ async function verifyDeviceSignature(pub, sig, message) {
   if (!key) return false;
   const s2 = fromBase64Url(sig);
   if (s2.length !== 64) return false;
-  return subtle3.verify(ECDSA, key, s2, enc.encode(message));
+  return subtle3.verify(ECDSA, key, s2, enc2.encode(message));
 }
 function deviceProofMessage(p) {
   return ["lch-device-v1", p.method.toUpperCase(), p.path, String(p.ts), p.nonce, p.tokenHash, p.bodyHash, p.pub].join("\n");
@@ -1190,7 +1758,7 @@ async function approvalMessage(env, ts) {
 }
 async function createWebDeviceKey(pair) {
   const kp = pair ?? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
-  if (kp.privateKey.extractable) throw new Error("\u7AEF\u672B\u306E\u9375\u306F\u53D6\u308A\u51FA\u305B\u306A\u3044\u5F62\uFF08extractable: false\uFF09\u3067\u4F5C\u3063\u3066\u304F\u3060\u3055\u3044");
+  if (kp.privateKey.extractable) throw new Error("\u7AEF\u672B\u306E\u30AD\u30FC\u306F\u53D6\u308A\u51FA\u305B\u306A\u3044\u5F62\uFF08extractable: false\uFF09\u3067\u4F5C\u3063\u3066\u304F\u3060\u3055\u3044");
   const pub = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
   return {
     pub,
@@ -1211,15 +1779,15 @@ async function deviceProofHeader(signer, p) {
     bodyHash: await sha256Hex(p.body),
     pub: signer.pub
   });
-  const sig = toBase64Url(await signer.sign(enc.encode(msg)));
+  const sig = toBase64Url(await signer.sign(enc2.encode(msg)));
   return `v1.${signer.pub}.${p.now}.${nonce}.${sig}`;
 }
 async function pairingRequest(signer, p) {
   const msg = pairingMessage({ co: p.co, by: p.by, use: p.use, pub: signer.pub, codeHash: await sha256Hex(p.code) });
-  return { pub: signer.pub, use: p.use, code: p.code, sig: toBase64Url(await signer.sign(enc.encode(msg))) };
+  return { pub: signer.pub, use: p.use, code: p.code, sig: toBase64Url(await signer.sign(enc2.encode(msg))) };
 }
 async function signApproval(signer, env, now) {
-  return { pub: signer.pub, ts: now, sig: toBase64Url(await signer.sign(enc.encode(await approvalMessage(env, now)))) };
+  return { pub: signer.pub, ts: now, sig: toBase64Url(await signer.sign(enc2.encode(await approvalMessage(env, now)))) };
 }
 function createDeviceVerifier(opts) {
   const skew = opts.skewMs ?? DEVICE_SKEW_MS;
@@ -1262,7 +1830,7 @@ function createDeviceEnrollment(opts) {
   const path = opts.path ?? DEVICE_PATH;
   return async (req) => {
     const url = new URL(req.url);
-    if (url.pathname !== path) return refuse("NOT_FOUND", "\u5165\u53E3\u304C\u9055\u3044\u307E\u3059");
+    if (url.pathname !== path) return refuse("NOT_FOUND", "\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u304C\u9055\u3044\u307E\u3059");
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, allow: "POST" } });
     const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") return refuse("CONTENT_TYPE", "application/json \u3067\u9001\u3063\u3066\u304F\u3060\u3055\u3044");
@@ -1293,7 +1861,7 @@ function createDeviceEnrollment(opts) {
     }
     const codeHash = await sha256Hex(code);
     if (!await verifyDeviceSignature(pub, sig, pairingMessage({ co: who.co, by: who.by, use, pub, codeHash }))) {
-      return refuse("PAIR_BAD_PROOF", "\u9375\u3092\u6301\u3063\u3066\u3044\u308B\u8A3C\u660E\u304C\u5408\u3044\u307E\u305B\u3093");
+      return refuse("PAIR_BAD_PROOF", "\u30AD\u30FC\u3092\u6301\u3063\u3066\u3044\u308B\u8A3C\u660E\u304C\u5408\u3044\u307E\u305B\u3093");
     }
     if (opts.attest) {
       let a;
@@ -1306,7 +1874,7 @@ function createDeviceEnrollment(opts) {
       if (!a.ok) return reply(403, { ok: false, code: "PAIR_ATTEST", reason: a.code, message: a.message });
     }
     try {
-      if (!await opts.store.take(who.co, who.by, codeHash, opts.now())) return refuse("PAIR_CODE", "\u5408\u8A00\u8449\u304C\u9055\u3046\u304B\u3001\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u307E\u3059");
+      if (!await opts.store.take(who.co, who.by, codeHash, opts.now())) return refuse("PAIR_CODE", "\u30DA\u30A2\u30EA\u30F3\u30B0\u30B3\u30FC\u30C9\u304C\u9055\u3046\u304B\u3001\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u307E\u3059");
       await opts.store.add(who.co, who.by, { pub, use });
     } catch (error) {
       opts.onError?.({ error });
@@ -1321,7 +1889,7 @@ async function verifyApproval(p) {
   if (p.approver.co !== p.env.co) return { ok: false, code: "APPROVAL_UNKNOWN", message: "\u5225\u306E\u4F1A\u793E\u306E\u627F\u8A8D\u3067\u3059" };
   if (Math.abs(p.now - a.ts) > (p.skewMs ?? APPROVAL_SKEW_MS)) return { ok: false, code: "APPROVAL_CLOCK", message: "\u627F\u8A8D\u306E\u6642\u523B\u304C\u305A\u308C\u3066\u3044\u307E\u3059" };
   const keys = await p.directory.keys(p.approver.co, p.approver.by);
-  if (!keys.some((k) => k.use === "approve" && k.pub === a.pub)) return { ok: false, code: "APPROVAL_UNKNOWN", message: "\u767B\u9332\u3055\u308C\u3066\u3044\u306A\u3044\u627F\u8A8D\u306E\u9375\u3067\u3059" };
+  if (!keys.some((k) => k.use === "approve" && k.pub === a.pub)) return { ok: false, code: "APPROVAL_UNKNOWN", message: "\u767B\u9332\u3055\u308C\u3066\u3044\u306A\u3044\u627F\u8A8D\u306E\u30AD\u30FC\u3067\u3059" };
   if (!await verifyDeviceSignature(a.pub, a.sig, await approvalMessage(p.env, a.ts))) return { ok: false, code: "APPROVAL_BAD", message: "\u627F\u8A8D\u306E\u7F72\u540D\u304C\u5408\u3044\u307E\u305B\u3093" };
   return { ok: true };
 }
@@ -1353,23 +1921,23 @@ function reject2(code, field, message) {
 var ID_RE3 = /^[A-Za-z0-9_-]{1,64}$/;
 function checkDraft(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    return { ok: false, code: "NOT_OBJECT", field: "", message: "\u4E0B\u66F8\u304D\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093" };
+    return { ok: false, code: "NOT_OBJECT", field: "", message: "\u30C9\u30E9\u30D5\u30C8\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093" };
   }
   for (const k of Object.keys(input)) {
-    if (STAMPED_FIELDS.has(k)) return { ok: false, code: "STAMPED_FIELD", field: k, message: `\u3053\u306E\u9805\u76EE\u306F\u571F\u53F0\u304C\u4ED8\u3051\u307E\u3059\uFF1A${k}` };
+    if (STAMPED_FIELDS.has(k)) return { ok: false, code: "STAMPED_FIELD", field: k, message: `\u3053\u306E\u9805\u76EE\u306F\u30B5\u30FC\u30D0\u30FC\u304C\u4ED8\u3051\u307E\u3059\uFF1A${k}` };
     if (!DRAFT_FIELDS.has(k)) return { ok: false, code: "UNKNOWN_FIELD", field: k, message: `\u898F\u683C\u306B\u7121\u3044\u9805\u76EE\u3067\u3059\uFF1A${k}` };
   }
   const o = input;
-  if (typeof o.v !== "number" || !SPEC_VERSIONS.includes(o.v)) return { ok: false, code: "BAD_VERSION", field: "v", message: "\u5BFE\u5FDC\u3057\u3066\u3044\u306A\u3044\u898F\u683C\u7248\u3067\u3059" };
+  if (typeof o.v !== "number" || !SPEC_VERSIONS.includes(o.v)) return { ok: false, code: "BAD_VERSION", field: "v", message: "\u5BFE\u5FDC\u3057\u3066\u3044\u306A\u3044\u898F\u683C\u30D0\u30FC\u30B8\u30E7\u30F3\u3067\u3059" };
   if (o.tk !== void 0) {
-    if (o.v < 2) return { ok: false, code: "UNKNOWN_FIELD", field: "tk", message: "\u4F5C\u696D ID\uFF08tk\uFF09\u306F\u7B2C2\u7248\u306E\u4E0B\u66F8\u304D\u3060\u3051\u306B\u4ED8\u3051\u3089\u308C\u307E\u3059" };
+    if (o.v < 2) return { ok: false, code: "UNKNOWN_FIELD", field: "tk", message: "\u4F5C\u696D ID\uFF08tk\uFF09\u306F\u30D0\u30FC\u30B8\u30E7\u30F3 2 \u306E\u30C9\u30E9\u30D5\u30C8\u3060\u3051\u306B\u4ED8\u3051\u3089\u308C\u307E\u3059" };
     if (typeof o.tk !== "string" || !TASK_ID_RE.test(o.tk)) return { ok: false, code: "BAD_FIELD", field: "tk", message: "\u4F5C\u696D ID \u306F w- \u3068\u82F1\u6570\u5B57 8 \u6587\u5B57\u3067\u3059\uFF08\u4F8B w-a1B2c3D4\uFF09" };
   }
   if (o.c !== void 0 && !(o.c === 0 || o.c === 1 || o.c === 2 || o.c === 3)) {
     return { ok: false, code: "BAD_FIELD", field: "c", message: "\u6A5F\u5BC6\u5EA6\u306F 0\u301C3 \u3067\u3059" };
   }
   if (!isLane(o.l)) return { ok: false, code: "BAD_LANE", field: "l", message: "\u898F\u683C\u306B\u7121\u3044\u30EC\u30FC\u30F3\u3067\u3059" };
-  if (USER_FORBIDDEN_LANES.has(o.l)) return { ok: false, code: "LANE_NOT_ALLOWED", field: "l", message: "\u3053\u306E\u30EC\u30FC\u30F3\u306F\u5229\u7528\u8005\u306E\u53E3\u304B\u3089\u4F7F\u3048\u307E\u305B\u3093" };
+  if (USER_FORBIDDEN_LANES.has(o.l)) return { ok: false, code: "LANE_NOT_ALLOWED", field: "l", message: "\u3053\u306E\u30EC\u30FC\u30F3\u306F\u5229\u7528\u8005\u5411\u3051\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u304B\u3089\u4F7F\u3048\u307E\u305B\u3093" };
   if (o.id === void 0) return { ok: false, code: "MISSING_FIELD", field: "id", message: "\u4E00\u610F\u306E\u756A\u53F7\uFF08id\uFF09\u306F\u9001\u308A\u624B\u304C\u4ED8\u3051\u307E\u3059" };
   return { ok: true, draft: o };
 }
@@ -1378,7 +1946,7 @@ function createUserGateway(opts) {
   const dedupe = opts.dedupe ?? createDedupe({ windowMs: 864e5, capacity: 1e4 });
   return async (req) => {
     const url = new URL(req.url);
-    if (url.pathname !== path) return reject2("NOT_FOUND", "", "\u5165\u53E3\u304C\u9055\u3044\u307E\u3059");
+    if (url.pathname !== path) return reject2("NOT_FOUND", "", "\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u304C\u9055\u3044\u307E\u3059");
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, allow: "POST" } });
     const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (type !== "application/json") return reject2("CONTENT_TYPE", "", "application/json \u3067\u9001\u3063\u3066\u304F\u3060\u3055\u3044");
@@ -1436,7 +2004,7 @@ function createUserGateway(opts) {
     const r = checkEnvelope(env, { formats: opts.formats });
     if (!r.ok) return reject2(r.code, r.field, r.message);
     if (!await dedupe.first(who.co, `${who.by}\0${env.id}`, opts.now())) {
-      return reject2("DUPLICATE", "id", "\u540C\u3058\u756A\u53F7\u306E\u4E0B\u66F8\u304D\u3092\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
+      return reject2("DUPLICATE", "id", "\u540C\u3058\u756A\u53F7\u306E\u30C9\u30E9\u30D5\u30C8\u3092\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
     }
     try {
       const reply2 = await opts.onEnvelope(env, who);
@@ -1540,8 +2108,8 @@ function buildHubTables(hubs) {
       subs.set(f, list);
     }
     for (const f of h.user ?? []) {
-      if (!mine.has(f)) throw new Error(`\u81EA\u5206\u304C\u51FA\u3055\u306A\u3044\u5F62\u5F0F\u306F\u5229\u7528\u8005\u306E\u53E3\u306B\u958B\u3051\u307E\u305B\u3093\uFF1A${f}\uFF08${h.hub}\uFF09`);
-      if (laneOf(f) === "key") throw new Error(`\u9375\u30EC\u30FC\u30F3\u306F\u5229\u7528\u8005\u306E\u53E3\u306B\u958B\u3051\u307E\u305B\u3093\uFF1A${f}`);
+      if (!mine.has(f)) throw new Error(`\u81EA\u5206\u304C\u51FA\u3055\u306A\u3044\u5F62\u5F0F\u306F\u5229\u7528\u8005\u5411\u3051\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306B\u958B\u3051\u307E\u305B\u3093\uFF1A${f}\uFF08${h.hub}\uFF09`);
+      if (laneOf(f) === "key") throw new Error(`key \u30EC\u30FC\u30F3\u306F\u5229\u7528\u8005\u5411\u3051\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306B\u958B\u3051\u307E\u305B\u3093\uFF1A${f}`);
       add(user, f);
     }
   }
@@ -1557,18 +2125,18 @@ function parseKeyRef(ref) {
   const name = i > 0 ? ref.slice(i + 1) : "";
   if (store === "env" && ENV_RE.test(name)) return { store, name };
   if (store === "ut" && UT_RE.test(name)) return { store, name };
-  throw new Error(`\u9375\u306E\u53C2\u7167\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08env:\u5927\u6587\u5B57\u306E\u540D\u524D \u304B ut:\u30AB\u30C6\u30B4\u30EA\uFF09\uFF1A${ref.slice(0, 80)}`);
+  throw new Error(`\u30AD\u30FC\u306E\u53C2\u7167\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08env:\u5927\u6587\u5B57\u306E\u540D\u524D \u304B ut:\u30AB\u30C6\u30B4\u30EA\uFF09\uFF1A${ref.slice(0, 80)}`);
 }
 function envOnly(refs, what) {
   return refs.map((r) => {
     const k = parseKeyRef(r);
-    if (k.store !== "env") throw new Error(`${what}\u306F\u571F\u53F0\u306E\u79D8\u5BC6\u306E\u5024\uFF08env:\uFF09\u306B\u3060\u3051\u7F6E\u3051\u307E\u3059\uFF1A${r}`);
+    if (k.store !== "env") throw new Error(`${what}\u306F\u30B5\u30FC\u30D0\u30FC\u306E\u30B7\u30FC\u30AF\u30EC\u30C3\u30C8\uFF08env:\uFF09\u306B\u3060\u3051\u7F6E\u3051\u307E\u3059\uFF1A${r}`);
     return k.name;
   });
 }
 function createCompanyKeys(opts) {
-  const signing = new Map(Object.entries(opts.signing).map(([co, refs]) => [co, envOnly(refs, "\u7F72\u540D\u7528\u306E\u9375")]));
-  const seal = new Map(Object.entries(opts.seal ?? {}).map(([co, refs]) => [co, envOnly(refs, "\u6697\u53F7\u5316\u7528\u306E\u9375")]));
+  const signing = new Map(Object.entries(opts.signing).map(([co, refs]) => [co, envOnly(refs, "\u7F72\u540D\u7528\u306E\u30AD\u30FC")]));
+  const seal = new Map(Object.entries(opts.seal ?? {}).map(([co, refs]) => [co, envOnly(refs, "\u6697\u53F7\u5316\u7528\u306E\u30AD\u30FC")]));
   const cache = /* @__PURE__ */ new Map();
   async function load(name, kind) {
     const raw = opts.read(name);
@@ -1580,7 +2148,7 @@ function createCompanyKeys(opts) {
     try {
       bytes = fromBase64Url(raw.trim());
     } catch {
-      throw new Error(`\u79D8\u5BC6\u306E\u5024\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08base64url\uFF09\uFF1A${name}`);
+      throw new Error(`\u30B7\u30FC\u30AF\u30EC\u30C3\u30C8\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08base64url\uFF09\uFF1A${name}`);
     }
     const key = kind === "sign" ? await importSigningKey(bytes) : await importSealKey(bytes);
     bytes.fill(0);
@@ -1830,7 +2398,7 @@ var GOOGLE_ATTESTATION_ROOTS = Object.freeze([
   "3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec"
 ]);
 var KEY_DESCRIPTION_OID = "1.3.6.1.4.1.11129.2.1.17";
-var enc2 = new TextEncoder();
+var enc3 = new TextEncoder();
 async function attestationChallenge(co, by) {
   const hex = await sha256Hex(`lch-attest-v1
 ${co}
@@ -1840,7 +2408,7 @@ ${by}`);
 function authorizations(d) {
   const out = { purpose: [], noAuthRequired: false, unlockedDeviceRequired: false };
   for (const f of derChildren(expectTag(d, 16))) {
-    if (f.cls !== 2) throw new DerError("\u9375\u306E\u6027\u8CEA\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
+    if (f.cls !== 2) throw new DerError("\u30AD\u30FC\u306E\u6027\u8CEA\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
     const inner = derChildren(f)[0];
     switch (f.tag) {
       case 1:
@@ -1883,7 +2451,7 @@ function authorizations(d) {
 }
 function parseKeyDescription(ext) {
   const f = derChildren(expectTag(parseDer(ext), 16));
-  if (f.length < 8) throw new DerError("\u9375\u306E\u8A18\u8FF0\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
+  if (f.length < 8) throw new DerError("\u30AD\u30FC\u306E\u8A18\u8FF0\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
   return {
     attestationVersion: derInt(f[0]),
     attestationSecurityLevel: derInt(f[1]),
@@ -1914,7 +2482,7 @@ var eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 async function verifyAndroidAttestation(o) {
   let certs;
   try {
-    if (!Array.isArray(o.chain) || o.chain.length < 2 || o.chain.length > 10) return fail2("ATTEST_BAD", "\u8A3C\u660E\u66F8\u306E\u9396\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
+    if (!Array.isArray(o.chain) || o.chain.length < 2 || o.chain.length > 10) return fail2("ATTEST_BAD", "\u8A3C\u660E\u66F8\u30C1\u30A7\u30FC\u30F3\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
     certs = o.chain.map((c) => parseCert(decodeDer(c)));
   } catch {
     return fail2("ATTEST_BAD", "\u8A3C\u660E\u66F8\u3092\u8AAD\u3081\u307E\u305B\u3093");
@@ -1923,7 +2491,7 @@ async function verifyAndroidAttestation(o) {
   if (chainCheck === "time") return fail2("ATTEST_CHAIN", "\u6709\u52B9\u671F\u9593\u306E\u5916\u306E\u8A3C\u660E\u66F8\u304C\u3042\u308A\u307E\u3059");
   if (chainCheck === "signature") return fail2("ATTEST_CHAIN", "\u8A3C\u660E\u66F8\u306E\u7F72\u540D\u304C\u5408\u3044\u307E\u305B\u3093");
   const root = certs[certs.length - 1];
-  if (!(o.roots ?? GOOGLE_ATTESTATION_ROOTS).includes(await sha256Hex(root.spki))) return fail2("ATTEST_ROOT", "Google \u306E\u6839\u306E\u8A3C\u660E\u66F8\u306B\u3064\u306A\u304C\u3063\u3066\u3044\u307E\u305B\u3093");
+  if (!(o.roots ?? GOOGLE_ATTESTATION_ROOTS).includes(await sha256Hex(root.spki))) return fail2("ATTEST_ROOT", "Google \u306E\u30EB\u30FC\u30C8\u8A3C\u660E\u66F8\u306B\u3064\u306A\u304C\u3063\u3066\u3044\u307E\u305B\u3093");
   if (o.revoked) {
     for (const c of certs) if (await o.revoked(c.serial)) return fail2("ATTEST_REVOKED", "\u53D6\u308A\u6D88\u3055\u308C\u305F\u8A3C\u660E\u66F8\u304C\u3042\u308A\u307E\u3059");
   }
@@ -1932,26 +2500,26 @@ async function verifyAndroidAttestation(o) {
   try {
     pubRaw = fromBase64Url(o.pub);
   } catch {
-    return fail2("ATTEST_KEY", "\u516C\u958B\u9375\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
+    return fail2("ATTEST_KEY", "\u516C\u958B\u30AD\u30FC\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
   }
-  if (pubRaw.length !== 65 || !eq(leaf.spki, p256Spki(pubRaw))) return fail2("ATTEST_KEY", "\u8A3C\u660E\u66F8\u306E\u9375\u304C\u3001\u767B\u9332\u3059\u308B\u9375\u3068\u9055\u3044\u307E\u3059");
+  if (pubRaw.length !== 65 || !eq(leaf.spki, p256Spki(pubRaw))) return fail2("ATTEST_KEY", "\u8A3C\u660E\u66F8\u306E\u30AD\u30FC\u304C\u3001\u767B\u9332\u3059\u308B\u30AD\u30FC\u3068\u9055\u3044\u307E\u3059");
   const ext = leaf.extensions.get(KEY_DESCRIPTION_OID);
-  if (!ext) return fail2("ATTEST_BAD", "\u9375\u306E\u8A18\u8FF0\u304C\u3042\u308A\u307E\u305B\u3093");
+  if (!ext) return fail2("ATTEST_BAD", "\u30AD\u30FC\u306E\u8A18\u8FF0\u304C\u3042\u308A\u307E\u305B\u3093");
   let kd;
   try {
     kd = parseKeyDescription(ext);
   } catch {
-    return fail2("ATTEST_BAD", "\u9375\u306E\u8A18\u8FF0\u3092\u8AAD\u3081\u307E\u305B\u3093");
+    return fail2("ATTEST_BAD", "\u30AD\u30FC\u306E\u8A18\u8FF0\u3092\u8AAD\u3081\u307E\u305B\u3093");
   }
   const level = Math.min(kd.attestationSecurityLevel, kd.keyMintSecurityLevel);
-  if (level < (o.requireStrongBox ? 2 : 1)) return fail2("ATTEST_LEVEL", o.requireStrongBox ? "StrongBox \u3067\u4F5C\u3089\u308C\u305F\u9375\u3067\u306F\u3042\u308A\u307E\u305B\u3093" : "\u7AEF\u672B\u306E\u91D1\u5EAB\u306E\u90E8\u54C1\u3067\u4F5C\u3089\u308C\u305F\u9375\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
-  if (!eq(kd.challenge, o.challenge)) return fail2("ATTEST_CHALLENGE", "\u554F\u3044\u304B\u3051\u304C\u9055\u3044\u307E\u3059");
+  if (level < (o.requireStrongBox ? 2 : 1)) return fail2("ATTEST_LEVEL", o.requireStrongBox ? "StrongBox \u3067\u4F5C\u3089\u308C\u305F\u30AD\u30FC\u3067\u306F\u3042\u308A\u307E\u305B\u3093" : "\u7AEF\u672B\u306E\u30BB\u30AD\u30E5\u30A2\u30CF\u30FC\u30C9\u30A6\u30A7\u30A2\u3067\u4F5C\u3089\u308C\u305F\u30AD\u30FC\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+  if (!eq(kd.challenge, o.challenge)) return fail2("ATTEST_CHALLENGE", "\u30C1\u30E3\u30EC\u30F3\u30B8\u304C\u9055\u3044\u307E\u3059");
   const hw = kd.hardware;
-  if (!hw.purpose.includes(2) || hw.algorithm !== 3 || hw.ecCurve !== 1) return fail2("ATTEST_POLICY", "\u7F72\u540D\u7528\u306E P-256 \u306E\u9375\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
-  if (hw.origin !== 0) return fail2("ATTEST_POLICY", "\u7AEF\u672B\u306E\u4E2D\u3067\u4F5C\u3089\u308C\u305F\u9375\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+  if (!hw.purpose.includes(2) || hw.algorithm !== 3 || hw.ecCurve !== 1) return fail2("ATTEST_POLICY", "\u7F72\u540D\u7528\u306E P-256 \u306E\u30AD\u30FC\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+  if (hw.origin !== 0) return fail2("ATTEST_POLICY", "\u7AEF\u672B\u306E\u4E2D\u3067\u4F5C\u3089\u308C\u305F\u30AD\u30FC\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
   if (o.use === "approve") {
     if (hw.noAuthRequired || hw.userAuthType === void 0 || (hw.userAuthType & 2) === 0 || (hw.userAuthType & 1) !== 0 || hw.authTimeout !== void 0 && hw.authTimeout !== 0) {
-      return fail2("ATTEST_POLICY", "\u627F\u8A8D\u306E\u9375\u304C\u3001\u4F7F\u3046\u305F\u3073\u306B\u751F\u4F53\u8A8D\u8A3C\u3092\u6C42\u3081\u308B\u4F5C\u308A\u65B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093");
+      return fail2("ATTEST_POLICY", "\u627F\u8A8D\u306E\u30AD\u30FC\u304C\u3001\u4F7F\u3046\u305F\u3073\u306B\u751F\u4F53\u8A8D\u8A3C\u3092\u6C42\u3081\u308B\u4F5C\u308A\u65B9\u306B\u306A\u3063\u3066\u3044\u307E\u305B\u3093");
     }
   }
   if (o.requireVerifiedBoot !== false) {
@@ -1965,7 +2533,7 @@ async function verifyAndroidAttestation(o) {
       const a = parseApplicationId(appId);
       packages = a.packages;
       if (o.apps && !o.apps.some((x) => a.packages.includes(x.packageName) && a.signatureDigests.some((d) => x.signatureDigests.includes(d)))) {
-        return fail2("ATTEST_APP", "\u8A31\u53EF\u3057\u3066\u3044\u306A\u3044\u30A2\u30D7\u30EA\u3067\u4F5C\u3089\u308C\u305F\u9375\u3067\u3059");
+        return fail2("ATTEST_APP", "\u8A31\u53EF\u3057\u3066\u3044\u306A\u3044\u30A2\u30D7\u30EA\u3067\u4F5C\u3089\u308C\u305F\u30AD\u30FC\u3067\u3059");
       }
     } catch {
       return fail2("ATTEST_BAD", "\u30A2\u30D7\u30EA\u306E\u8B58\u5225\u3092\u8AAD\u3081\u307E\u305B\u3093");
@@ -2058,9 +2626,9 @@ function decodeCbor(buf) {
 var APPLE_APP_ATTEST_ROOT = "MIICITCCAaegAwIBAgIQC_O-DvHN0uD7jG5yH2IXmDAKBggqhkjOPQQDAzBSMSYwJAYDVQQDDB1BcHBsZSBBcHAgQXR0ZXN0YXRpb24gUm9vdCBDQTETMBEGA1UECgwKQXBwbGUgSW5jLjETMBEGA1UECAwKQ2FsaWZvcm5pYTAeFw0yMDAzMTgxODMyNTNaFw00NTAzMTUwMDAwMDBaMFIxJjAkBgNVBAMMHUFwcGxlIEFwcCBBdHRlc3RhdGlvbiBSb290IENBMRMwEQYDVQQKDApBcHBsZSBJbmMuMRMwEQYDVQQIDApDYWxpZm9ybmlhMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAERTHhmLW07ATaFQIEVwTtT4dyctdhNbJhFs_Ii2FdCgAHGbpphY3-d8qjuDngIN3WVhQUBHAoMeQ_cLiP1sOUtgjqK9auYen1mMEvRq9Sk3Jm5X8U62H-xTD3FE9TgS41o0IwQDAPBgNVHRMBAf8EBTADAQH_MB0GA1UdDgQWBBSskRBTM72-aEH_pwyp5frq5eWKoTAOBgNVHQ8BAf8EBAMCAQYwCgYIKoZIzj0EAwMDaAAwZQIwQgFGnByvsiVbpTKwSga0kP0e8EeDS4-sQmTvb7vn53O5-FRXgeLhpJ06ysC5PrOyAjEAp5U4xDgEgllF7En3VcE3iexZZtKeYnpqtijVoyFraWVIyd_dganmrduC1bmTBGwD";
 var APPLE_APP_ATTEST_ROOT_SPKI_SHA256 = "1ae751fd29896d0f1f13fe226c063f445d40d8938acc6245c251ecc0679330bd";
 var NONCE_OID = "1.2.840.113635.100.8.2";
-var enc3 = new TextEncoder();
+var enc4 = new TextEncoder();
 var AAGUID_PROD = Uint8Array.from([..."appattest"].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0, 0, 0, 0]));
-var AAGUID_DEV = enc3.encode("appattestdevelop");
+var AAGUID_DEV = enc4.encode("appattestdevelop");
 var eq2 = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 var hexBytes = (hex) => Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
 var sha256 = async (d) => hexBytes(await sha256Hex(d));
@@ -2117,7 +2685,7 @@ async function verifyAppleAppAttest(o) {
   } catch {
     return fail3("APPATTEST_BAD", "\u8A3C\u660E\u3092\u8AAD\u3081\u307E\u305B\u3093");
   }
-  if (keyId.length !== 32) return fail3("APPATTEST_BAD", "\u9375\u306E ID \u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
+  if (keyId.length !== 32) return fail3("APPATTEST_BAD", "\u30AD\u30FC\u306E ID \u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
   let certs;
   let root;
   try {
@@ -2126,12 +2694,12 @@ async function verifyAppleAppAttest(o) {
   } catch {
     return fail3("APPATTEST_BAD", "\u8A3C\u660E\u66F8\u3092\u8AAD\u3081\u307E\u305B\u3093");
   }
-  if (await sha256Hex(root.spki) !== (o.rootSpkiSha256 ?? APPLE_APP_ATTEST_ROOT_SPKI_SHA256)) return fail3("APPATTEST_ROOT", "Apple \u306E\u6839\u306E\u8A3C\u660E\u66F8\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+  if (await sha256Hex(root.spki) !== (o.rootSpkiSha256 ?? APPLE_APP_ATTEST_ROOT_SPKI_SHA256)) return fail3("APPATTEST_ROOT", "Apple \u306E\u30EB\u30FC\u30C8\u8A3C\u660E\u66F8\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
   const all = [...certs, root];
   for (let i = 0; i < all.length; i++) {
     const c = all[i];
     if (o.now < c.notBefore || o.now > c.notAfter) return fail3("APPATTEST_CHAIN", "\u6709\u52B9\u671F\u9593\u306E\u5916\u306E\u8A3C\u660E\u66F8\u304C\u3042\u308A\u307E\u3059");
-    if (i < all.length - 1 && !await signedBy(c, all[i + 1])) return fail3("APPATTEST_CHAIN", "Apple \u306E\u6839\u306E\u8A3C\u660E\u66F8\u306B\u3064\u306A\u304C\u3063\u3066\u3044\u307E\u305B\u3093");
+    if (i < all.length - 1 && !await signedBy(c, all[i + 1])) return fail3("APPATTEST_CHAIN", "Apple \u306E\u30EB\u30FC\u30C8\u8A3C\u660E\u66F8\u306B\u3064\u306A\u304C\u3063\u3066\u3044\u307E\u305B\u3093");
   }
   const leaf = certs[0];
   const ext = leaf.extensions.get(NONCE_OID);
@@ -2144,7 +2712,7 @@ async function verifyAppleAppAttest(o) {
   }
   if (!eq2(nonce, await sha256(concat(authData, o.clientDataHash)))) return fail3("APPATTEST_NONCE", "nonce \u304C\u5408\u3044\u307E\u305B\u3093\uFF08\u5225\u306E\u767B\u9332\u306E\u8A3C\u660E\u3067\u3059\uFF09");
   const pub = p256PublicKeyOf(leaf);
-  if (!pub || !eq2(await sha256(pub), keyId)) return fail3("APPATTEST_KEY", "\u9375\u306E ID \u304C\u8A3C\u660E\u66F8\u306E\u9375\u3068\u9055\u3044\u307E\u3059");
+  if (!pub || !eq2(await sha256(pub), keyId)) return fail3("APPATTEST_KEY", "\u30AD\u30FC\u306E ID \u304C\u8A3C\u660E\u66F8\u306E\u30AD\u30FC\u3068\u9055\u3044\u307E\u3059");
   let a;
   try {
     a = parseAuthData(authData);
@@ -2154,11 +2722,11 @@ async function verifyAppleAppAttest(o) {
   let appId;
   for (const id of o.appIds) if (eq2(a.rpIdHash, await sha256(id))) appId = id;
   if (!appId) return fail3("APPATTEST_APP", "\u8A31\u53EF\u3057\u3066\u3044\u306A\u3044\u30A2\u30D7\u30EA\u306E\u8A3C\u660E\u3067\u3059");
-  if (a.signCount !== 0) return fail3("APPATTEST_BAD", "\u65B0\u3057\u304F\u4F5C\u3063\u305F\u9375\u306E\u8A3C\u660E\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+  if (a.signCount !== 0) return fail3("APPATTEST_BAD", "\u65B0\u3057\u304F\u4F5C\u3063\u305F\u30AD\u30FC\u306E\u8A3C\u660E\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
   const environment = eq2(a.aaguid, AAGUID_PROD) ? "production" : eq2(a.aaguid, AAGUID_DEV) ? "development" : void 0;
   if (!environment) return fail3("APPATTEST_BAD", "\u8A3C\u660E\u306E\u7A2E\u985E\u304C\u9055\u3044\u307E\u3059");
   if (environment === "development" && !o.allowDevelopment) return fail3("APPATTEST_ENV", "\u958B\u767A\u7528\u306E\u8A3C\u660E\u306F\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u305B\u3093");
-  if (!eq2(a.credentialId, keyId)) return fail3("APPATTEST_KEY", "credentialId \u304C\u9375\u306E ID \u3068\u9055\u3044\u307E\u3059");
+  if (!eq2(a.credentialId, keyId)) return fail3("APPATTEST_KEY", "credentialId \u304C\u30AD\u30FC\u306E ID \u3068\u9055\u3044\u307E\u3059");
   return { ok: true, environment, appId, keyId: Array.from(keyId, (b) => b.toString(16).padStart(2, "0")).join(""), receipt };
 }
 
@@ -2168,19 +2736,19 @@ function createAttestationCheck(policy) {
   const required = new Set(policy.require ?? ["approve"]);
   return async ({ who, pub, use, att }) => {
     if (att === void 0 || att === null) {
-      return required.has(use) ? { ok: false, code: "ATTEST_MISSING", message: "\u3053\u306E\u4F7F\u3044\u9053\u306E\u9375\u306B\u306F\u3001\u9375\u306E\u8A3C\u660E\u304C\u5FC5\u8981\u3067\u3059" } : { ok: true };
+      return required.has(use) ? { ok: false, code: "ATTEST_MISSING", message: "\u3053\u306E\u4F7F\u3044\u9053\u306E\u30AD\u30FC\u306B\u306F\u3001\u30AD\u30FC\u306E\u8A3C\u660E\u304C\u5FC5\u8981\u3067\u3059" } : { ok: true };
     }
-    if (typeof att !== "object" || Array.isArray(att)) return { ok: false, code: "ATTEST_BAD", message: "\u9375\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
+    if (typeof att !== "object" || Array.isArray(att)) return { ok: false, code: "ATTEST_BAD", message: "\u30AD\u30FC\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
     const a = att;
     if (a.platform === "android") {
-      if (!policy.android) return { ok: false, code: "ATTEST_PLATFORM", message: "Android \u306E\u9375\u306E\u8A3C\u660E\u306F\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u305B\u3093" };
-      if (!Array.isArray(a.chain) || !a.chain.every((c) => STR(c, 8192))) return { ok: false, code: "ATTEST_BAD", message: "\u9375\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
+      if (!policy.android) return { ok: false, code: "ATTEST_PLATFORM", message: "Android \u306E\u30AD\u30FC\u306E\u8A3C\u660E\u306F\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u305B\u3093" };
+      if (!Array.isArray(a.chain) || !a.chain.every((c) => STR(c, 8192))) return { ok: false, code: "ATTEST_BAD", message: "\u30AD\u30FC\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
       const r = await verifyAndroidAttestation({ ...policy.android, chain: a.chain, pub, use, challenge: await attestationChallenge(who.co, who.by), now: policy.now() });
       return r.ok ? { ok: true } : r;
     }
     if (a.platform === "apple") {
-      if (!policy.apple) return { ok: false, code: "ATTEST_PLATFORM", message: "Apple \u306E\u9375\u306E\u8A3C\u660E\u306F\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u305B\u3093" };
-      if (!STR(a.keyId, 64) || !STR(a.attestation, 12288)) return { ok: false, code: "ATTEST_BAD", message: "\u9375\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
+      if (!policy.apple) return { ok: false, code: "ATTEST_PLATFORM", message: "Apple \u306E\u30AD\u30FC\u306E\u8A3C\u660E\u306F\u53D7\u3051\u4ED8\u3051\u3066\u3044\u307E\u305B\u3093" };
+      if (!STR(a.keyId, 64) || !STR(a.attestation, 12288)) return { ok: false, code: "ATTEST_BAD", message: "\u30AD\u30FC\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
       const r = await verifyAppleAppAttest({
         ...policy.apple,
         attestation: a.attestation,
@@ -2190,12 +2758,12 @@ function createAttestationCheck(policy) {
       });
       return r.ok ? { ok: true } : r;
     }
-    return { ok: false, code: "ATTEST_PLATFORM", message: "\u77E5\u3089\u306A\u3044\u7A2E\u985E\u306E\u9375\u306E\u8A3C\u660E\u3067\u3059" };
+    return { ok: false, code: "ATTEST_PLATFORM", message: "\u77E5\u3089\u306A\u3044\u7A2E\u985E\u306E\u30AD\u30FC\u306E\u8A3C\u660E\u3067\u3059" };
   };
 }
 
 // love-connect-hub/src/rtc.ts
-var enc4 = new TextEncoder();
+var enc5 = new TextEncoder();
 var RTC_SKEW_MS = 12e4;
 var RTC_NONCE_MS = 3e5;
 var RTC_MESSAGE_MAX = 64 * 1024;
@@ -2212,7 +2780,7 @@ function rtcSignedText(m) {
 }
 async function signRtc(signer, p) {
   const body = { v: 1, t: p.t, room: p.room, from: signer.pub, to: p.to, ts: p.now, n: toBase64Url(crypto.getRandomValues(new Uint8Array(16))), b: p.b };
-  return { ...body, sig: toBase64Url(await signer.sign(enc4.encode(rtcSignedText(body)))) };
+  return { ...body, sig: toBase64Url(await signer.sign(enc5.encode(rtcSignedText(body)))) };
 }
 var bad2 = (code, message) => ({ ok: false, code, message });
 function bodyProblem(t, b) {
@@ -2272,7 +2840,7 @@ function sdpFingerprints(sdp) {
 }
 function sdpProblem(sdp) {
   const fps = sdpFingerprints(sdp);
-  if (fps.length === 0) return "\u6697\u53F7\u306E\u9375\u306E\u6307\u7D0B\u304C\u3042\u308A\u307E\u305B\u3093";
+  if (fps.length === 0) return "\u6697\u53F7\u306E\u30AD\u30FC\u306E\u6307\u7D0B\u304C\u3042\u308A\u307E\u305B\u3093";
   if (fps.some((f) => !["sha-256", "sha-384", "sha-512"].includes(f.hash))) return "\u5F31\u3044\u6307\u7D0B\uFF08SHA-1 \u306A\u3069\uFF09\u306F\u4F7F\u3048\u307E\u305B\u3093";
   if (new Set(fps.map((f) => f.hash + " " + f.value)).size !== 1) return "\u6307\u7D0B\u304C\u98DF\u3044\u9055\u3063\u3066\u3044\u307E\u3059";
   return void 0;
@@ -2374,7 +2942,7 @@ function checkAssistSignal(channel, scope, raw) {
 async function verifyControlGrant(p) {
   const g = p.grant;
   if (!g || g.t !== "grant" || g.v !== 1 || !g.b || bodyProblem("grant", g.b)) return { ok: false, code: "RTC_GRANT", message: "\u8A31\u53EF\u306E\u5F62\u304C\u9055\u3044\u307E\u3059" };
-  if (!p.approverKeys.includes(g.from)) return { ok: false, code: "RTC_GRANT", message: "\u672C\u4EBA\u306E\u627F\u8A8D\u306E\u9375\u3067\u7F72\u540D\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
+  if (!p.approverKeys.includes(g.from)) return { ok: false, code: "RTC_GRANT", message: "\u672C\u4EBA\u306E\u627F\u8A8D\u306E\u30AD\u30FC\u3067\u7F72\u540D\u3055\u308C\u3066\u3044\u307E\u305B\u3093" };
   if (g.to !== p.supporter || g.b.sid !== p.sid) return { ok: false, code: "RTC_GRANT", message: "\u5225\u306E\u76F8\u624B\u30FB\u5225\u306E\u63A5\u7D9A\u3078\u306E\u8A31\u53EF\u3067\u3059" };
   const until = g.b.until;
   if (until <= p.now || until - g.ts > RTC_GRANT_MAX_MS || g.ts > p.now + RTC_SKEW_MS) return { ok: false, code: "RTC_GRANT", message: "\u8A31\u53EF\u306E\u671F\u9650\u304C\u5207\u308C\u3066\u3044\u308B\u304B\u3001\u9577\u3059\u304E\u307E\u3059" };
@@ -2495,7 +3063,7 @@ function newSessionId() {
 
 // love-connect-hub/src/rtc-room.ts
 var RTC_ROOM_LIMITS = Object.freeze({
-  /** 直接つなぐ（全員が全員とつなぐ）会議の人数の上限。これより多い会議は、映像を配る中継（SFU）を使う（第23章 次の段階） */
+  /** 直接つなぐ（全員が全員とつなぐ）会議の人数の上限。これより多い会議は、映像を配る中継（SFU）を使う（第23章 次のフェーズ） */
   meetingPeers: 4,
   /** 遠隔支援は 2 人（支援する人と、支援される人） */
   assistPeers: 2,
@@ -2722,7 +3290,7 @@ function createTaskBook(opts) {
         if (!isTaskId(id)) return badId();
         const list = await load();
         const ex = list.find((r) => r.id === id);
-        if (!ex) return { ok: false, code: "TASK_UNKNOWN", field: "tk", message: `\u4F5C\u696D ${id} \u306F\u3001\u3053\u306E\u9053\u5177\u3067\u306F\u4F7F\u308F\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u307E\u305F\u306F\u3001\u7D42\u308F\u3063\u3066\u304B\u3089\u65E5\u6570\u304C\u305F\u3063\u3066\u6D88\u3048\u307E\u3057\u305F\uFF09` };
+        if (!ex) return { ok: false, code: "TASK_UNKNOWN", field: "tk", message: `\u4F5C\u696D ${id} \u306F\u3001\u3053\u306E\u30C4\u30FC\u30EB\u3067\u306F\u4F7F\u308F\u308C\u3066\u3044\u307E\u305B\u3093\uFF08\u307E\u305F\u306F\u3001\u7D42\u308F\u3063\u3066\u304B\u3089\u65E5\u6570\u304C\u305F\u3063\u3066\u6D88\u3048\u307E\u3057\u305F\uFF09` };
         if (ex.state === "ended") return { ok: true, task: ex, already: true };
         ex.state = "ended";
         ex.ended_at = opts.now();
@@ -2757,12 +3325,22 @@ function dueOf(env) {
   return dl > 0 ? env.at + dl : Number.POSITIVE_INFINITY;
 }
 export {
+  ACCESS_TTL_MAX,
+  ACCESS_TTL_MIN,
   APPLE_APP_ATTEST_ROOT,
   APPLE_APP_ATTEST_ROOT_SPKI_SHA256,
   APPROVAL_SKEW_MS,
+  APP_TOKEN_PATHS,
+  AppTokenConfigError,
+  AuthorizationError,
   BATCH_PART_BYTES,
   CLOSE_POLICY,
+  CODE_TTL_MAX,
+  CODE_TTL_MIN,
   CborError,
+  DEFAULT_ACCESS_TTL,
+  DEFAULT_CODE_TTL,
+  DEFAULT_REFRESH_TTL,
   DEVICE_HEADER,
   DEVICE_HTTP_STATUS,
   DEVICE_NONCE_MS,
@@ -2775,9 +3353,14 @@ export {
   HTTP_STATUS,
   LANES,
   LANE_NAMES,
+  MAX_CLIENTS,
+  MAX_PREVIOUS_KEYS,
+  MAX_REDIRECT_URIS,
   MEDIA_CHUNK_BYTES,
   PAIRING_TTL_MS,
   RAW_MAX_BYTES,
+  REFRESH_TTL_MAX,
+  REFRESH_TTL_MIN,
   RTC_CHANNELS,
   RTC_CLOSE,
   RTC_GRANT_MAX_MS,
@@ -2787,6 +3370,7 @@ export {
   RTC_SIGNAL_MAX,
   RTC_SKEW_MS,
   RTC_VIDEO_ORDER,
+  ReauthRequired,
   SECURITY_HEADERS,
   SOCKET_LANES_DEFAULT,
   SPEC_VERSION,
@@ -2796,6 +3380,7 @@ export {
   TASK_ID_RE,
   TOKEN_MAX_CHARS,
   TURN_TTL_SEC,
+  TemporaryFailure,
   USER_HTTP_STATUS,
   USER_PATH,
   aiDelta,
@@ -2807,6 +3392,7 @@ export {
   bearerToken,
   bodyBytes,
   buildHubTables,
+  buildJwks,
   callWithKey,
   canonicalJson,
   certToBase64Url,
@@ -2816,6 +3402,8 @@ export {
   checkVersion,
   compareUrgency,
   createAiAssembler,
+  createAppTokenClient,
+  createAppTokenServer,
   createAttestationCheck,
   createBatchAssembler,
   createCompanyKeys,
@@ -2825,6 +3413,8 @@ export {
   createHttpClient,
   createHttpHandler,
   createMediaAssembler,
+  createMemoryAppTokenStore,
+  createMemoryTokenStorage,
   createReceiver,
   createRestartPolicy,
   createRtcRoom,
@@ -2850,13 +3440,17 @@ export {
   expectTag,
   formatTable,
   fromBase64Url,
+  generateSigningJwk,
   importSealKey,
   importSigningKey,
+  isCodeChallenge,
+  isCodeVerifier,
   isExpired,
   isLane,
   isRetryable,
   isTaskId,
   issuePairingCode,
+  loadSigningKey,
   matchesBody,
   mergeFields,
   newRoomId,
@@ -2869,12 +3463,16 @@ export {
   pairingRequest,
   parseApplicationId,
   parseCert,
+  parseClients,
   parseDer,
   parseKeyDescription,
   parseKeyRef,
+  parsePreviousJwks,
   parseSeqId,
+  parseTtl,
   partCount,
   partId,
+  pkceChallenge,
   planBatch,
   preferVideoCodecs,
   randomId,
@@ -2893,6 +3491,7 @@ export {
   sha256Hex,
   signApproval,
   signEnvelope,
+  signJwt,
   signRtc,
   signedBy,
   splitMedia,
@@ -2900,6 +3499,7 @@ export {
   summarizeRtcStats,
   toBase64Url,
   tuneOpus,
+  validRedirectUri,
   verifyAndroidAttestation,
   verifyAppleAppAttest,
   verifyApproval,
@@ -2907,6 +3507,7 @@ export {
   verifyControlGrant,
   verifyDeviceSignature,
   verifyEnvelope,
+  verifyOwnJwt,
   versionFor,
   withRetry
 };

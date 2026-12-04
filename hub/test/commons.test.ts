@@ -50,7 +50,7 @@ interface Calls {
   hub: string[];
 }
 /** 模擬の fetch：Google と、COMMONS. の 2 つのハブ（account・WORLD ruler.） */
-function fake(opts: { claims?: Record<string, unknown>; nonce: string; person?: string; exchangeOk?: boolean; accountDown?: boolean; approval?: string }) {
+function fake(opts: { claims?: Record<string, unknown>; nonce: string; person?: string; exchangeOk?: boolean; accountDown?: boolean; approval?: string; removed?: boolean }) {
   const calls: Calls = { hub: [] };
   const f = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
@@ -63,7 +63,7 @@ function fake(opts: { claims?: Record<string, unknown>; nonce: string; person?: 
     expect(sig).toBe(await signEnvelope(HUBKEY, rest));
     if (u === env.ACCOUNT_HUB_URL) {
       if (opts.accountDown) return new Response("x", { status: 500 });
-      const r = { v: 1, l: "record", f: "record.account.person.find", id: "r1", co: "loverhetoric", by: "account", at: Date.now(), c: 1, b: e.b.auth_sha === (await ownerHash(SUB)) ? { code: "ok", id: opts.person ?? PERSON } : { code: "not_found" } };
+      const r = { v: 1, l: "record", f: "record.account.person.find", id: "r1", co: "loverhetoric", by: "account", at: Date.now(), c: 1, b: e.b.auth_sha === (await ownerHash(SUB)) && !opts.removed ? { code: "ok", id: opts.person ?? PERSON } : { code: "no_person" } }; // 台帳に無い Google の本物の返事は no_person（HUB. 規格書 第19章・ac_lookup）
       return Response.json({ ok: true, env: { ...r, sig: await signEnvelope(HUBKEY, r) } });
     }
     if (u === "https://world-rulers.loverhetoric.com/hub") {
@@ -77,7 +77,7 @@ function fake(opts: { claims?: Record<string, unknown>; nonce: string; person?: 
 
 function hubOf(state: () => "pending" | "approved" | "denied" | "gone", extra: Partial<CommonsHub> = {}): CommonsHub & { requested: string[] } {
   const requested: string[] = [];
-  return { requested, isRegistered: async () => true, request: async (p) => (requested.push(p.summary), "ap-1"), state: async () => state(), ...extra };
+  return { requested, match: async () => "owner", request: async (p) => (requested.push(p.summary), "ap-1"), state: async () => state(), ...extra };
 }
 
 async function callback(e: Env, b: Awaited<ReturnType<typeof begin>>, f: typeof fetch, hub?: CommonsHub, cookie = b.cookie) {
@@ -293,6 +293,59 @@ describe("認可の流れ（Google → 本人照合 → Face ID → 認可コー
     log.mockRestore();
     expect(lines.map((s) => JSON.parse(s))).toEqual([{ ev: "commons-person-find", code: "ok", matched: false, found: "00000000-0000-4000-8000-000000000000" }]);
     expect(lines.join("")).not.toContain(await ownerHash(SUB));
+  });
+
+  it("台帳に無い Google（no_person）は、断るだけでなく新規登録（アカウントセンター）へ案内し、済んだら同じ接続の認可画面へ戻る（§14 項 12-2）", async () => {
+    await connectWithRepo("acme/widget");
+    const e = ready();
+    const b = await begin(e);
+    const { f, calls } = fake({ nonce: b.nonce, claims: { sub: "not-registered-yet" } });
+    const cb = await callback(e, b, f);
+    expect(cb.status).toBe(403);
+    expect(calls.hub).toEqual(["record.account.person.find"]); // 承認は依頼しない・人は作らない
+    const html = await cb.text();
+    expect(html).toContain("この Google アカウントは登録されていません");
+    const href = /<a class="btn" href="([^"]+)">Googleで新規登録<\/a>/.exec(html)?.[1]?.replace(/&amp;/g, "&");
+    expect(href).toBeTruthy();
+    const signup = new URL(href!);
+    expect(signup.origin).toBe("https://account.loverhetoric.com");
+    expect(signup.pathname).toBe("/");
+    const back = new URL(signup.searchParams.get("return_to")!);
+    expect(back.origin + back.pathname).toBe(`${MOUNT_BASE}/oauth/authorize`); // 項 11-4 の一覧（/upbeater/〜）だけ
+    expect(back.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(back.searchParams.get("client_id")).toBe(b.clientId);
+    expect(back.searchParams.get("state")).toBe("st-9");
+    // 戻った先の認可画面がそのまま開ける（保存していない code_challenge_method も足してある）
+    const again = await handleCommonsAuthorize(new Request(back.toString().replace(MOUNT_BASE, NEW)), e, MOUNT_BASE);
+    expect(again.status).toBe(200);
+    expect(await again.text()).toContain("Googleでログイン");
+  });
+
+  it("登録済みだが別の人には新規登録を案内しない。アカウントセンターの設定が無い時もボタンを出さない", async () => {
+    await connectWithRepo("acme/widget");
+    const e = ready();
+    const b = await begin(e);
+    const other = await callback(e, b, fake({ nonce: b.nonce, person: "00000000-0000-4000-8000-000000000000" }).f);
+    expect(other.status).toBe(403);
+    expect(await other.text()).not.toContain("Googleで新規登録");
+    const e2 = { ...e, ACCOUNT_CENTER_URL: undefined } as Env;
+    const b2 = await begin(e2);
+    const none = await callback(e2, b2, fake({ nonce: b2.nonce, claims: { sub: "not-registered-yet" } }).f);
+    expect(none.status).toBe(403);
+    expect(await none.text()).not.toContain("Googleで新規登録");
+  });
+
+  it("照合の結果は貯めない：同じ Google でも、台帳から外された後の接続は通らない（§14 項 8-5）", async () => {
+    await connectWithRepo("acme/widget");
+    const e = ready();
+    const b1 = await begin(e);
+    const first = fake({ nonce: b1.nonce });
+    expect((await callback(e, b1, first.f)).status).toBe(200); // ひもづいている間は通る（承認の待ちへ）
+    const b2 = await begin(e);
+    const second = fake({ nonce: b2.nonce, removed: true }); // 同じ Google が台帳から外された
+    const cb = await callback(e, b2, second.f);
+    expect(cb.status).toBe(403);
+    expect(second.calls.hub).toEqual(["record.account.person.find"]); // 接続のたびに台帳を読み、承認は依頼しない
   });
 
   it("確かめられない時（account ハブが落ちている）は 503。承認は依頼しない", async () => {
