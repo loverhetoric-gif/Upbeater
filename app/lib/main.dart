@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'app_service.dart';
+import 'natural_tune_service.dart';
 import 'console_service.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
 import 'ui/console_home.dart';
 import 'ui/home_screen.dart';
+import 'ui/launch_shell.dart';
 import 'ui/register_screen.dart';
 import 'ui/theme.dart';
 
@@ -29,6 +31,9 @@ ConsoleNotifier buildConsoleNotifier(ConsoleService console) {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // NATURAL TUNE.：保存した段階ですぐ立ち上げ、端末の値は裏で読み直す
+  final tune = NaturalTuneService();
+  await tune.init();
   // iOS では受け手の導入処理が対象外（OS の仕組みで他のアプリを入れられない）ため、
   // 管理画面だけのアプリとして起動する。AppService は iOS 用のモジュールが無く作れない
   if (Platform.isIOS) {
@@ -37,7 +42,7 @@ Future<void> main() async {
     // バックグラウンド更新（BGAppRefresh）でも完了を確認する。
     // 実行間隔は OS が決めるため保証されない（ポーリングの補助と位置づける）
     await registerConsoleBackgroundRefresh();
-    runApp(UpbeaterConsoleApp(service: console, notifier: buildConsoleNotifier(console)));
+    runApp(NaturalTuneScope(notifier: tune, child: UpbeaterConsoleApp(service: console, notifier: buildConsoleNotifier(console))));
     return;
   }
   final service = await AppService.create();
@@ -47,7 +52,10 @@ Future<void> main() async {
     defaultHubUrl: service.state.hubUrl ?? ConsoleService.defaultConsoleHubUrl,
   );
   await console.init();
-  runApp(UpbeaterApp(service: service, consoleService: console, consoleNotifier: buildConsoleNotifier(console)));
+  runApp(NaturalTuneScope(
+    notifier: tune,
+    child: UpbeaterApp(service: service, consoleService: console, consoleNotifier: buildConsoleNotifier(console)),
+  ));
 }
 
 /// iOS 用：管理画面だけのアプリ
@@ -63,6 +71,7 @@ class UpbeaterConsoleApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildConsoleTheme(),
       darkTheme: buildConsoleTheme(),
+      builder: (context, child) => RhetoricShell(child: child!),
       home: ConsoleLockGate(service: service, notifier: notifier),
     );
   }
@@ -104,6 +113,7 @@ class _UpbeaterAppState extends State<UpbeaterApp> with WidgetsBindingObserver {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
+      builder: (context, child) => RhetoricShell(child: child!),
       home: ListenableBuilder(
         listenable: widget.service,
         builder: (context, _) => widget.service.registered

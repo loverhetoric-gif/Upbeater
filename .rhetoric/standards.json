@@ -1,7 +1,7 @@
 {
   "rhetoricism": {
-    "version": "1.5.6",
-    "note": "P34 の文言は直した。未適合：NATURAL TUNE.（第1層 11）と動きを減らす設定（第2層 10）が無い。起動演出（1.6.0）は別作業"
+    "version": "1.7.0",
+    "note": "アプリ（app/。iOS・macOS・Android の Flutter）：起動演出は共通部品の起動画面 RhetoricLaunchScreen（短縮版。LAUNCH-MOTION.md §4-1）を app/lib/ui/launch_shell.dart の RhetoricShell で本画面に重ねる（部品の写しは app/packages/rhetoricism_launch_motion。出どころは VENDOR.json）。OS の起動画面は地の色だけ（iOS の LaunchGround・Android の launch_ground と SplashScreen・macOS の窓）。NATURAL TUNE.（第1層 11）は app/lib/core/natural_tune.dart と natural_tune_service.dart（判定は PLEATS. と同じ見本で試験）。「省」は起動演出を最初から完成形・画面の切り替えの動きを止める・通知の定期確認を前面にいる時だけにする。動きを減らす設定（第2層 10）は reduceMotionOf で画面の切り替えの動きを止める。残り：「標準」の 60Hz の上限は Flutter に画面の書き換えの上限を決める手段が無く未適用（常に動く飾りは無い）。Hub の画面（ログイン・承認）は認可の手続きのため起動演出の対象外。P34 の文言は直した"
   },
   "commons": {
     "version": "0.3.10",

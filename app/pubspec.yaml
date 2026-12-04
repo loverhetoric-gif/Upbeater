@@ -43,6 +43,9 @@ dependencies:
   local_auth: ^2.3.0
   flutter_local_notifications: ^23.0.4
   workmanager: ^0.10.10
+  # RhetoricISM の起動演出（LAUNCH-MOTION.md）。写しの出どころは packages/rhetoricism_launch_motion/VENDOR.json
+  rhetoricism_launch_motion:
+    path: packages/rhetoricism_launch_motion
 
 dev_dependencies:
   flutter_test:

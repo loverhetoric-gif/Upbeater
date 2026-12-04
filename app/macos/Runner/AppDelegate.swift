@@ -15,8 +15,32 @@ class AppDelegate: FlutterAppDelegate {
         guard call.method == "getToken" else { return result(FlutterMethodNotImplemented) }
         self?.requestPushToken(result)
       }
+      setUpNaturalTune(controller.engine.binaryMessenger)
     }
     super.applicationDidFinishLaunching(notification)
+  }
+
+  /// NATURAL TUNE.（RhetoricISM）：メモリ・発熱・節電を Dart（natural_tune_service.dart）へ渡す。値は端末の中だけで使う
+  private var naturalTuneChannel: FlutterMethodChannel?
+
+  private func setUpNaturalTune(_ messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "upbeater/natural_tune", binaryMessenger: messenger)
+    naturalTuneChannel = channel
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "readings" else { return result(FlutterMethodNotImplemented) }
+      let info = ProcessInfo.processInfo
+      result([
+        "memoryGB": Double(info.physicalMemory) / 1_073_741_824,
+        "thermal": info.thermalState.rawValue,
+        "lowPower": info.isLowPowerModeEnabled,
+      ])
+    }
+    // 発熱と節電は変わったらすぐ知らせる（決まり 2：即座に反映）
+    for name in [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        self?.naturalTuneChannel?.invokeMethod("changed", arguments: nil)
+      }
+    }
   }
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

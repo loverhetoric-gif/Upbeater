@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RhetoricISM の起動画面の地の色（LAUNCH-MOTION.md §6。tokens/launch-motion.json の colors.light.ground）。白地 -->
+<resources>
+    <color name="launch_ground">#FAFAFA</color>
+</resources>

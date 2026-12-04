@@ -1,0 +1,206 @@
+{
+ "$comment": "NATURAL TUNE. の試験の見本。PLEATS.（pleats-app の shared/natural-tune-vectors.json）の levels・settles をそのまま写した。iPhone・Android の PLEATS. と同じ判定になることを確かめる",
+ "levels": [
+  {
+   "name": "8GB 級・8 個・ふつう・節電なし",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "high"
+  },
+  {
+   "name": "4GB 級（3.7GB と読める）は標準",
+   "r": {
+    "memoryGB": 3.7,
+    "cores": 6,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "standard"
+  },
+  {
+   "name": "6GB 級（5.5GB と読める）は高",
+   "r": {
+    "memoryGB": 5.5,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "high"
+  },
+  {
+   "name": "2GB 級（1.8GB と読める）は省",
+   "r": {
+    "memoryGB": 1.8,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "ちょうど 4GB は標準・ちょうど 2GB は省",
+   "r": {
+    "memoryGB": 2,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "CPU 4 個は標準",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 4,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "standard"
+  },
+  {
+   "name": "CPU 2 個は省",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 2,
+    "thermal": 0,
+    "lowPower": false
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "発熱やや高いは標準",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 1,
+    "lowPower": false
+   },
+   "expected": "standard"
+  },
+  {
+   "name": "発熱高いは省",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 2,
+    "lowPower": false
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "発熱危険は省",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 3,
+    "lowPower": false
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "節電は省",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": true
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "メモリ不足の知らせは省",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "thermal": 0,
+    "lowPower": false,
+    "memoryPressure": true
+   },
+   "expected": "saver"
+  },
+  {
+   "name": "読めない項目は標準とみなす（発熱）",
+   "r": {
+    "memoryGB": 7.5,
+    "cores": 8,
+    "lowPower": false
+   },
+   "expected": "standard"
+  },
+  {
+   "name": "読めない項目は標準とみなす（全部）",
+   "r": {},
+   "expected": "standard"
+  },
+  {
+   "name": "一番厳しい項目に合わせる",
+   "r": {
+    "memoryGB": 3.7,
+    "cores": 8,
+    "thermal": 2,
+    "lowPower": false
+   },
+   "expected": "saver"
+  }
+ ],
+ "settles": [
+  {
+   "name": "下げるのはすぐ",
+   "applied": "high",
+   "computed": "saver",
+   "pendingSince": 1000,
+   "now": 2000,
+   "expected": "saver",
+   "expectedPending": null
+  },
+  {
+   "name": "同じなら待たない",
+   "applied": "standard",
+   "computed": "standard",
+   "pendingSince": 1000,
+   "now": 2000,
+   "expected": "standard",
+   "expectedPending": null
+  },
+  {
+   "name": "上げるときは待ち始める",
+   "applied": "saver",
+   "computed": "high",
+   "pendingSince": null,
+   "now": 5000,
+   "expected": "saver",
+   "expectedPending": 5000
+  },
+  {
+   "name": "60 秒たっていなければ待つ",
+   "applied": "saver",
+   "computed": "high",
+   "pendingSince": 5000,
+   "now": 64999,
+   "expected": "saver",
+   "expectedPending": 5000
+  },
+  {
+   "name": "60 秒たったら上げる",
+   "applied": "saver",
+   "computed": "high",
+   "pendingSince": 5000,
+   "now": 65000,
+   "expected": "high",
+   "expectedPending": null
+  },
+  {
+   "name": "待っている間に下がったら待つのをやめる",
+   "applied": "standard",
+   "computed": "saver",
+   "pendingSince": 5000,
+   "now": 30000,
+   "expected": "saver",
+   "expectedPending": null
+  }
+ ]
+}

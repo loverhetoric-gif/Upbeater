@@ -324,3 +324,13 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 - GitHub の操作の失敗の記録には、リポジトリと PR 番号（`detail.pr_number`）を入れる。登録制は廃止したので `repo_not_allowed` は要対応にしない
 - **手で外す・戻す**：MCP `resolve_operations`（id と理由）・`reopen_operations`。アプリの要対応のカードからも「解決済みにする」で外せる
 - `list_operations` は `needs_human_only` の時に未解決の総数 `open_total` も返す
+
+## RhetoricISM 1.7.0 の適合：起動演出・NATURAL TUNE.・動きを減らす設定（2026-12-05）
+
+- **起動演出**（RhetoricISM `LAUNCH-MOTION.md` §4-1）：独自の演出が無いアプリとして、共通部品の起動画面 `RhetoricLaunchScreen`（短縮版 3.4 秒 → 0.4 秒止める → 0.3 秒で溶ける。演出中のタップで完成形へ）を本画面の上に重ねる（`app/lib/ui/launch_shell.dart` の `RhetoricShell`。`MaterialApp.builder` で iOS・macOS・Android の全部に入る）。部品は `app/packages/rhetoricism_launch_motion` に写し、`pubspec.yaml` の `path:` で指す（RhetoricISM は非公開のリポジトリで、ビルドの Mac から `git:` で取れないため。出どころのコミットは `VENDOR.json`）。部品の中身は手で直さない
+- コールド起動だけで流す（`RhetoricShell` の State はプロセスに 1 つで、復帰では作り直されない）。準備（`AppService`・`ConsoleService` の読み込み）は `runApp` の前に済ませるので `isReady` は最初から true
+- **OS の起動画面**（§6）は地の色だけ：iOS は `LaunchScreen.storyboard` の背景を色セット `LaunchGround`（白 `#FAFAFA`／墨 `#141414`）にし、Flutter 既定の `LaunchImage` を外した。Android は `values`・`values-night` の `launch_ground` と、Android 12 以降の `windowSplashScreenBackground`（アイコンは透明）。macOS は窓と `FlutterViewController` の背景を同じ色にする
+- **NATURAL TUNE.**（第1層 11）：判定は `app/lib/core/natural_tune.dart`（純粋な関数。PLEATS. と同じ見本 `app/test/fixtures/natural_tune_vectors.json` で試験）、実行役は `app/lib/natural_tune_service.dart`。端末の部品（MethodChannel `upbeater/natural_tune`）がメモリ・発熱・節電を返し、発熱・節電の変化は `changed` で知らせる。CPU の数・ディスプレイのヘルツ・OS のバージョンは Dart から読む。判定した段階（名前だけ）を `natural_tune.json` に保存し、次回はそれで立ち上げて裏で読み直す。端末の情報は外に送らない。設定の画面に、いまの段階を出す
+- 段階の使い道：「省」は ①起動演出を最初から完成形 ②画面の切り替えの動きを止める ③管理画面の通知の定期確認（ポーリング）を前面にいる時だけにする。「標準」の 60Hz の上限は、Flutter に画面の書き換えの上限を決める手段が無いため当てていない（Upbeater の画面に常に動く飾りは無い）。端末への導入は 1 件ずつなので、同時実行の数は段階で変わらない
+- **動きを減らす設定**（第2層 10）：OS の「視差効果を減らす」「アニメーションを削除」（Flutter の `disableAnimations`）か「省」の時は、`reduceMotionOf` が true になり、画面の切り替えの動きを止める。起動演出は部品が同じ設定を読んで完成形を出す
+- Hub の画面（ログイン・承認・接続コードのページ）はアプリの画面ではなく認可の手続きなので、起動演出は入れない
