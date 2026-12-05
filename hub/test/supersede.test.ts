@@ -52,6 +52,9 @@ describe("定義：supersede と heavy", () => {
     expect(supersedeMode(wf(CHECK, ".upbeater/check.yml"))).toBe("queued");
     const q = `on: push\njobs:\n  a:\n    runs-on: linux\n    concurrency: { group: g, cancel-in-progress: false }\n    steps: [{ run: x }]\n`;
     expect(supersedeMode(wf(q))).toBe("off");
+    // TestFlight で端末への入れ込みを 1 つに絞る group（cancel-in-progress: false）は、実行中を中断せず、始まっていない古い実行だけ取り消す
+    const tf = `name: testflight\non: { push: { branches: [main] } }\njobs:\n  ios:\n    runs-on: macos\n    concurrency:\n      group: install-ios\n      cancel-in-progress: false\n    steps: [{ run: x }]\n`;
+    expect(supersedeMode(wf(tf, ".upbeater/testflight.yml"))).toBe("queued");
   });
 
   it("supersede を定義で選べる。誤った値は行番号つきで報告する", () => {
