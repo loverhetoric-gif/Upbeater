@@ -65,7 +65,7 @@ jobs:
 
 - 同じリポジトリ・同じ定義ファイル・同じ枝への **push** で新しい実行ができたら、その枝への push で作られた古い実行（完了していないもの）を自動で取り消す。理由は「新しい実行に置き換わりました」。タグ・PR・手動・定期の実行は対象にしない（手動の入力の違う実行を消さない）
 - 最上位の `supersede` で選ぶ：`queued`（まだ始まっていない古い実行だけ取り消す。1 件でもジョブを受け取った実行は最後まで動かす）・`in-progress`（実行中の古い実行も取り消す。実行中のジョブには中断を指示する）・`off`（取り消さない）
-- 既定：公開・TestFlight の定義（ファイル名か名前に testflight・deploy・release・publish・公開・配信・デプロイを含む。完了の通知の分類と同じ）は `in-progress`、それ以外は `queued`。ただし、ジョブの `concurrency` で `cancel-in-progress: false`（すべて順番に実行）を明示した定義は `off`
+- 既定：公開・TestFlight の定義（ファイル名か名前に testflight・deploy・release・publish・公開・配信・デプロイを含む。完了の通知の分類と同じ）は `in-progress`、それ以外は `queued`。ただし、ジョブの `concurrency` で `cancel-in-progress: false` を明示した定義は、実行中のものを中断しない：公開・TestFlight の定義は `queued`（端末への入れ込みなど、group で同時に 1 つに絞る時の指定。始まっていない古い実行は要らないので取り消す）、それ以外は `off`（すべて順番に実行）
 - ジョブの `concurrency` はこれまでどおり別に効く（明示した group の動きは変えない）
 - D1：古い実行の探索は `runs_owner_created` の索引で直近 48 時間の実行だけを読む（新しい索引・列は足さない）。書き込みは取り消す行だけ
 

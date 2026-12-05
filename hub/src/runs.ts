@@ -79,9 +79,11 @@ export function concurrencyGroup(group: string, e: Pick<EventInfo, "kind" | "ref
 /** 古い実行の自動取り消しの方式（定義で省くと、公開・TestFlight は実行中も、それ以外は始まっていないものだけ。cancel-in-progress: false を明示した定義は取り消さない） */
 export function supersedeMode(w: Pick<Workflow, "file" | "name" | "supersede" | "jobs">): Supersede {
   if (w.supersede) return w.supersede;
-  // ジョブの concurrency で cancel-in-progress: false（すべて順番に実行）を明示した定義は取り消さない
-  if (w.jobs.some((j) => j.concurrency && !j.concurrency.cancelInProgress)) return "off";
-  return classifyWorkflow(w.file, w.name) ? "in-progress" : "queued";
+  const release = classifyWorkflow(w.file, w.name) !== null;
+  // ジョブの concurrency で cancel-in-progress: false を明示した定義は、実行中のものを中断しない。
+  // 公開・TestFlight は始まっていない古い実行だけ取り消し、それ以外はすべて順番に実行する
+  if (w.jobs.some((j) => j.concurrency && !j.concurrency.cancelInProgress)) return release ? "queued" : "off";
+  return release ? "in-progress" : "queued";
 }
 
 /** 重いジョブの推定に使う、手順の中の組み立ての道具（特定のアプリに依らない一般的な道具の名前だけ） */
