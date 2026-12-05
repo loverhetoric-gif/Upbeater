@@ -10,7 +10,7 @@ import { forwardToLifelive } from "../lifelive";
 import type { Env, RepoRow } from "../env";
 import { json } from "../http";
 import { recordOperation } from "../operations";
-import type { EventInfo } from "../runs";
+import { skipEventForLocalChecks, type EventInfo } from "../runs";
 
 const MAX_BODY = 25 * 1024 * 1024;
 
@@ -158,11 +158,14 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   const full = (payload.repository?.full_name ?? "").toLowerCase();
   const repos = (await env.DB.prepare("SELECT * FROM repos WHERE full_name = ?").bind(full).all<RepoRow>()).results;
   if (repos.length === 0) return json({ ok: true, ignored: "not_registered" }, 202);
-  await env.DB.prepare("UPDATE webhook_deliveries SET owner_id = ? WHERE delivery_id = ?").bind(repos[0]!.owner_id, delivery).run();
+  // 検査は手元で行う：PR と既定の枝以外への push では実行を作らない。Durable Object を呼ばず、GitHub も読まず、D1 にも書かない（docs/DESIGN.md「検査は手元で行う」）
+  const targets = repos.filter((r) => !skipEventForLocalChecks(env, r, ev.info));
+  if (targets.length === 0) return json({ ok: true, ignored: "local_checks" }, 202);
+  await env.DB.prepare("UPDATE webhook_deliveries SET owner_id = ? WHERE delivery_id = ?").bind(targets[0]!.owner_id, delivery).run();
 
   const outcomes: Record<string, EventOutcome["status"]> = {};
   try {
-    for (const repo of repos) {
+    for (const repo of targets) {
       // 無限の連鎖を防ぐ：Upbeater 自身のコミットは、設定しない限りイベントとして扱わない
       if (isOwnCommit(env, payload) && !repo.trigger_on_own_commits && !(await isRequestedChange(env, full, event, payload))) {
         await recordOperation(env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "own_commit", status: "ok", reason: "Upbeater 自身のコミットのためイベントとして扱いません" });

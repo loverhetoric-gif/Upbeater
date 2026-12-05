@@ -10,7 +10,7 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, rerunFailed, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -128,6 +128,8 @@ export class RepoCoordinator extends DurableObject<Env> {
   }
 
   private async handleEvent(p: PendingEvent, repo: RepoRow, fromAlarm = false): Promise<EventOutcome> {
+    // 検査は手元で行う：PR と既定の枝以外への push は、GitHub を読まず、記録も書かずに終える（公開の前から待ち行列に残っていた分も含む）
+    if (skipEventForLocalChecks(this.env, repo, p.event)) return { status: "skipped", reason: "検査は手元で行うため、実行を作りません" };
     // 一時停止中はイベントを受け付けない（手動実行は除く）。再開後の定期照合で、既定ブランチの最新に追いつく
     if (repo.paused && p.event.kind !== "manual") {
       await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "paused", status: "ok", reason: "一時停止中のため実行しません", detail: { kind: p.event.kind, sha: p.event.sha } });

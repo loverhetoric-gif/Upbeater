@@ -27,6 +27,11 @@ export interface Env {
   HUB_URL?: string;
   /** "1" のときだけ、定期の処理で GitHub の既定ブランチを読み、取りこぼした push を照合する（既定は動かさない） */
   RECONCILE_GITHUB?: string;
+  /**
+   * 検査は手元で行う（docs/DESIGN.md「検査は手元で行う」）。既定はオン（無い・"1" などはオン。"0"・"false"・"off" だけオフ）。
+   * オンの間は、PR と既定の枝以外への push では実行を作らず、既定の枝への push では枝の指定の無い push の定義だけを動かさない
+   */
+  LOCAL_CHECKS?: string;
   /** テスト用：Google の API への接続口と URL */
   GCP_API?: Fetcher;
   GCP_TOKEN_URL?: string;

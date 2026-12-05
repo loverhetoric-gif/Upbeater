@@ -37,6 +37,27 @@ export function toMatchEvent(e: EventInfo): Event {
   }
 }
 
+/** 「検査は手元で行う」がオンか（既定はオン。"0"・"false"・"off" だけがオフ） */
+export function localChecksEnabled(env: Pick<Env, "LOCAL_CHECKS">): boolean {
+  const v = (env.LOCAL_CHECKS ?? "").trim().toLowerCase();
+  return !["0", "false", "off"].includes(v);
+}
+
+/**
+ * 「検査は手元で行う」で、このイベントでは実行を 1 件も作らないか。
+ * PR と、既定の枝以外への push が対象（タグ・手動・定期・ブランチの削除は今まで通り）
+ */
+export function skipEventForLocalChecks(env: Pick<Env, "LOCAL_CHECKS">, repo: Pick<RepoRow, "default_branch">, e: Pick<EventInfo, "kind" | "branch" | "tag">): boolean {
+  if (!localChecksEnabled(env)) return false;
+  if (e.kind === "pull_request") return true;
+  return e.kind === "push" && !e.tag && e.branch !== repo.default_branch;
+}
+
+/** 枝の指定の無い push の定義か（on.push があり、branches が無い・空）。「検査は手元で行う」で既定の枝への push でも動かさない */
+export function isUnnamedPush(w: Pick<Workflow, "on">): boolean {
+  return w.on.push !== undefined && (w.on.push.branches?.length ?? 0) === 0;
+}
+
 export interface CreatedRun {
   run_id: string;
   number: number;
@@ -69,6 +90,9 @@ function problemsSummary(problems: Problem[]): string {
 /** 定義ファイルの一覧とイベントから run を作る */
 export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now()): Promise<CreatedRun[]> {
   const created: CreatedRun[] = [];
+  if (skipEventForLocalChecks(env, repo, e)) return created;
+  // 既定の枝への push では、枝の指定の無い push の定義（すべての push で動く検査）を動かさない。名指しの定義（公開・TestFlight など）は動かす
+  const skipUnnamed = localChecksEnabled(env) && e.kind === "push" && !e.tag && e.branch === repo.default_branch;
   for (const f of files) {
     if (e.workflowFile && f.path !== e.workflowFile) continue;
     const parsed = parseWorkflow(f.path, f.text);
@@ -100,6 +124,7 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
       continue;
     }
     const w = parsed.workflow;
+    if (skipUnnamed && isUnnamedPush(w)) continue;
     if (!triggerMatches(w.on, toMatchEvent(e))) continue;
     created.push(await createRun(env, repo, w, e, now));
   }

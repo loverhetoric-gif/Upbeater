@@ -55,6 +55,8 @@ export default defineConfig(async () => {
             GCP_RUN_BASE: "https://github-mock.test/__gcp/run",
             // LIFElive へは渡さない（受け渡しは test/lifelive.test.ts で確かめる）
             LIFELIVE_EVENTS_URL: "",
+            // 既存の試験は今まで通りの動き（検査を Upbeater で動かす）で確かめる。オンの動きは test/local-checks.test.ts で確かめる
+            LOCAL_CHECKS: "0",
           },
           // WORLD ruler. の中継（world-rulers-relay）の代わり：承認の依頼に決まった ID を返すだけ（Service binding で届くことの確かめに使う）
           serviceBindings: { GITHUB_API: "github-mock", GCP_API: "github-mock", WORLDRULERS_RELAY: "world-rulers-relay" },
