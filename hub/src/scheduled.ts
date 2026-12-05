@@ -11,7 +11,7 @@ import { coordinatorCall } from "./coordinator";
 import type { Env, JobRow, JobSpec, RepoRow } from "./env";
 import { createGitHubClient, parseRepo, type GitHubClient } from "./github";
 import { operationStatement, recordOperation } from "./operations";
-import { HEARTBEAT_TIMEOUT_MS, MAX_ATTEMPTS } from "./routes/runner";
+import { HEARTBEAT_TIMEOUT_MS, MAX_ATTEMPTS, RUNNER_ONLINE_MS } from "./routes/runner";
 import { latestDue, parseCron, type Workflow } from "./workflow";
 
 /** 実行の上限を過ぎてから打ち切るまでの猶予（Runner 自身の打ち切りを待つ） */
@@ -109,6 +109,15 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
 export async function noticeWaitingJobs(env: Env, now = Date.now()): Promise<number> {
   const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?").bind(now - NO_RUNNER_NOTICE_MS).all<JobRow>();
   for (const j of rows.results) {
+    // 受け取れる Runner が動いていて、ほかのジョブを実行中なら、枠・列の順番待ち（Runner 不在ではない）。お知らせしない
+    const busy = await env.DB.prepare(
+      `SELECT 1 FROM runners n WHERE n.owner_id = ? AND n.revoked_at IS NULL AND n.last_seen_at > ?
+         AND NOT EXISTS (SELECT 1 FROM json_each(?) l WHERE l.value NOT IN (SELECT value FROM json_each(n.labels)))
+         AND EXISTS (SELECT 1 FROM jobs c WHERE c.status = 'claimed' AND c.runner_id = n.id) LIMIT 1`,
+    )
+      .bind(j.owner_id, now - RUNNER_ONLINE_MS, j.runs_on)
+      .first();
+    if (busy) continue;
     const claimed = await env.DB.prepare("UPDATE jobs SET waiting_notified = 1 WHERE id = ? AND waiting_notified = 0").bind(j.id).run();
     if ((claimed.meta.changes ?? 0) !== 1) continue;
     // 同じラベルの「受け取らない」は 1 件に束ねる（docs/DESIGN.md「要対応の整理」）

@@ -97,7 +97,7 @@ func (h *Hub) Enqueue(j *hub.Job) {
 	if j.Job.Attempt == 0 {
 		j.Job.Attempt = 1
 	}
-	h.heavy[j.Job.ID] = j.Job.Heavy
+	h.heavy[j.Job.ID] = j.Job.Heavy != nil && *j.Job.Heavy
 	h.queue = append(h.queue, j)
 	h.jobs[j.Job.ID] = &JobState{Job: j, Status: "queued", Logs: map[int]string{}}
 }
@@ -227,7 +227,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		// 重い枠が埋まっている Runner には重いジョブを渡さない
 		idx := -1
 		for i, q := range h.queue {
-			if q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
+			if q.Job.Heavy != nil && *q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
 				continue
 			}
 			idx = i

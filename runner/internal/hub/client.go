@@ -182,8 +182,8 @@ type Job struct {
 		Matrix         map[string]any `json:"matrix"`
 		TimeoutMinutes int            `json:"timeout_minutes"`
 		Rerunnable     bool           `json:"rerunnable"`
-		// Heavy は重いジョブ（Runner の重い枠を使う）。古い Hub は送らない（false）
-		Heavy bool `json:"heavy"`
+		// Heavy は重いジョブ（Runner の重い枠を使う）。古い Hub は送らない（nil）。その時 Runner はそのジョブだけを動かす
+		Heavy *bool `json:"heavy"`
 	} `json:"job"`
 	JobToken string `json:"job_token"`
 	Repo     struct {

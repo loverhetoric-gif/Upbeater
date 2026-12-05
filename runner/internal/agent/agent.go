@@ -132,7 +132,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		active       = map[string]bool{} // 実行中のジョブの保持用のディレクトリの名前
 		running      int
 		heavyRunning int
-		wg           sync.WaitGroup
+		// 重さが分からないジョブ（古い Hub）の実行中は、ほかを受け取らない（重いジョブを並べないため）
+		exclusive int
+		wg        sync.WaitGroup
 	)
 	// ジョブが終わって枠が空いた知らせ
 	freed := make(chan struct{}, 1)
@@ -156,7 +158,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			lastRecover = time.Now()
 		}
 		mu.Lock()
-		full := running >= maxJobs
+		full := running >= maxJobs || exclusive > 0
 		heavyOK := heavyRunning < maxHeavy
 		mu.Unlock()
 		if full {
@@ -194,12 +196,16 @@ func (a *Agent) Run(ctx context.Context) error {
 			wait(ctx, freed, jitter(a.PollInterval))
 			continue
 		}
-		heavy := j.Job.Heavy
+		heavy := j.Job.Heavy != nil && *j.Job.Heavy
+		unknown := j.Job.Heavy == nil
 		name := logship.SpoolName(j.Job.ID, j.Job.Attempt)
 		mu.Lock()
 		running++
 		if heavy {
 			heavyRunning++
+		}
+		if unknown {
+			exclusive++
 		}
 		active[name] = true
 		mu.Unlock()
@@ -211,6 +217,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			running--
 			if heavy {
 				heavyRunning--
+			}
+			if unknown {
+				exclusive--
 			}
 			delete(active, name)
 			mu.Unlock()
@@ -233,7 +242,10 @@ func (a *Agent) Run(ctx context.Context) error {
 // runOne はジョブを 1 件実行し、結果をログに書く。
 func (a *Agent) runOne(ctx context.Context, j *hub.Job, spoolDir string) {
 	heavy := ""
-	if j.Job.Heavy {
+	switch {
+	case j.Job.Heavy == nil:
+		heavy = "・重さが分からないため、このジョブだけを動かします"
+	case *j.Job.Heavy:
 		heavy = "・重いジョブ"
 	}
 	a.Log.Printf("ジョブ %s（%s・試行 %d%s）を始めます", j.Job.ID, j.Job.JobKey, j.Job.Attempt, heavy)

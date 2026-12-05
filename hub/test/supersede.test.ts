@@ -204,3 +204,82 @@ describe("プロジェクトごとの列と重いジョブの枠", () => {
     expect(got).toEqual(["acme/app", "acme/web"]);
   });
 });
+
+describe("順番待ちを Runner 不在と取り違えない", () => {
+  it("受け取れる Runner が動いていてほかのジョブを実行中なら、30 分待っても「Runner 不在」のお知らせを出さない", async () => {
+    const { noticeWaitingJobs } = await import("../src/scheduled");
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/testflight.yml": TESTFLIGHT, ".upbeater/tf2.yml": TESTFLIGHT.replace("name: TestFlight", "name: TestFlight 2") });
+    expect((await claimWith(t, {})).status).toBe(200); // 1 件目の重いジョブを実行中
+    expect((await claimWith(t, { heavy_ok: false })).status).toBe(204); // 2 件目は重い枠の順番待ち
+    const later = Date.now() + 31 * 60_000;
+    await env.DB.prepare("UPDATE runners SET last_seen_at = ?").bind(later).run();
+    await noticeWaitingJobs(env, later);
+    expect(await env.DB.prepare("SELECT id FROM operations WHERE stage = 'no_runner'").first()).toBeNull();
+    // Runner が止まっていれば、これまでどおりお知らせする
+    await env.DB.prepare("UPDATE runners SET last_seen_at = 1").run();
+    await noticeWaitingJobs(env, later);
+    expect(await env.DB.prepare("SELECT id FROM operations WHERE stage = 'no_runner'").first()).not.toBeNull();
+  });
+
+  it("プロジェクトごとの列で待っているジョブには、クラウド Runner を起動しない（受け取れず課金だけが起きる）", async () => {
+    const { CLOUD_RUNNER_DELAY_MS, clearCloudTokenCache, dispatchCloudRunners } = await import("../src/cloud");
+    clearCloudTokenCache();
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    const off = `supersede: off\n${DEPLOY}`;
+    await pushAndRun("a", { ".upbeater/deploy.yml": off });
+    await pushAndRun("b", { ".upbeater/deploy.yml": off });
+    expect((await claim(t)).status).toBe(200); // a の公開を実行中、b は列で待つ
+    await env.DB.prepare("UPDATE runners SET last_seen_at = 1").run(); // 手元の Runner が止まった
+    const later = Date.now() + CLOUD_RUNNER_DELAY_MS + 1000;
+    expect(await dispatchCloudRunners(env, "https://hub.test", later)).toBe(0);
+    await env.DB.prepare("UPDATE jobs SET status = 'succeeded' WHERE status = 'claimed'").run(); // a が終わった
+    expect(await dispatchCloudRunners(env, "https://hub.test", later)).toBe(1);
+  });
+});
+
+describe("D1：受け取りの読み取り行数", () => {
+  it("終わったジョブの履歴が増えても、受け取りで読む行は増えない（受け取り済みのジョブが無いプロジェクトを先に）", async () => {
+    const { CLAIM_SQL } = await import("../src/routes/runner");
+    const now = Date.now();
+    const seed: D1PreparedStatement[] = [];
+    for (const r of ["r1", "r2", "r3"]) seed.push(env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, created_at) VALUES (?, 'o1', ?, 'main', 1)").bind(r, `a/${r}`));
+    seed.push(env.DB.prepare("INSERT INTO runs (id, owner_id, repo_id, number, workflow_file, workflow_name, event, sha, status, created_at, updated_at) VALUES ('run', 'o1', 'r1', 1, 'w.yml', 'w', 'push', 's', 'running', 1, 1)"));
+    const job = (id: string, repo: string, status: string, at: number, spec = "{}") =>
+      env.DB.prepare("INSERT INTO jobs (id, owner_id, run_id, repo_id, job_key, name, runs_on, spec, status, runner_id, created_at, updated_at) VALUES (?, 'o1', 'run', ?, 'j', 'j', '[\"linux\"]', ?, ?, ?, ?, ?)").bind(
+        id,
+        repo,
+        spec,
+        status,
+        status === "claimed" ? "n1" : null,
+        at,
+        at,
+      );
+    // 受け取り済み 2 件（r1 の公開の列・r2）、待ち 20 件
+    seed.push(job("c1", "r1", "claimed", now - 10, JSON.stringify({ lane: ".upbeater/deploy.yml" })), job("c2", "r2", "claimed", now - 9));
+    for (let i = 0; i < 20; i++) seed.push(job(`q${i}`, ["r1", "r2", "r3"][i % 3]!, "queued", now + i, i % 3 === 0 ? JSON.stringify({ lane: ".upbeater/deploy.yml" }) : "{}"));
+    await env.DB.batch(seed);
+    const addHistory = async (from: number, n: number) => {
+      const st: D1PreparedStatement[] = [];
+      for (let i = from; i < from + n; i++) st.push(job(`h${i}`, ["r1", "r2", "r3"][i % 3]!, "succeeded", now - 100_000 - i));
+      for (let i = 0; i < st.length; i += 500) await env.DB.batch(st.slice(i, i + 500));
+    };
+    const measure = async () => {
+      const r = await env.DB.prepare(CLAIM_SQL).bind("o1", null, JSON.stringify(["linux"]), 1, "n9", "h", now).all<{ id: string; repo_id: string }>();
+      const got = r.results[0]!;
+      await env.DB.prepare("UPDATE jobs SET status = 'queued', runner_id = NULL WHERE id = ?").bind(got.id).run();
+      return { rows: (r.meta as { rows_read?: number }).rows_read ?? -1, repo: got.repo_id };
+    };
+    await addHistory(0, 300);
+    const small = await measure();
+    await addHistory(300, 3000);
+    const large = await measure();
+    console.log("CLAIM_ROWS " + JSON.stringify({ small, large }));
+    expect(small.repo).toBe("r3");
+    expect(large.repo).toBe("r3");
+    expect(large.rows).toBe(small.rows);
+    expect(large.rows).toBeLessThan(100);
+  });
+});
