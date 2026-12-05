@@ -8,7 +8,7 @@ import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { TERMINAL } from "./env";
 import { classifyWorkflow, enqueueDone } from "./notify";
 import { operationStatement } from "./operations";
-import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Problem, type Workflow } from "./workflow";
+import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Job, type Problem, type Supersede, type Workflow } from "./workflow";
 
 export interface EventInfo {
   kind: Event["kind"];
@@ -76,6 +76,58 @@ export function concurrencyGroup(group: string, e: Pick<EventInfo, "kind" | "ref
   });
 }
 
+/** 古い実行の自動取り消しの方式（定義で省くと、公開・TestFlight は実行中も、それ以外は始まっていないものだけ。cancel-in-progress: false を明示した定義は取り消さない） */
+export function supersedeMode(w: Pick<Workflow, "file" | "name" | "supersede" | "jobs">): Supersede {
+  if (w.supersede) return w.supersede;
+  // ジョブの concurrency で cancel-in-progress: false（すべて順番に実行）を明示した定義は取り消さない
+  if (w.jobs.some((j) => j.concurrency && !j.concurrency.cancelInProgress)) return "off";
+  return classifyWorkflow(w.file, w.name) ? "in-progress" : "queued";
+}
+
+/** 重いジョブの推定に使う、手順の中の組み立ての道具（特定のアプリに依らない一般的な道具の名前だけ） */
+const HEAVY_TOOLS = /(^|[\s;&|(`'"/])(xcodebuild|fastlane|gradlew?|flutter\s+build)(?=$|[\s;&|)`'"])/m;
+
+/** 重いジョブか：定義の heavy を優先し、省くと TestFlight の定義・install-ios・重い組み立ての道具で推定する */
+export function isHeavyJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "heavy" | "steps">): boolean {
+  if (typeof j.heavy === "boolean") return j.heavy;
+  if (classifyWorkflow(w.file, w.name) === "testflight") return true;
+  return j.steps.some((s) => (s.kind === "uses" && /(^|\/)install-ios(@|$)/.test(s.uses)) || (s.kind === "run" && HEAVY_TOOLS.test(s.run)));
+}
+
+/** 古い実行を探す範囲（runs_owner_created の索引で読む行を絞る） */
+export const SUPERSEDE_WINDOW_MS = 48 * 60 * 60_000;
+
+/**
+ * 同じリポジトリ・同じ定義ファイル・同じ枝への push の古い実行を取り消す（新しい実行を作った直後に呼ぶ）。
+ * queued は 1 件もジョブを受け取っていない実行だけ、in-progress は実行中のものも取り消す。戻り値は取り消した実行の数
+ */
+export async function supersedeOlderRuns(
+  env: Env,
+  repo: RepoRow,
+  newRun: { id: string; workflow_file: string; branch: string | null; created_at: number },
+  mode: Supersede,
+  now = Date.now(),
+): Promise<number> {
+  if (mode === "off" || !newRun.branch) return 0;
+  const older = await env.DB.prepare(
+    `SELECT id FROM runs WHERE owner_id = ? AND created_at >= ? AND created_at <= ? AND repo_id = ? AND workflow_file = ? AND branch = ? AND event = 'push' AND status != 'completed' AND id != ?
+     ORDER BY created_at`,
+  )
+    .bind(repo.owner_id, newRun.created_at - SUPERSEDE_WINDOW_MS, newRun.created_at, repo.id, newRun.workflow_file, newRun.branch, newRun.id)
+    .all<{ id: string }>();
+  let n = 0;
+  for (const o of older.results) {
+    if (mode === "queued") {
+      // 1 件でもジョブを受け取った（始まった）実行は最後まで動かす
+      const started = await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE run_id = ? AND (claimed_at IS NOT NULL OR status = 'claimed') LIMIT 1").bind(o.id).first();
+      if (started) continue;
+    }
+    await cancelRun(env, repo, o.id, now, "新しい実行に置き換わりました");
+    n++;
+  }
+  return n;
+}
+
 async function nextNumber(env: Env, repo: RepoRow): Promise<number> {
   const r = await env.DB.prepare("UPDATE repos SET next_run_number = next_run_number + 1 WHERE id = ? RETURNING next_run_number - 1 AS n")
     .bind(repo.id)
@@ -126,7 +178,12 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
     const w = parsed.workflow;
     if (skipUnnamed && isUnnamedPush(w)) continue;
     if (!triggerMatches(w.on, toMatchEvent(e))) continue;
-    created.push(await createRun(env, repo, w, e, now));
+    const run = await createRun(env, repo, w, e, now);
+    created.push(run);
+    // 同じ枝への push の古い実行を取り消す（タグ・PR・手動・定期は対象外）
+    if (e.kind === "push" && !e.tag && e.branch) {
+      await supersedeOlderRuns(env, repo, { id: run.run_id, workflow_file: w.file, branch: e.branch, created_at: now }, supersedeMode(w), now);
+    }
   }
   return created;
 }
@@ -141,10 +198,22 @@ async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventInfo, now
     ).bind(id, repo.owner_id, repo.id, number, w.file, w.name, e.kind, e.ref, e.branch, e.sha, e.actor, e.isFork ? 1 : 0, e.inputs ? JSON.stringify(e.inputs) : null, now, now),
   ];
   let order = 0;
+  // 公開・TestFlight の定義は、リポジトリ × 定義ファイルごとの列で 1 件ずつ動かす
+  const lane = classifyWorkflow(w.file, w.name) ? w.file : null;
+  const heavy = new Map(w.jobs.map((j) => [j.id, isHeavyJob(w, j)]));
   for (const j of topoOrder(w.jobs)) {
     const combos = j.matrix ? expandMatrix(j.matrix) : [null];
     for (const combo of combos) {
-      const spec: JobSpec = { steps: j.steps, env: { ...w.env, ...j.env }, secrets: j.secrets, timeout: j.timeout, artifacts: j.artifacts, ...(j.cache ? { cache: j.cache } : {}) };
+      const spec: JobSpec = {
+        steps: j.steps,
+        env: { ...w.env, ...j.env },
+        secrets: j.secrets,
+        timeout: j.timeout,
+        artifacts: j.artifacts,
+        ...(j.cache ? { cache: j.cache } : {}),
+        ...(heavy.get(j.id) ? { heavy: true } : {}),
+        ...(lane ? { lane } : {}),
+      };
       const group = j.concurrency ? concurrencyGroup(j.concurrency.group, e, combo) : null;
       stmts.push(
         env.DB.prepare(
@@ -341,14 +410,14 @@ export async function afterJobFinished(env: Env, repo: RepoRow, jobId: string, n
 }
 
 /** 実行の取り消し（手動） */
-export async function cancelRun(env: Env, repo: RepoRow, runId: string, now = Date.now()): Promise<void> {
+export async function cancelRun(env: Env, repo: RepoRow, runId: string, now = Date.now(), reason = "手動で取り消しました"): Promise<void> {
   const jobs = await runJobs(env, runId);
   const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(runId).first<RunRow>();
   if (!run) return;
   for (const j of jobs) {
     if (j.status === "claimed") await env.DB.prepare("UPDATE jobs SET cancel_requested = 1, updated_at = ? WHERE id = ?").bind(now, j.id).run();
     else if (!isTerminal(j.status)) {
-      await setStatus(env, j, "cancelled", "手動で取り消しました", now);
+      await setStatus(env, j, "cancelled", reason, now);
       await reportJob(env, repo, run, j, now);
       if (j.concurrency_group) await releaseGroup(env, repo, j.concurrency_group, now);
     }

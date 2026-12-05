@@ -20,7 +20,7 @@ npm run typecheck
 | `src/workflow/` | 定義ファイル（`.upbeater/*.yml`）の解析・検証・式・matrix・cron・イベントとの照合（Workers に依存しないモジュール） |
 | `src/routes/webhook.ts` | `POST /webhook/github`：署名の検証、重複の除去、push・pull_request・delete |
 | `src/coordinator.ts` | リポジトリごとの Durable Object：イベントの処理、定義ファイルの取得と再試行、状態の遷移を直列に |
-| `src/runs.ts` | run と job の作成、needs の順、matrix、concurrency の取り消しと直列化、再実行・取り消し |
+| `src/runs.ts` | run と job の作成、needs の順、matrix、concurrency の取り消しと直列化、古い実行の自動取り消し（supersede）、重いジョブ・列の判定、再実行・取り消し |
 | `src/routes/runner.ts` | Runner 用 API：登録・受け取り・心拍・ログ・手順・終了の報告 |
 | `src/secrets.ts` | 秘密情報の暗号化と、ログ上の伏せ字（変形を含む） |
 | `src/checks.ts` | GitHub への結果表示（Checks）の待ち行列と再試行 |

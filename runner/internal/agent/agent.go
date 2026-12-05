@@ -1,4 +1,4 @@
-// Package agent は Runner の常駐の本体。Hub からジョブを取りに行き、1 件ずつ実行する。
+// Package agent は Runner の常駐の本体。Hub からジョブを取りに行き、枠（同時に動かす数）の範囲で並べて実行する。重いジョブは別の枠で数を絞る。
 package agent
 
 import (
@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -119,6 +120,28 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.Log.Printf("送りきれていないログが %d 件あります（後で送ります）", left)
 	}
 
+	// 同時に動かすジョブの数（枠）。クラウド Runner（Once）は 1 件だけ
+	maxJobs, maxHeavy := cfg.Slots()
+	if a.Once {
+		maxJobs, maxHeavy = 1, 1
+	}
+	a.Log.Printf("同時に %d 件まで実行します（重いジョブは %d 件まで）", maxJobs, maxHeavy)
+
+	var (
+		mu           sync.Mutex
+		active       = map[string]bool{} // 実行中のジョブの保持用のディレクトリの名前
+		running      int
+		heavyRunning int
+		wg           sync.WaitGroup
+	)
+	// ジョブが終わって枠が空いた知らせ
+	freed := make(chan struct{}, 1)
+	isActive := func(name string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return active[name]
+	}
+
 	backoff := time.Second
 	lastRecover := time.Now()
 	started := time.Now()
@@ -128,28 +151,38 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	for ctx.Err() == nil {
 		if time.Since(lastRecover) > time.Minute {
-			logship.Recover(ctx, a.Client, spoolDir)
+			// 実行中のジョブのログには触らない
+			logship.RecoverExcept(ctx, a.Client, spoolDir, isActive)
 			lastRecover = time.Now()
 		}
+		mu.Lock()
+		full := running >= maxJobs
+		heavyOK := heavyRunning < maxHeavy
+		mu.Unlock()
+		if full {
+			// 枠が空くまで受け取りに行かない（問い合わせを増やさない）
+			wait(ctx, freed, jitter(a.PollInterval))
+			continue
+		}
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		j, err := a.Client.Claim(cctx, cfg.Labels)
+		j, err := a.Client.ClaimSlot(cctx, cfg.Labels, heavyOK)
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
-			wait := backoff
+			w := backoff
 			if he, ok := err.(*hub.Error); ok && he.RetryAfter > 0 {
-				wait = he.RetryAfter
+				w = he.RetryAfter
 			}
 			if hub.IsUnauthorized(err) {
 				a.Log.Printf("Runner のトークンが無効です。登録し直してください（register）。1 分後にもう一度試します")
-				wait = time.Minute
+				w = time.Minute
 			} else {
-				a.Log.Printf("ジョブを受け取れません（%v）。%s 後にもう一度試します", err, wait.Round(time.Second))
+				a.Log.Printf("ジョブを受け取れません（%v）。%s 後にもう一度試します", err, w.Round(time.Second))
 				backoff = min(backoff*2, time.Minute)
 			}
-			sleep(ctx, wait)
+			sleep(ctx, w)
 			continue
 		}
 		backoff = time.Second
@@ -158,26 +191,74 @@ func (a *Agent) Run(ctx context.Context) error {
 				a.Log.Printf("受け取るジョブがないため終わります")
 				return nil
 			}
-			sleep(ctx, jitter(a.PollInterval))
+			wait(ctx, freed, jitter(a.PollInterval))
 			continue
 		}
-		a.Log.Printf("ジョブ %s（%s・試行 %d）を始めます", j.Job.ID, j.Job.JobKey, j.Job.Attempt)
-		res := job.Run(ctx, job.Options{Client: a.Client, Workspaces: a.ws, SpoolDir: spoolDir, Version: a.Version, ModeNote: a.modeNote}, j)
-		switch {
-		case res.Stale:
-			a.Log.Printf("ジョブ %s は別の実行に移ったため、報告しませんでした", j.Job.ID)
-		case res.Conclusion == "":
-			a.Log.Printf("ジョブ %s：Runner の停止で中断しました", j.Job.ID)
-		case !res.Reported:
-			a.Log.Printf("ジョブ %s：%s（Hub に届かないため、後で報告します）", j.Job.ID, res.Conclusion)
-		default:
-			a.Log.Printf("ジョブ %s：%s %s", j.Job.ID, res.Conclusion, res.Reason)
+		heavy := j.Job.Heavy
+		name := logship.SpoolName(j.Job.ID, j.Job.Attempt)
+		mu.Lock()
+		running++
+		if heavy {
+			heavyRunning++
 		}
+		active[name] = true
+		mu.Unlock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.runOne(ctx, j, spoolDir)
+			mu.Lock()
+			running--
+			if heavy {
+				heavyRunning--
+			}
+			delete(active, name)
+			mu.Unlock()
+			select {
+			case freed <- struct{}{}:
+			default:
+			}
+		}()
 		if a.Once {
+			wg.Wait()
 			return nil
 		}
+		// 枠が残っていれば、待たずに次を受け取りに行く
 	}
+	// 停止の時は、実行中のジョブが止まるのを待つ（各ジョブは報告せずに止め、Hub が心拍の途絶として扱う）
+	wg.Wait()
 	return nil
+}
+
+// runOne はジョブを 1 件実行し、結果をログに書く。
+func (a *Agent) runOne(ctx context.Context, j *hub.Job, spoolDir string) {
+	heavy := ""
+	if j.Job.Heavy {
+		heavy = "・重いジョブ"
+	}
+	a.Log.Printf("ジョブ %s（%s・試行 %d%s）を始めます", j.Job.ID, j.Job.JobKey, j.Job.Attempt, heavy)
+	res := job.Run(ctx, job.Options{Client: a.Client, Workspaces: a.ws, SpoolDir: spoolDir, Version: a.Version, ModeNote: a.modeNote}, j)
+	switch {
+	case res.Stale:
+		a.Log.Printf("ジョブ %s は別の実行に移ったため、報告しませんでした", j.Job.ID)
+	case res.Conclusion == "":
+		a.Log.Printf("ジョブ %s：Runner の停止で中断しました", j.Job.ID)
+	case !res.Reported:
+		a.Log.Printf("ジョブ %s：%s（Hub に届かないため、後で報告します）", j.Job.ID, res.Conclusion)
+	default:
+		a.Log.Printf("ジョブ %s：%s %s", j.Job.ID, res.Conclusion, res.Reason)
+	}
+}
+
+// wait は d がたつか、枠が空くか、ctx が終わるまで待つ。
+func wait(ctx context.Context, freed <-chan struct{}, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-freed:
+	case <-t.C:
+	}
 }
 
 func jitter(d time.Duration) time.Duration {

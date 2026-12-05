@@ -66,13 +66,25 @@ type Hub struct {
 	Down bool
 	// StepsBatch なら、受け取りの応答で steps_report: "batch" を返す（手順の状態は心拍と終了の報告に載る）
 	StepsBatch bool
+	// Claims は受け取りの回数、MaxRunning・MaxHeavyRunning は同時に受け取り済みだったジョブ・重いジョブの数の最大
+	Claims          int
+	MaxRunning      int
+	MaxHeavyRunning int
+	heavy           map[string]bool
 }
 
 // New は模擬 Hub を起動する。
 func New() *Hub {
-	h := &Hub{Token: "upb_r_test", jobs: map[string]*JobState{}, blobs: map[string]blob{}, DropSeqs: map[int]bool{}}
+	h := &Hub{Token: "upb_r_test", jobs: map[string]*JobState{}, blobs: map[string]blob{}, DropSeqs: map[int]bool{}, heavy: map[string]bool{}}
 	h.Server = httptest.NewServer(http.HandlerFunc(h.serve))
 	return h
+}
+
+// Stats は受け取りの回数と、同時に受け取り済みだったジョブ・重いジョブの数の最大を返す。
+func (h *Hub) Stats() (claims, maxRunning, maxHeavy int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.Claims, h.MaxRunning, h.MaxHeavyRunning
 }
 
 // Enqueue はジョブを待ち行列に入れる。
@@ -85,6 +97,7 @@ func (h *Hub) Enqueue(j *hub.Job) {
 	if j.Job.Attempt == 0 {
 		j.Job.Attempt = 1
 	}
+	h.heavy[j.Job.ID] = j.Job.Heavy
 	h.queue = append(h.queue, j)
 	h.jobs[j.Job.ID] = &JobState{Job: j, Status: "queued", Logs: map[int]string{}}
 }
@@ -207,13 +220,38 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p == "/v1/runners/claim" {
-		if len(h.queue) == 0 {
+		var b struct {
+			HeavyOK *bool `json:"heavy_ok"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		// 重い枠が埋まっている Runner には重いジョブを渡さない
+		idx := -1
+		for i, q := range h.queue {
+			if q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
+				continue
+			}
+			idx = i
+			break
+		}
+		if idx < 0 {
 			w.WriteHeader(204)
 			return
 		}
-		j := h.queue[0]
-		h.queue = h.queue[1:]
+		j := h.queue[idx]
+		h.queue = append(h.queue[:idx:idx], h.queue[idx+1:]...)
 		h.jobs[j.Job.ID].Status = "claimed"
+		h.Claims++
+		running, heavy := 0, 0
+		for id, st := range h.jobs {
+			if st.Status == "claimed" {
+				running++
+				if h.heavy[id] {
+					heavy++
+				}
+			}
+		}
+		h.MaxRunning = max(h.MaxRunning, running)
+		h.MaxHeavyRunning = max(h.MaxHeavyRunning, heavy)
 		if h.StepsBatch {
 			j.StepsReport = "batch"
 		}

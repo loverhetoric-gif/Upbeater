@@ -114,3 +114,62 @@ func TestWorkBaseAvoidsSpaces(t *testing.T) {
 		t.Fatalf("空白を避け、置き場所ごとに分けるべき：%s / %s", a, b)
 	}
 }
+
+// 枠：同時に複数のジョブを動かし、重いジョブは同時に 1 件まで
+func TestSlotsRunJobsInParallelWithOneHeavy(t *testing.T) {
+	h := fakehub.New()
+	defer h.Close()
+	t.Setenv("UPBEATER_RUNNER_MAX_JOBS", "")
+	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_JOBS", "")
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"linux"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 3, MaxHeavyJobs: 1}
+	remote, sha := gitRepo(t)
+	ids := []string{"heavy-1", "heavy-2", "light-1", "light-2", "light-3"}
+	for _, id := range ids {
+		j := &hub.Job{}
+		j.Job.ID = id
+		j.Job.TimeoutMinutes = 5
+		j.Job.Heavy = strings.HasPrefix(id, "heavy")
+		j.Repo.CloneURL, j.Repo.SHA = remote, sha
+		j.Steps = []hub.Step{{Kind: "run", Run: "sleep 1 && echo done-" + id}}
+		j.HeartbeatIntervalMS = 200
+		h.Enqueue(j)
+	}
+	var logs bytes.Buffer
+	a := New(cfg, "test", log.New(&logs, "", 0))
+	a.PollInterval = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+	for ctx.Err() == nil {
+		all := true
+		for _, id := range ids {
+			if h.State(id).Conclusion == "" {
+				all = false
+			}
+		}
+		if all {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if st := h.State(id); st.Conclusion != "success" || !strings.Contains(h.Log(id), "done-"+id) {
+			t.Fatalf("%s が成功していない：%+v\n%s", id, st, logs.String())
+		}
+	}
+	_, maxRunning, maxHeavy := h.Stats()
+	if maxRunning < 2 || maxRunning > 3 {
+		t.Fatalf("同時に 2〜3 件動くべき：%d\n%s", maxRunning, logs.String())
+	}
+	if maxHeavy != 1 {
+		t.Fatalf("重いジョブは同時に 1 件までのはず：%d", maxHeavy)
+	}
+	if !strings.Contains(logs.String(), "同時に 3 件まで実行します（重いジョブは 1 件まで）") {
+		t.Fatalf("枠の数をログに出していない：%s", logs.String())
+	}
+}

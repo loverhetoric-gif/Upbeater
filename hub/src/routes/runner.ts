@@ -91,18 +91,27 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const labels = Array.isArray(b.labels) && b.labels.length ? b.labels.filter((l): l is string => typeof l === "string") : (JSON.parse(runner.labels) as string[]);
   const now = Date.now();
   await touchRunner(env, runner.id, now, JSON.stringify(labels)).run();
+  // 重い枠が埋まっている Runner は heavy_ok: false を付ける（付けない古い Runner には今までどおり渡す）
+  const heavyOk = b.heavy_ok === false ? 0 : 1;
   const token = randomToken("upb_j_");
-  // runs-on のラベルがすべてこの Runner にあるジョブを、古い順に 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）
+  // runs-on のラベルがすべてこの Runner にあるジョブを 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）。
+  // ・重い枠が埋まっていれば重いジョブを渡さない
+  // ・プロジェクトごとの列：同じリポジトリで同じ列（公開・TestFlight の定義）の別の実行のジョブが受け取り済みなら渡さない（同じ実行の中は並べて動かす）
+  // ・受け取り済みのジョブが無いリポジトリを先に、その中は古い順（1 つのプロジェクトが枠を占めない）
+  // 判定は読み取りだけで行う（D1 の書き込みは増やさない）。受け取り済みの行は jobs_claimed の部分索引で読む
   const job = await env.DB.prepare(
     `UPDATE jobs SET status = 'claimed', runner_id = ?, job_token_hash = ?, attempt = attempt + 1, claimed_at = ?, heartbeat_at = ?, cancel_requested = 0, steps_json = NULL, updated_at = ?
      WHERE id = (
        SELECT j.id FROM jobs j WHERE j.owner_id = ? AND j.status = 'queued' AND (? IS NULL OR j.id = ?)
          AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?)))
-       ORDER BY j.created_at, j.id LIMIT 1)
+         AND (? = 1 OR json_extract(j.spec, '$.heavy') IS NOT 1)
+         AND (json_extract(j.spec, '$.lane') IS NULL OR NOT EXISTS (
+           SELECT 1 FROM jobs c WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id AND json_extract(c.spec, '$.lane') = json_extract(j.spec, '$.lane')))
+       ORDER BY EXISTS (SELECT 1 FROM jobs c WHERE c.status = 'claimed' AND c.repo_id = j.repo_id), j.created_at, j.id LIMIT 1)
        AND status = 'queued'
      RETURNING *`,
   )
-    .bind(runner.id, await sha256Hex(token), now, now, now, runner.owner_id, runner.job_id, runner.job_id, JSON.stringify(labels))
+    .bind(runner.id, await sha256Hex(token), now, now, now, runner.owner_id, runner.job_id, runner.job_id, JSON.stringify(labels), heavyOk)
     .first<JobRow>();
   if (!job) return new Response(null, { status: 204 });
 
@@ -149,6 +158,8 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
       matrix: job.matrix ? JSON.parse(job.matrix) : null,
       timeout_minutes: spec.timeout,
       rerunnable: job.rerunnable === 1,
+      // Runner が重い枠を数えるのに使う
+      heavy: spec.heavy === true,
     },
     job_token: token,
     repo: { full_name: repo.full_name, clone_url: `${web}/${repo.full_name}.git`, sha: run.sha, ref: run.ref, auth_header: authHeader },

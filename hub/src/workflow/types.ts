@@ -61,16 +61,23 @@ export interface Job {
   steps: Step[];
   artifacts: { name: string; path: string }[];
   cache?: { key: string; paths: string[] };
+  /** 重いジョブか（Runner で同時に動かす数を絞る）。省くと作成時に推定する */
+  heavy?: boolean;
   /** 心拍の途絶などで自動の再実行をしてよいか（公開など二重に行うと困る手順は false にする） */
   rerunnable: boolean;
   /** 定義ファイル内の行（エラー表示用） */
   line: number;
 }
 
+/** 古い実行の自動取り消し：queued=始まっていないものだけ／in-progress=実行中も／off=しない */
+export type Supersede = "queued" | "in-progress" | "off";
+
 export interface Workflow {
   file: string;
   name: string;
   on: Triggers;
+  /** 省くと定義の種類で決める（公開・TestFlight は in-progress、それ以外は queued） */
+  supersede?: Supersede;
   env: Record<string, string>;
   jobs: Job[];
 }

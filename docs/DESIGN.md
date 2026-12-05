@@ -59,7 +59,24 @@ jobs:
       - distribute: { platform: android, file: build/app/outputs/flutter-apk/app-release.apk }
 ```
 
-- 対応する要素：`on`・`jobs`・`needs`・`if`・`runs-on`・`env`・`secrets`・`steps`（`run`・組み込みアクション・`distribute`）・`timeout`・`concurrency`・`matrix`・`artifacts`・`cache`
+- 対応する要素：`on`・`jobs`・`needs`・`if`・`runs-on`・`env`・`secrets`・`steps`（`run`・組み込みアクション・`distribute`）・`timeout`・`concurrency`・`matrix`・`artifacts`・`cache`・`supersede`（最上位）・`heavy`（ジョブ）
+
+### 古い実行の自動取り消し（`supersede`。GitHub Actions の concurrency・cancel-in-progress と同じ考え）
+
+- 同じリポジトリ・同じ定義ファイル・同じ枝への **push** で新しい実行ができたら、その枝への push で作られた古い実行（完了していないもの）を自動で取り消す。理由は「新しい実行に置き換わりました」。タグ・PR・手動・定期の実行は対象にしない（手動の入力の違う実行を消さない）
+- 最上位の `supersede` で選ぶ：`queued`（まだ始まっていない古い実行だけ取り消す。1 件でもジョブを受け取った実行は最後まで動かす）・`in-progress`（実行中の古い実行も取り消す。実行中のジョブには中断を指示する）・`off`（取り消さない）
+- 既定：公開・TestFlight の定義（ファイル名か名前に testflight・deploy・release・publish・公開・配信・デプロイを含む。完了の通知の分類と同じ）は `in-progress`、それ以外は `queued`。ただし、ジョブの `concurrency` で `cancel-in-progress: false`（すべて順番に実行）を明示した定義は `off`
+- ジョブの `concurrency` はこれまでどおり別に効く（明示した group の動きは変えない）
+- D1：古い実行の探索は `runs_owner_created` の索引で直近 48 時間の実行だけを読む（新しい索引・列は足さない）。書き込みは取り消す行だけ
+
+### プロジェクトごとの列と同時実行（Runner の枠）
+
+- Runner は同時に複数のジョブを動かす（枠）。枠の数は設定 `max_jobs`（`config.json`・`register --max-jobs`・環境変数 `UPBEATER_RUNNER_MAX_JOBS`）。0・省略は自動：**物理メモリ 12 GB ごとに 1 枠、CPU のコア数の 1/4 まで、最大 4、最少 1**（同じ Mac で Claude のセッション・シミュレーターも動くため控えめにする）。重いジョブ（`heavy`）は同時に `max_heavy_jobs`（既定 1）件まで
+- 重いジョブ：ジョブの `heavy: true|false` で指定。省くと、TestFlight の定義・組み込みアクション `install-ios`・`run` に `xcodebuild`・`fastlane`・`gradle`・`gradlew`・`flutter build` を含むジョブを重いとみなす。判定は作成時にジョブの spec（JSON）へ入れる（列は足さない）
+- Runner は重い枠が埋まっている間、受け取りに `heavy_ok: false` を付け、Hub は重いジョブを渡さない（付けない古い Runner には今までどおり渡す）
+- **プロジェクトごとの列**：公開・TestFlight の定義のジョブは、同じリポジトリ・同じ定義ファイルの別の実行のジョブが受け取り済みの間は渡さない（リポジトリ × 定義ファイルごとに、同時に動くのは 1 つの実行のジョブだけ。同じ実行の中のジョブ・matrix は並べて動かす）。ほかのプロジェクトの公開・検査は待たせない
+- 受け取りの順：受け取り済みのジョブが無いリポジトリのジョブを先に、その中は古い順（1 つのプロジェクトが枠を占めない）
+- 列・重さの判定は受け取りの時の読み取りだけで行い、D1 の書き込みは増やさない
 - **移行ツール**：既存の `.github/workflows/*.yml` を読み、変換できる部分を変換し、変換できない部分を具体的に一覧で報告する。よく使われるアクション（checkout・setup-node・setup-java・Flutter の準備・cache・upload-artifact）は同等の組み込みアクションを用意する
 
 ## 実行環境（Runner）

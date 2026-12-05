@@ -34,6 +34,16 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o upbea
 | `container` | 常にコンテナ。イメージは `container_image`（既定 `ubuntu:24.04`）。ツールはイメージに入れておく |
 | `dir` | 常に専用の一時ディレクトリ |
 
+## 同時に動かすジョブの数（枠）
+
+| 設定 | 動き |
+| --- | --- |
+| `max_jobs`（`register --max-jobs`・環境変数 `UPBEATER_RUNNER_MAX_JOBS`） | 同時に動かすジョブの数。0・省略は自動：物理メモリ 12 GB ごとに 1 枠、CPU のコア数の 1/4 まで、最大 4、最少 1（48 GB・15 コアの Mac は 3） |
+| `max_heavy_jobs`（`register --max-heavy-jobs`・環境変数 `UPBEATER_RUNNER_MAX_HEAVY_JOBS`） | そのうち重いジョブ（TestFlight・`xcodebuild`・`gradle` など。Hub が判定）の数。既定 1 |
+
+- 変えた後は常駐を入れ直す（`service install`）か、Runner を再起動する。起動時のログに「同時に N 件まで実行します」と出る
+- 枠が埋まっている間は Hub に受け取りに行かない（問い合わせは増えない）
+
 ## 確かめ方
 
 ```sh
@@ -47,6 +57,7 @@ go vet ./... && go test -race ./...
 | ログ送信の途切れ（保持と再送） | `internal/logship`・`internal/job`（`TestLogsSurviveHubOutage`・`TestCompletionKeptWhenHubDown`） |
 | 秘密情報の露出（変形も伏せる） | `internal/mask`・`internal/job`（`TestJobRunsStepsAndHidesSecrets`） |
 | 新しい更新（取り消し） | `internal/job`（`TestHubCancelStopsJob`） |
+| 1 つのプロジェクトの重い組み立て（枠・重いジョブは 1 件まで） | `internal/agent`（`TestSlotsRunJobsInParallelWithOneHeavy`）・`internal/config`（`TestAutoMaxJobs`）・`internal/logship`（`TestRecoverExceptSkipsActiveJobs`） |
 | 同じジョブの二重実行 | `internal/job`（`TestStaleJobAborts`）・`internal/agent`（`TestSingleInstance`） |
 | Runner の停止・Hub の停止 | `internal/agent`（`TestRegisterAndRunOnce`：Hub が戻るまで待つ・前の残骸の片付け） |
 

@@ -10,6 +10,7 @@ import {
   DEFAULT_TIMEOUT_MINUTES,
   MAX_TIMEOUT_MINUTES,
   type Concurrency,
+  type Supersede,
   type Job,
   type Matrix,
   type ParseResult,
@@ -340,7 +341,7 @@ function job(c: Ctx, p: Pair): Job | null {
     return null;
   }
   const where = `jobs.${id}`;
-  checkKeys(c, n, ["name", "runs-on", "needs", "if", "env", "secrets", "timeout", "timeout-minutes", "concurrency", "matrix", "strategy", "steps", "artifacts", "cache", "rerun"], where);
+  checkKeys(c, n, ["name", "runs-on", "needs", "if", "env", "secrets", "timeout", "timeout-minutes", "concurrency", "matrix", "strategy", "steps", "artifacts", "cache", "rerun", "heavy"], where);
   const runsOnNode = get(n, "runs-on");
   if (runsOnNode === undefined) c.err(keyNode, `${where}.runs-on（実行環境のラベル）がありません`);
   const runsOn = runsOnNode === undefined ? [] : strList(c, runsOnNode, "runs-on");
@@ -372,6 +373,8 @@ function job(c: Ctx, p: Pair): Job | null {
     else cache = { key: str(c, get(cacheNode, "key"), "cache.key") ?? "", paths: strList(c, get(cacheNode, "paths"), "cache.paths") };
   }
   const rerun = get(n, "rerun");
+  const heavyNode = get(n, "heavy");
+  if (heavyNode !== undefined && !(isScalar(heavyNode) && typeof heavyNode.value === "boolean")) c.err(heavyNode, `${where}.heavy は true か false で書いてください`);
   const needsNode = getPair(n, "needs");
   return {
     id,
@@ -388,6 +391,7 @@ function job(c: Ctx, p: Pair): Job | null {
     artifacts,
     ...(cache ? { cache } : {}),
     rerunnable: !(isScalar(rerun) && rerun.value === false),
+    ...(isScalar(heavyNode) && typeof heavyNode.value === "boolean" ? { heavy: heavyNode.value } : {}),
     line: c.pos(keyNode).line,
   };
 }
@@ -433,7 +437,15 @@ export function parseWorkflow(file: string, text: string): ParseResult {
   if (c.problems.length) return { ok: false, problems: c.problems };
   const root = doc.contents as Node | null;
   if (!isMap(root)) return { ok: false, problems: [{ file, line: 1, column: 1, message: "定義ファイルの最上位は「名前: 値」の並びにしてください" }] };
-  checkKeys(c, root, ["name", "on", "env", "jobs"], "最上位");
+  checkKeys(c, root, ["name", "on", "env", "jobs", "supersede"], "最上位");
+  const supersedeNode = get(root, "supersede");
+  let supersede: Supersede | undefined;
+  if (supersedeNode !== undefined) {
+    const v = isScalar(supersedeNode) ? supersedeNode.value : undefined;
+    if (v === false) supersede = "off";
+    else if (v === "queued" || v === "in-progress" || v === "off") supersede = v;
+    else c.err(supersedeNode, "supersede は queued（始まっていない古い実行だけ取り消す）・in-progress（実行中も取り消す）・off のどれかで書いてください");
+  }
   const on = triggers(c, get(root, "on"));
   const jobsNode = get(root, "jobs");
   const jobs: Job[] = [];
@@ -451,6 +463,7 @@ export function parseWorkflow(file: string, text: string): ParseResult {
     on,
     env: strMap(c, get(root, "env"), "env"),
     jobs,
+    ...(supersede ? { supersede } : {}),
   };
   c.problems.sort((a, b) => a.line - b.line || a.column - b.column);
   return c.problems.length ? { ok: false, problems: c.problems } : { ok: true, workflow };
