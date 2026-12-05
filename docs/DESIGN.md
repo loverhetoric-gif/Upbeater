@@ -19,7 +19,7 @@ Upbeater は実行の制御をすべて自前で持ち、GitHub には「Webhook
 
 ## 動作の流れ
 
-1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）
+1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）。「検査は手元で行う」がオン（既定）の間は、PR と既定の枝以外への push では実行を作らない（下の「検査は手元で行う」）
 2. Hub が該当リポジトリの定義ファイルを読み、ジョブを作って待ち行列へ入れる
 3. Runner が Hub からジョブを取りに行き、実行する（Runner 側から接続する方式。エンドポイントを外部に開けない）
 4. ログを逐次 Hub へ送る。成果物とキャッシュは R2 へ保存する
@@ -156,6 +156,7 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 
 ### 承認後のマージのエンドポイントと削除の手段
 
+- **WORLD ruler. はもう使わない（2026-12-05 から Mac の gh でマージ）**。WORLD ruler. は作業場所での試験の通過を確かめてから、利用者の Mac の `gh` で PR をマージする。このエンドポイント・`merge_pr`・自動マージは消さずに残す（WORLD ruler. 以外の経路と、元に戻す時のため）
 - `POST /v1/release-merge`：外部の承認の仕組み（WORLD ruler. の release）が、利用者の承認の後にマージを依頼するエンドポイント。認証は `/mcp` と同じ（接続用トークン `upb_m_`、または OAuth の `upb_at_`）。本体は `{repo, number, request_id}`（`request_id` は必須）。未登録のリポジトリは自動登録して、`mergePrOp` に `request_id` を付けて実行する。同じ `request_id` の再依頼は、完了済みなら完了済みの結果を返す（二重にマージしない）。同じ `request_id` で別の内容は拒否する。答えは `{ok:true, merged:true, note?}` か `{ok:false, merged:false, reason, code, retryable, needs_human}`（`reason` は日本語。値・トークンは出さない）。認証の失敗は 401、入力の誤りは 400、マージの失敗は 200 で `ok:false`
 - **マージを断る時の文面（全経路で共通。`hub/src/refusal.ts`）**：`merge_pr`・`ship_change`・`/v1/release-merge`・自動マージの予約と評価など、マージを断る・止める・待たせる全ての経路は、理由が何であっても、次の 4 点を日本語の 1 つの文章で返す。状態（例：「下書きです」）を言うだけで終わらせない。
   1. 何を止めたか：リポジトリ名と PR 番号・題名（題名は 60 文字まで）
@@ -181,6 +182,20 @@ AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安�
 - **起きた時に評価する（定期の問い合わせはしない）**：run の完了（`flushChecks` の後）／Webhook の pull_request（synchronize＝新しい head：検査を待ち直す、closed＝取り消し・マージ済みの記録、ready_for_review）／Cron（5 分ごと。DB の run がすべて成功している予約だけ GitHub を読む。判定待ち・保留中の検査は間隔を広げ、12 回で stopped にして needs_human）。7 日たった予約は期限切れで閉じる
 - **失敗・取り消し**：検査が失敗なら予約は残して理由を needs_human で 1 度だけ記録し、再実行の成功か新しいコミットで評価し直す。PR が閉じられたら closed。取り消しは `cancel_auto_merge`。二重のマージは、waiting → merging の条件つき更新で防ぐ
 - **記録**：すべてのフェーズを operations の kind `auto_merge`（reserved・waiting・head_changed・merged・stopped・cancelled・closed）に残し、`get_request` に予約の現在の状態と履歴を出す。既存の `merge_pr`・`open_pr`・`ship_change` の動作は、`auto_merge` を指定しない限り変えない
+- **「検査は手元で行う」がオンの間**：PR の head には run が作られないため、予約は「run が 10 分たっても 1 件も無い」で needs_human になり、マージまで進まない。仕組みは消さずに残す（設定をオフにすれば今まで通り動く）。`merge_pr`・`/v1/release-merge` は、GitHub の検査が無ければそのままマージできる
+
+## 検査は手元で行う（2026-12-05）
+
+D1 の書き込み（1 日 約 4.95 万行。上限は 10 万行）の主因は、PR と枝への push ごとの検査の実行（runs・jobs・check_updates・check_runs・operations）だった。検査（型・試験）は AI の作業場所で行い、WORLD ruler. がその結果を記録してから Mac の `gh` でマージする。Upbeater は公開・TestFlight など、main に入った後の処理だけを受け持つ。
+
+- **設定**：wrangler の変数 `LOCAL_CHECKS`。**既定はオン**（値が無い・`"1"` などはオン、`"0"`・`"false"`・`"off"` だけがオフ）。特定のリポジトリ名では分けず、全リポジトリに同じ決まりで効く
+- **オンの時の決まり**（定義ファイルの `on` で判断する。ワークフローの名前・ファイル名では分けない。名前で分けると db-migrate・preview などが漏れるため）
+  1. `pull_request` と、既定の枝以外への `push` では、実行（runs）を作らない。Webhook の受け口で、Durable Object を呼ぶ前・GitHub を読む前に打ち切る。RepoCoordinator の `handleEvent` でも同じ判定をして、公開の前から待ち行列に残っていた分も作らない
+  2. 既定の枝への `push` では、**枝の指定の無い push**（`on.push` に `branches` が無い定義。例：すべての push で動く `check.yml`・warphole の `preview.yml`）だけを動かさない。`branches` を書いた定義（`[main]` のほか `**` などの型も含めて「名指し」と扱う）は今まで通り動く（公開・TestFlight・db-migrate・gas-check・build・update など）。`paths` の絞り込みも今まで通り効く。定義と定期実行の写し（`syncWorkflows`）と `last_seen_sha` の更新は今まで通り行う
+  3. 動かさない分は run・job を作らず、`check_updates`・`check_runs` も作らず、`operations` にも 1 件ずつは書かない（D1 の書き込みを増やさない）。Webhook では `webhook_deliveries` の持ち主の書き直しもしない
+  - 既定の枝への push で定義ファイルの書き方が誤っている時は、今まで通り `definition_error` の実行として知らせる（件数は少なく、公開の定義が壊れたことに気づくため）
+- **変えない物**：タグの push・手動（manual）・定期（schedule）・ブランチの削除（delete）の実行。案件カード（`cases`）の記録、マージの完了通知（APNs の `enqueueDone`）、LIFElive への転送、要対応の整理、自動マージの予約への反映、`webhook_deliveries` の重複防止
+- **オフの時**：今まで通り、PR と全ての枝の push で検査を動かす
 
 ## 構成
 
@@ -191,7 +206,7 @@ AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安�
 | `cloud-runner/` | runner のコンテナバージョン（Cloud Run Jobs） | Mac 停止時の Linux ジョブ |
 | `app/` | Flutter（macOS・Linux・Android・iOS） | 管理画面、端末への配布の受け手 |
 
-Upbeater 自身の検査・公開も Upbeater で行い、Actions は使わない。
+Upbeater 自身の公開も Upbeater で行い、Actions は使わない。PR ごとの検査は、2026-12-05 から AI の作業場所（手元）で行う（下の「検査は手元で行う」）。
 
 ## データ（D1）
 

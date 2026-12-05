@@ -39,6 +39,9 @@
     // GitHub App の名前に [bot] を付けたもの。自分のコミットをイベントとして扱わないために使う
     "UPBEATER_BOT_LOGIN": "upbeater-loverhetoric[bot]",
     "MANIFEST_REVOKED_GENERATIONS": "",
+    // 検査は手元で行う（既定オン。"0" で今まで通り PR・枝の push でも検査を動かす）。オンの間は PR と既定の枝以外への push で実行を作らず、
+    // 既定の枝への push では枝の指定の無い push の定義（すべての push で動く検査）だけを動かさない。docs/DESIGN.md「検査は手元で行う」
+    "LOCAL_CHECKS": "1",
     // MCP に接続できる GitHub アカウント（ログイン名か数値 ID をカンマ区切り）
     // 数字は GitHub のユーザー ID（loverhetoric-gif。owners の行が無い時の新アドレスの持ち主 gh:<ID> に使う。commons.ts の resolveOwnerId）
     "ALLOWED_GITHUB_USERS": "loverhetoric-gif,341025034",
