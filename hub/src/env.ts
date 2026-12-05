@@ -159,4 +159,8 @@ export interface JobSpec {
   timeout: number;
   artifacts: { name: string; path: string }[];
   cache?: { key: string; paths: string[] };
+  /** 重いジョブ（Runner の重い枠を使う）。古いジョブには無い */
+  heavy?: boolean;
+  /** プロジェクトごとの列（同じリポジトリで同じ列のジョブは 1 件ずつ受け取る）。公開・TestFlight の定義ファイルの名前 */
+  lane?: string;
 }

@@ -28,6 +28,10 @@ type Config struct {
 	ContainerImage string `json:"container_image,omitempty"`
 	// StateDir は作業場所・保持中のログなどを置く所（空なら設定ファイルと同じ所）
 	StateDir string `json:"state_dir,omitempty"`
+	// MaxJobs は同時に動かすジョブの数（0 なら物理メモリと CPU から自動で決める）。環境変数 UPBEATER_RUNNER_MAX_JOBS が優先
+	MaxJobs int `json:"max_jobs,omitempty"`
+	// MaxHeavyJobs は同時に動かす重いジョブ（xcodebuild など）の数（0 なら 1）。環境変数 UPBEATER_RUNNER_MAX_HEAVY_JOBS が優先
+	MaxHeavyJobs int `json:"max_heavy_jobs,omitempty"`
 }
 
 // DefaultImage はコンテナの既定のイメージ。

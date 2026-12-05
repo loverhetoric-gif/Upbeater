@@ -63,6 +63,9 @@ export async function dispatchCloudRunners(env: Env, hubUrl: string, now = Date.
     `SELECT j.* FROM jobs j WHERE j.status = 'queued' AND j.updated_at < ?
        AND (j.cloud_dispatched_at IS NULL OR j.cloud_dispatched_at < ?)
        AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?)))
+       -- プロジェクトごとの列で待っているジョブには起動しない（使い捨ての Runner が受け取れず、課金だけが起きる）
+       AND (json_extract(j.spec, '$.lane') IS NULL OR NOT EXISTS (SELECT 1 FROM jobs c WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id
+         AND json_extract(c.spec, '$.lane') = json_extract(j.spec, '$.lane')))
      ORDER BY j.created_at LIMIT ${MAX_PER_TICK}`,
   )
     .bind(now - CLOUD_RUNNER_DELAY_MS, now - CLOUD_REDISPATCH_MS, JSON.stringify(labels))

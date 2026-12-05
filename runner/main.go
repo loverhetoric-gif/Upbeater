@@ -86,6 +86,8 @@ func cmdRegister(args []string) error {
 	isolation := fs.String("isolation", "auto", "作業場所の隔離（auto・container・dir）")
 	image := fs.String("image", config.DefaultImage, "コンテナのイメージ")
 	engine := fs.String("engine", "", "コンテナエンジン（docker・podman。空なら自動）")
+	maxJobs := fs.Int("max-jobs", 0, "同時に動かすジョブの数（0 なら物理メモリと CPU から自動）")
+	maxHeavy := fs.Int("max-heavy-jobs", 0, "同時に動かす重いジョブ（xcodebuild など）の数（0 なら 1）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -111,7 +113,7 @@ func cmdRegister(args []string) error {
 	if err != nil {
 		return fmt.Errorf("登録できません：%w", err)
 	}
-	cfg := &config.Config{HubURL: base, RunnerID: res.RunnerID, Token: res.Token, Name: *name, Labels: res.Labels, Isolation: *isolation, ContainerImage: *image, ContainerEngine: *engine}
+	cfg := &config.Config{HubURL: base, RunnerID: res.RunnerID, Token: res.Token, Name: *name, Labels: res.Labels, Isolation: *isolation, ContainerImage: *image, ContainerEngine: *engine, MaxJobs: *maxJobs, MaxHeavyJobs: *maxHeavy}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return fmt.Errorf("設定を保存できません：%w", err)
 	}

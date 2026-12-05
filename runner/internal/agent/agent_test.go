@@ -114,3 +114,76 @@ func TestWorkBaseAvoidsSpaces(t *testing.T) {
 		t.Fatalf("空白を避け、置き場所ごとに分けるべき：%s / %s", a, b)
 	}
 }
+
+// runSlots は枠 3・重い枠 1 の Runner でジョブを全部動かし、模擬 Hub とログを返す。heavy が nil のジョブは重さを送らない古い Hub の形
+func runSlots(t *testing.T, heavy func(id string) *bool, ids []string) (*fakehub.Hub, string) {
+	t.Helper()
+	h := fakehub.New()
+	t.Cleanup(h.Close)
+	t.Setenv("UPBEATER_RUNNER_MAX_JOBS", "")
+	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_JOBS", "")
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"linux"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 3, MaxHeavyJobs: 1}
+	remote, sha := gitRepo(t)
+	for _, id := range ids {
+		j := &hub.Job{}
+		j.Job.ID = id
+		j.Job.TimeoutMinutes = 5
+		j.Job.Heavy = heavy(id)
+		j.Repo.CloneURL, j.Repo.SHA = remote, sha
+		j.Steps = []hub.Step{{Kind: "run", Run: "sleep 1 && echo done-" + id}}
+		j.HeartbeatIntervalMS = 200
+		h.Enqueue(j)
+	}
+	var logs bytes.Buffer
+	a := New(cfg, "test", log.New(&logs, "", 0))
+	a.PollInterval = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+	for ctx.Err() == nil {
+		all := true
+		for _, id := range ids {
+			if h.State(id).Conclusion == "" {
+				all = false
+			}
+		}
+		if all {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if st := h.State(id); st.Conclusion != "success" || !strings.Contains(h.Log(id), "done-"+id) {
+			t.Fatalf("%s が成功していない：%+v\n%s", id, st, logs.String())
+		}
+	}
+	return h, logs.String()
+}
+
+// 枠：同時に複数のジョブを動かし、重いジョブは同時に 1 件まで
+func TestSlotsRunJobsInParallelWithOneHeavy(t *testing.T) {
+	h, logs := runSlots(t, func(id string) *bool { v := strings.HasPrefix(id, "heavy"); return &v }, []string{"heavy-1", "heavy-2", "light-1", "light-2", "light-3"})
+	_, maxRunning, maxHeavy := h.Stats()
+	if maxRunning < 2 || maxRunning > 3 {
+		t.Fatalf("同時に 2〜3 件動くべき：%d\n%s", maxRunning, logs)
+	}
+	if maxHeavy != 1 {
+		t.Fatalf("重いジョブは同時に 1 件までのはず：%d", maxHeavy)
+	}
+	if !strings.Contains(logs, "同時に 3 件まで実行します（重いジョブは 1 件まで）") {
+		t.Fatalf("枠の数をログに出していない：%s", logs)
+	}
+}
+
+// 古い Hub（重さを送らない）とつながった時は、重いジョブを並べないよう 1 件ずつ動かす
+func TestSlotsOldHubRunsOneAtATime(t *testing.T) {
+	h, logs := runSlots(t, func(string) *bool { return nil }, []string{"a", "b", "c"})
+	if _, maxRunning, _ := h.Stats(); maxRunning != 1 {
+		t.Fatalf("重さが分からないジョブは 1 件ずつのはず：%d\n%s", maxRunning, logs)
+	}
+}

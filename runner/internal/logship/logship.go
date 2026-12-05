@@ -62,9 +62,12 @@ type Shipper struct {
 	wake      chan struct{}
 }
 
+// SpoolName は保持用のディレクトリの名前（<ジョブ>-<回>）。
+func SpoolName(jobID string, attempt int) string { return fmt.Sprintf("%s-%d", jobID, attempt) }
+
 // New は保持用のディレクトリ（spoolRoot/<ジョブ>-<回>）を作って Shipper を返す。
 func New(c *hub.Client, spoolRoot, jobID string, attempt int, jobToken string) (*Shipper, error) {
-	dir := filepath.Join(spoolRoot, fmt.Sprintf("%s-%d", jobID, attempt))
+	dir := filepath.Join(spoolRoot, SpoolName(jobID, attempt))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -325,6 +328,12 @@ func (s *Shipper) Discard() {
 // Recover は、前の実行で送りきれなかったログと終了の報告を送る。届いたもの・不要になったものは消す。
 // 戻り値は、まだ保持しているジョブの数。
 func Recover(ctx context.Context, c *hub.Client, spoolRoot string) int {
+	return RecoverExcept(ctx, c, spoolRoot, nil)
+}
+
+// RecoverExcept は Recover と同じだが、active が true を返す保持用のディレクトリ（<ジョブ>-<回>。実行中のジョブ）には触らない。
+// 複数のジョブを同時に動かす間、実行中のジョブのログを途中で送ったり消したりしないため。
+func RecoverExcept(ctx context.Context, c *hub.Client, spoolRoot string, active func(name string) bool) int {
 	entries, err := os.ReadDir(spoolRoot)
 	if err != nil {
 		return 0
@@ -332,6 +341,10 @@ func Recover(ctx context.Context, c *hub.Client, spoolRoot string) int {
 	left := 0
 	for _, e := range entries {
 		if !e.IsDir() {
+			continue
+		}
+		if active != nil && active(e.Name()) {
+			left++
 			continue
 		}
 		dir := filepath.Join(spoolRoot, e.Name())

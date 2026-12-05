@@ -182,6 +182,8 @@ type Job struct {
 		Matrix         map[string]any `json:"matrix"`
 		TimeoutMinutes int            `json:"timeout_minutes"`
 		Rerunnable     bool           `json:"rerunnable"`
+		// Heavy は重いジョブ（Runner の重い枠を使う）。古い Hub は送らない（nil）。その時 Runner はそのジョブだけを動かす
+		Heavy *bool `json:"heavy"`
 	} `json:"job"`
 	JobToken string `json:"job_token"`
 	Repo     struct {
@@ -223,8 +225,18 @@ type StepReport struct {
 
 // Claim はラベルに合うジョブを 1 件受け取る。無ければ nil。
 func (c *Client) Claim(ctx context.Context, labels []string) (*Job, error) {
+	return c.ClaimSlot(ctx, labels, true)
+}
+
+// ClaimSlot はジョブを 1 件受け取る。heavyOK が false なら重いジョブを受け取らない（重い枠が埋まっている時）。
+// heavy_ok は false の時だけ送る（古い Hub は知らない項目を無視する）。
+func (c *Client) ClaimSlot(ctx context.Context, labels []string, heavyOK bool) (*Job, error) {
 	var j Job
-	st, err := c.do(ctx, "POST", "/v1/runners/claim", "", map[string]any{"labels": labels}, &j)
+	body := map[string]any{"labels": labels}
+	if !heavyOK {
+		body["heavy_ok"] = false
+	}
+	st, err := c.do(ctx, "POST", "/v1/runners/claim", "", body, &j)
 	if err != nil {
 		return nil, err
 	}
