@@ -254,7 +254,7 @@ export async function ensureRepo(ctx: OpContext, repo: RepoRef, opts: { trigger_
   }
   const id = crypto.randomUUID();
   // 同時に 2 つの依頼が来ても行は 1 つだけにする（UNIQUE 制約）
-  const ins = await ctx.env.DB.prepare("INSERT OR IGNORE INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+  const ins = await ctx.env.DB.prepare("INSERT OR IGNORE INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at, auto_merge_enabled) VALUES (?, ?, ?, ?, ?, ?, 1)")
     .bind(id, ctx.owner_id, full, def, opts.trigger_on_own_commits === true ? 1 : 0, (ctx.now ?? Date.now)())
     .run();
   if ((ins.meta?.changes ?? 1) === 0) {

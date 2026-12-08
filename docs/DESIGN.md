@@ -194,13 +194,31 @@ claude.ai の GitHub コネクタでは、PR 作成時の確認画面が読み�
 
 AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安全判定で止められる。利用者の設定（許可リスト）を変えさせる作りは採らない。代わりに「マージを AI が行う」のをやめ、「持ち主が事前に有効にした規則に従って、Upbeater 自身がマージする」（GitHub の auto-merge と同じ考え方）。
 
-- **設定（リポジトリごと）**：`repos.auto_merge_enabled`（既定 0）と `auto_merge_method`（既定 squash）。**有効にできるのは持ち主だけ**：管理 API `PUT /v1/admin/auto-merge`（`ADMIN_TOKEN` が要る。AI は持たない）。MCP の `set_auto_merge` は**無効にする**ことだけができる（安全な向き）。`list_repos` で状態が見える
+- **設定（リポジトリごと）**：`repos.auto_merge_enabled`（**既定 1＝有効**。2026-12-08 から。新しく登録するリポジトリは `gitops.ts`・管理 API の登録の時に 1 で作る。既にある登録分は migration `0020_auto_merge_default_on.sql` で一括で 1 にする。この migration は Hub の公開＝WORLD ruler. の承認（恒久指示 P24 の委託）を経たマージでだけ当たるため、一括の切り替えも持ち主の承認を経る）と `auto_merge_method`（既定 squash）。**有効にできるのは持ち主だけ**：管理 API `PUT /v1/admin/auto-merge`（`ADMIN_TOKEN` が要る。AI は持たない）。MCP の `set_auto_merge` は**無効にする**ことだけができる（安全な向き）。`list_repos` で状態が見える
 - **予約**：`open_pr`・`ship_change` の `auto_merge: true`（`ship_change` では即時のマージの代わりに予約する）。設定が無効なら予約の時点で `auto_merge_disabled`（needs_human）で断る。予約は `auto_merges`（リポジトリ × PR 番号で 1 件）に残る。状態は waiting（待機）・merging（マージ中）・merged・cancelled・closed・stopped（人の判断待ち）
 - **マージの条件**（すべて満たした時だけ）：設定が有効／PR が下書きでない／予約したコミット（head）に対する Upbeater の run（`runs.sha`・種類を問わない）が 1 件以上あり、すべて完了して success（`definition_error`・cancelled は失敗。run が 10 分たっても 1 件も無ければ needs_human）／衝突が無い（behind・dirty は main を 1 回取り込む。取り込みで head が変わるので**新しい head の検査を待ち直す**。取り込めない衝突は stopped にして needs_human で残す）／ブランチ保護・必須の検査を満たす。マージには**検査済みの SHA** を渡す（検査していないコミットをマージしない）
 - **起きた時に評価する（定期の問い合わせはしない）**：run の完了（`flushChecks` の後）／Webhook の pull_request（synchronize＝新しい head：検査を待ち直す、closed＝取り消し・マージ済みの記録、ready_for_review）／Cron（5 分ごと。DB の run がすべて成功している予約だけ GitHub を読む。判定待ち・保留中の検査は間隔を広げ、12 回で stopped にして needs_human）。7 日たった予約は期限切れで閉じる
 - **失敗・取り消し**：検査が失敗なら予約は残して理由を needs_human で 1 度だけ記録し、再実行の成功か新しいコミットで評価し直す。PR が閉じられたら closed。取り消しは `cancel_auto_merge`。二重のマージは、waiting → merging の条件つき更新で防ぐ
-- **記録**：すべてのフェーズを operations の kind `auto_merge`（reserved・waiting・head_changed・merged・stopped・cancelled・closed）に残し、`get_request` に予約の現在の状態と履歴を出す。既存の `merge_pr`・`open_pr`・`ship_change` の動作は、`auto_merge` を指定しない限り変えない
-- **「検査は手元で行う」がオンの間**：PR の head には run が作られないため、予約は「run が 10 分たっても 1 件も無い」で needs_human になり、マージまで進まない。仕組みは消さずに残す（設定をオフにすれば今まで通り動く）。`merge_pr`・`/v1/release-merge` は、GitHub の検査が無ければそのままマージできる
+- **記録**：すべてのフェーズを operations の kind `auto_merge`（reserved・waiting・head_changed・merged・stopped・cancelled・closed）に残し、`get_request` に予約の現在の状態と履歴を出す。既存の `merge_pr`・`open_pr`・`ship_change` の道具の動作は、`auto_merge` を指定しない限り変えない（開いた PR は下の「自動の予約」の対象になる）
+- **自動の予約（2026-12-08）**：`auto_merge: true` を付けずに開いた PR（`gh`・GitHub の画面・Upbeater の `open_pr` のどれでも）も、Webhook の pull_request の opened・reopened・ready_for_review・synchronize で、Upbeater が自動で予約する（`request_id` は `auto:pr<番号>`）。各リポジトリの側には設定も定義も足さない。予約するのは次をすべて満たす PR だけ（**除外**）
+  - リポジトリの自動マージが有効（持ち主が無効にしたリポジトリは予約しない）
+  - 下書きでない（下書きは準備完了 ready_for_review の時に予約する。作業中の PR を止めておく正式な方法は下書き）
+  - 開いているフォークでない（head のリポジトリ＝base のリポジトリ）
+  - 開いた人が Upbeater の GitHub App（`UPBEATER_BOT_LOGIN`）か `ALLOWED_GITHUB_USERS` の利用者（知らない人の PR は自動ではマージしない）
+  - 向き先が既定の枝
+  - 人が `cancel_auto_merge` で取り消した予約は作り直さない。自動の予約が PR のクローズで閉じた後に開き直されたら作り直す。今ある未マージの PR は、次の push・準備完了の時に予約される（有効にした瞬間に一斉にマージしない）
+- **「検査は手元で行う」がオンの間（PR に run が無い時の扱い）**：PR の head には run が作られない。検査（型・試験）は AI の作業場所で行い、WORLD ruler. が試験の通過を確かめる。そこで Upbeater は次の条件で**検査の結果を待たずにマージへ進む**
+  - **静かな時間 30 分**（`QUIET_MS`）：予約・最後の新しいコミットから 30 分、新しいコミットが無いこと。新しいコミットのたびに数え直す（code `quiet`）
+  - その後は上の GitHub の判定をそのまま使う：衝突が無い・ブランチ保護と必須の検査を満たす。さらに保護の無いリポジトリでも、**必須でない GitHub 側の検査・コミットの状態**（mergeable_state `unstable`）に失敗があればマージせず needs_human、保留があれば待つ
+  - マージには、静かな時間を数えた head の SHA を渡す（その後にコミットが積まれたらマージしない）
+  - オフの時は今まで通り（run が 10 分たっても 1 件も無ければ needs_human）。`merge_pr`・`/v1/release-merge` は、GitHub の検査が無ければそのままマージできる
+- **自動マージどうしの間隔 5 分**（`MERGE_SPACING_MS`。全リポジトリ合わせて）：直前 5 分に自動マージがあれば、残りの時間だけ待つ（code `pacing`）。1 時間に多くて 12 件
+- **検査の無いリポジトリの扱いの決め方（恒久指示 P20）**
+  - 「最低限の検査を足す」は採らない：各リポジトリに定義を足して回ることになり（利用者の指示で禁止）、PR ごとの run は D1 の書き込みの主因として止めたもの（上限 10 万行／日の 83% に達した記録がある）
+  - 「競合が無ければマージする」を、上の除外・静かな時間・GitHub 側の検査の確認・間隔で守って採る。検査そのものは WORLD ruler. の作業場所での試験（test_run）が受け持ち、公開の後に壊れた時は `rollback` で動く版に戻せる
+  - 静かな時間 30 分の根拠：AI の作業は push が数分おきに続くため、10 分（今までの「run が始まらない」の目安）では試験の待ちや考え中に途中の PR をマージしうる。30 分待つことの利用者の不利益（マージが 30 分遅れる）は、途中の変更が main と公開に入る不利益よりずっと小さい
+  - 間隔 5 分の根拠：GitHub の二次的な制限（内容を作る要求は 1 分に 80・1 時間に 500 まで）よりずっと少なく、2026-11 にアカウントが止められた「PR を作って数秒でマージ」の繰り返しにならない。Cron（5 分ごと）と同じ間隔
+- **恒久指示 P24 との関係**：マージ・公開の承認は WORLD ruler. に委託している。自動マージを有効にする一括の切り替え（migration）は WORLD ruler. の承認を経た Hub の公開でだけ当たり、持ち主はいつでも `set_auto_merge`（無効にするだけ）・管理 API で止められる
 
 ## 検査は手元で行う（2026-12-05）
 

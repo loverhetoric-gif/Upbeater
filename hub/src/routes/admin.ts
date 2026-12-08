@@ -46,7 +46,7 @@ export async function handleAdmin(req: Request, env: Env, p: string): Promise<Re
     const full = str(b.repo, "repo", { pattern: REPO }).toLowerCase();
     const id = crypto.randomUUID();
     try {
-      await env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      await env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at, auto_merge_enabled) VALUES (?, ?, ?, ?, ?, ?, 1)")
         .bind(id, owner, full, str(b.default_branch ?? "main", "default_branch", { max: 200 }), b.trigger_on_own_commits === true ? 1 : 0, Date.now())
         .run();
     } catch (e) {

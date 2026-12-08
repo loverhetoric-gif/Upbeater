@@ -119,6 +119,8 @@ describe("merge_pr がマージを断る時の文面（4 点）", () => {
 
   it("自動マージの予約を断る（持ち主が有効にしていない）／auto_merge と merge の同時指定", async () => {
     const { access: t } = await setup();
+    // 既定は有効（2026-12-08）。持ち主が無効にしたリポジトリで確かめる
+    expect((await admin("PUT", "/v1/admin/auto-merge", { owner_id: OWNER, repo: REPO, enabled: false })).status).toBe(200);
     const r = await tool(t, "open_pr", { repo: REPO, head: "feat/x", title: TITLE, auto_merge: true });
     expect(r).toMatchObject({ ok: false, code: "auto_merge_disabled" });
     expect(r.reason).toMatch(/自動マージを止めました。理由：.+持ち主だけが有効に.+現状：.+まだ行われていません.+進め方：持ち主が自動マージを有効に/s);
