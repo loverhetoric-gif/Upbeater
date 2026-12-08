@@ -99,7 +99,8 @@ export type ApnsSend = (url: string, init: RequestInit) => Promise<Response>;
 export async function sendApns(env: Env, device: { token: string; bundle_id: string; environment: string }, msg: ApnsMessage, opts: { now?: number; send?: ApnsSend } = {}): Promise<ApnsResult> {
   const jwt = await apnsJwt(env, opts.now);
   if (!jwt) return "retry"; // 設定が足りない・鍵が読めない：設定が直ったら送り直す
-  const send: ApnsSend = opts.send ?? ((u, i) => fetch(u, i));
+  // Mac のローカルの Hub は、HTTP/2 で送る関数を env.APNS_SEND に入れる（Node.js の fetch は HTTP/2 で送れないため。platform/node/apns-http2.ts）
+  const send: ApnsSend = opts.send ?? env.APNS_SEND ?? ((u, i) => fetch(u, i));
   const base = env.APNS_HOST_OVERRIDE ?? APNS_HOST[device.environment === "sandbox" ? "sandbox" : "production"];
   const payload = { aps: { alert: { title: msg.title, body: msg.body }, sound: "default", "thread-id": msg.data.repo ?? "upbeater" }, upb: msg.data };
   let res: Response;
