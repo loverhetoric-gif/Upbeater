@@ -14,6 +14,8 @@ jobs:
     runs-on: macos
     timeout: 40
     rerun: false
+    # 組み立て（xcodebuild）はスクリプトの中にあり、手順の本文から重さを推定できないため明示する（同じ Mac で TestFlight と同時に組み立てない）
+    heavy: true
     concurrency:
       group: upbeater-app-mac
       cancel-in-progress: false
@@ -69,6 +71,7 @@ jobs:
             for i in 1 2 3 4 5; do pgrep -x upbeater >/dev/null || return 0; sleep 1; done
           }
           rollback() {
+            trap - ERR
             echo "$1"
             stop_app
             if [ -d "$KEEP" ]; then
@@ -77,6 +80,8 @@ jobs:
             fi
             exit 1
           }
+          # ここから先は、どこで失敗しても直旧バージョンに戻す（/Applications から消えたままにしない）
+          trap 'rollback "入れ替えの途中で失敗しました"' ERR
           stop_app
           rm -rf "$APP"
           ditto "$NEW" "$APP"

@@ -14,7 +14,7 @@
   - iPhone：TestFlight の定義を優先し、無ければ `install-ios` のジョブ
   - push で既に動いた定義・同じコミットで実行済みの定義は重ねて起こさない。main の push を聞く定義は、その `paths` に従う
   - 続けてマージした時は、まだ始まっていない古い入れ替えを取り消す
-- 失敗の知らせ：起こした実行の失敗は今までの `event.upbeater.run.failed` で、種類はあるのに入れる定義が無い時は `event.upbeater.notice`（level error）で、WORLD ruler. のハブへ日本語で知らせる（マージ 1 回につき 1 回）。要対応（operations の `after_merge`・`missing`）にも残す
+- 失敗の知らせ：起こした実行の失敗は今までの `event.upbeater.run.failed` で、種類はあるのに入れる定義が無い時は `event.upbeater.notice`（level error）で、WORLD ruler. のハブへ日本語で知らせる（マージ 1 回につき 1 回）。要対応（operations の `after_merge`・`missing`）にも残す。2026-12-08 の本番の定義では、LIFElive（Mac を組み立てるだけ）と WORLD order.（検査で macOS を組み立てるが入れる定義が無い）が Mac の定義なしにあたる
 - MCP `after_merge`：既定の枝の最新のコミットで、マージ後の組み立てをやり直す
 - Upbeater 自身の Mac 版：`.upbeater/install-mac.yml` を足した（署名の確かめ・SHA-256・直旧バージョンへの戻し）
 - 決まり（時期はマージ後すぐ・作業中のセッションは待たない・paths に従う・知らせはマージ 1 回につき 1 回・手動だけだった TestFlight もマージのたびに送る）は利用者が承認した
