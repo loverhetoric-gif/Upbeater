@@ -141,7 +141,7 @@ jobs:
 
 Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタとして接続する。Claude が会話から、いつでも実行・配信できる。
 
-- 実行：`run_workflow`（手動実行）・`after_merge`（マージ後の Mac・iPhone の組み立てのやり直し。フェーズ 4）・`rerun`・`cancel`・`pause`
+- 実行：`run_workflow`（手動実行）・`after_merge`（マージ後の Mac・iPhone の組み立てのやり直し）・`rerun`・`cancel`・`pause`
 - 確認：`list_runs`・`get_run`・`get_logs`・`list_runners`
 - 移行：`migrate_workflows`（Actions の定義を変換して PR を作る）
 - 配布：`push_update`・`rollback`・`get_install_status`
@@ -361,6 +361,28 @@ main へマージした後は、Mac と iPhone の**両方**を組み立てて�
 - **やり直し**：MCP `after_merge`（repo）。既定の枝の最新のコミットで、上と同じ決まりで起こし直す（push を聞く定義・同じコミットで実行済みの定義は起こさない）。GitHub は先頭と定義ファイルだけを読む。Hub 自身の更新と同じ push のマージは、更新前の Hub が受けるため、更新の後にこれで起こす。取りこぼしの回復にも使う
 - **Upbeater 自身の Mac 版**：`.upbeater/install-mac.yml`（on は manual だけ）。`app/scripts/build-macos-push.sh` で署名つきで組み立て（ビルド番号は実行番号）、`codesign --verify`・バンドル ID・SHA-256 をログに残し、直旧バージョンを `~/Library/Application Support/Upbeater/previous.app` に控えて `/Applications/Upbeater.app` と入れ替える。20 秒以内に起動し 5 秒動き続けなければ直旧バージョンに戻す。起動は `env -u UPBEATER_JOB_MARK` で行う。iPhone は今までの `testflight.yml`（manual だけ）が、上の決まりでマージのたびに動く
 - **記録の置き場所**：起こした実行の記録は Mac の SQLite に置く。D1 は使わない
+
+## マージ後の Mac・iPhone の組み立てと入れ替え（2026-12-08・hub/src/apptargets.ts）
+
+main へマージした後は、Mac と iPhone の**両方**を組み立てて入れる。その指示は Upbeater が出し、各リポジトリの定義の `on` の書き方（`manual` だけ等）には頼らない（利用者の決定。2026-12-08 に WORLD-rulers. の PR 211・212 で、iPhone の TestFlight は動いたが Mac の `install.yml` が `manual` だけのため動かず、Mac 側の修正が Mac に入らなかった）。全リポジトリに同じ決まりで効く。
+
+- **いつ**：既定の枝への push（マージ。タグは除く）で、定義から実行を作った直後（`createRuns`）。新しく GitHub を読まない（その push で読んだ定義だけを使う）。PR・ほかの枝・タグ・手動・定期・ブランチの削除では何もしない。Upbeater 自身のコミット（設定しない限りイベントにしない物）も今まで通り対象外
+- **アプリの種類の見分け方**（特定のアプリに依らない、一般的な道具・置き場所の名前だけで見る。2026-12-08 に全リポジトリの定義で確かめた）
+  - **Mac に入れるジョブ**：macOS の端末への `distribute`、または Mac のアプリを組み立て（`xcodebuild`・`flutter`）、`/Applications/` の中を `ditto`・`cp`・`mv`・`rsync` で置き換えるジョブ。`/Applications` を読むだけ・開くだけのジョブ（probe・restart など）と、組み立てだけの検査（check.yml の macOS の組み立て）は入れるジョブではない
+  - **iPhone に入れるジョブ**：TestFlight の定義（ファイル名・名前に testflight。完了の通知の分類と同じ）のジョブを優先し、TestFlight の定義が無い時だけ組み込みアクション `install-ios` のジョブ。両方を重ねて動かさない（install.yml の iphone のジョブと TestFlight を同じマージで二重に組み立てない）
+  - **種類**：入れるジョブがある、または定義のどこか（検査を含む）でその種類を組み立てている（`platform=macOS`・`flutter build macos`・`-sdk macosx`／`platform=iOS`・`flutter build ios|ipa`・`-sdk iphoneos`）
+- **起こし方**：入れるジョブを持つ定義ごとに、次の順で決める
+  1. この push で、その定義の実行を作った → 何もしない（二重に動かさない）
+  2. 定義が既定の枝への push を聞いている（`on.push` の `branches` が合う）が、`paths` で外れた → 何もしない（定義の `paths` に従う。利用者の承認 2026-12-08）
+  3. 同じリポジトリ・同じコミット・同じ定義ファイルの実行がすでにある（Webhook の再送・定期照合での二度目）→ 何もしない。`runs_repo_sha` の索引で 1 行だけ読む
+  4. それ以外（`manual` だけ・定期だけ等）→ **入れるジョブ（と、その `needs`）だけ**の実行を、event `push` で作る。定義のほかのジョブは作らない。`operations` の `created` に `after_merge`（`mac`・`iphone`）を残す。文書だけの変更でも動かす（利用者の承認 2026-12-08）
+- **時期**：マージ後すぐ。作業中のセッションは待たない（WORLD ruler. の Mac 版は入れ替えの約 1 分つながらない。失敗すれば各定義の手順で前の版に戻る）。Upbeater が起こした実行の古い物は、`supersede` を `queued` で扱う（まだ始まっていない古い入れ替えを取り消し、最新だけを入れる。実行中の入れ替えは中断しない）（利用者の承認 2026-12-08）
+- **失敗の知らせ**（WORLD ruler. のハブへ日本語で）
+  - 起こした実行が失敗した時：今までの失敗の知らせ（`event.upbeater.run.failed`。下の「失敗の知らせ」）にそのまま乗る
+  - 種類はあるのに入れる定義が無い時：マージ 1 回につき 1 回、`event.upbeater.notice`（`level: error`）の封筒を `hub_outbox` に入れて知らせる（封筒の ID は種類・コミット・リポジトリから作り、同じマージで二度送らない）。`operations` にも `kind=after_merge`・`stage=missing`・`needs_human` で残す。署名鍵が無い間は `operations` だけ
+- **やり直し**：MCP `after_merge`（repo）。既定の枝の最新のコミットで、上と同じ決まりで起こし直す（push を聞く定義・同じコミットで実行済みの定義は起こさない）。GitHub は先頭と定義ファイルだけを読む。Upbeater 自身のハブの公開（deploy-hub）と同じ push のマージは、公開前の古いハブが受けるため、公開の後にこれで起こす。取りこぼしの回復にも使う
+- **Upbeater 自身の Mac 版**：`.upbeater/install-mac.yml`（on は manual だけ）。`app/scripts/build-macos-push.sh` で署名つきで組み立て（ビルド番号は実行番号）、`codesign --verify`・バンドル ID・SHA-256 をログに残し、直旧バージョンを `~/Library/Application Support/Upbeater/previous.app` に控えて `/Applications/Upbeater.app` と入れ替える。20 秒以内に起動し 5 秒動き続けなければ直旧バージョンに戻す。起動は `env -u UPBEATER_JOB_MARK` で行う。iPhone は今までの `testflight.yml`（manual だけ）が、上の決まりでマージのたびに動く
+- **D1 の増え方**（2026-12-08 の見込み）：起こす実行 1 件あたり書き込み約 70 行（run・job・operations・結果表示・30 秒ごとの心拍）。過去 7 日のマージの数からの見込みは 1 日約 40 件・約 2,800 行（無料枠 10 万行の約 3%）。読み取りは定義 1 つにつき索引で 1 行
 
 ## 構成
 

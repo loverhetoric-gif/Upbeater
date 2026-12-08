@@ -3,11 +3,13 @@
  * concurrency の同じ group では古いジョブを取り消し、同時に動くのは常に 1 つ（公開系の直列化）。
  * 状態の遷移は RepoCoordinator（リポジトリごとの Durable Object）の中で直列に行う。
  */
+import { planAfterMerge, listensToBranchPush, KIND_LABEL, type AppKind } from "./apptargets";
 import { enqueueCheck } from "./checks";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { TERMINAL } from "./env";
+import { queueMissingNotice } from "./hubout";
 import { classifyWorkflow, enqueueDone } from "./notify";
-import { operationStatement } from "./operations";
+import { operationStatement, recordOperation } from "./operations";
 import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Job, type Problem, type Supersede, type Workflow } from "./workflow";
 
 export interface EventInfo {
@@ -177,6 +179,7 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
   }
   // 既定の枝への push では、枝の指定の無い push の定義（すべての push で動く検査）を動かさない。名指しの定義（公開・TestFlight など）は動かす
   const skipUnnamed = (localChecksEnabled(env) && e.kind === "push" && !e.tag && e.branch === repo.default_branch) || named !== null;
+  const parsedAll: Workflow[] = [];
   for (const f of files) {
     if (e.workflowFile && f.path !== e.workflowFile) continue;
     // 写しで名指しされていない定義は、枝の中の中身を読まない（誤りの知らせも出さない）
@@ -212,6 +215,7 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
       continue;
     }
     const w = parsed.workflow;
+    parsedAll.push(w);
     if (skipUnnamed && isUnnamedPush(w)) continue;
     if (!triggerMatches(w.on, toMatchEvent(e))) continue;
     const run = await createRun(env, repo, w, e, now);
@@ -221,10 +225,70 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
       await supersedeOlderRuns(env, repo, { id: run.run_id, workflow_file: w.file, branch: e.branch, created_at: now }, supersedeMode(w), now);
     }
   }
+  // マージ（既定の枝への push）の後は、定義の on に頼らず Mac・iPhone の両方を組み立てて入れる
+  if (e.kind === "push" && !e.tag && e.branch === repo.default_branch && !e.workflowFile) {
+    created.push(...(await dispatchAfterMerge(env, repo, e, parsedAll, created, now)).runs);
+  }
   return created;
 }
 
-async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventInfo, now: number): Promise<CreatedRun> {
+/**
+ * マージ後の Mac・iPhone の組み立てと入れ替え（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」）。
+ * この push で読んだ定義だけを使う（GitHub を新しく読まない）。入れるジョブだけの実行を作り、種類があるのに定義が無ければ知らせる
+ */
+export async function dispatchAfterMerge(
+  env: Env,
+  repo: RepoRow,
+  e: EventInfo,
+  workflows: Workflow[],
+  already: CreatedRun[],
+  now = Date.now(),
+): Promise<{ runs: CreatedRun[]; kinds: AppKind[]; missing: AppKind[] }> {
+  const plan = planAfterMerge(workflows);
+  const out: CreatedRun[] = [];
+  // 同じ定義ファイルの Mac と iPhone（install.yml の mac・iphone など）は 1 つの実行にまとめる
+  const byFile = new Map<string, { kinds: AppKind[]; jobs: string[] }>();
+  for (const i of plan.installers) {
+    const g = byFile.get(i.file) ?? { kinds: [], jobs: [] };
+    g.kinds.push(i.kind);
+    g.jobs.push(...i.jobs.filter((j) => !g.jobs.includes(j)));
+    byFile.set(i.file, g);
+  }
+  for (const [file, g] of byFile) {
+    const w = workflows.find((x) => x.file === file);
+    if (!w) continue;
+    const inst = { file, kind: g.kinds.join("+"), jobs: w.jobs.map((j) => j.id).filter((id) => g.jobs.includes(id)) };
+    // この push で、その定義の実行を作った（二重に動かさない）
+    if (already.some((c) => c.workflow === inst.file)) continue;
+    // 既定の枝への push を聞く定義は、その paths に従う（外れたなら動かさない）
+    // （「検査は手元で行う」で動かさない、枝の指定の無い push の定義は聞いていないとみなす）
+    const skippedUnnamed = localChecksEnabled(env) && isUnnamedPush(w);
+    if (!skippedUnnamed && listensToBranchPush(w, repo.default_branch)) continue;
+    // 同じコミット・同じ定義の実行がすでにある（Webhook の再送・定期照合での二度目）
+    const dup = await env.DB.prepare("SELECT 1 AS x FROM runs WHERE repo_id = ? AND sha = ? AND workflow_file = ? LIMIT 1").bind(repo.id, e.sha, inst.file).first();
+    if (dup) continue;
+    const run = await createRun(env, repo, w, e, now, { jobs: inst.jobs, afterMerge: inst.kind });
+    out.push(run);
+    // まだ始まっていない古い入れ替えは取り消し、最新だけを入れる（実行中は中断しない）
+    if (e.branch) await supersedeOlderRuns(env, repo, { id: run.run_id, workflow_file: w.file, branch: e.branch, created_at: now }, "queued", now);
+  }
+  for (const kind of plan.missing) await noteMissing(env, repo, e.sha, kind, now);
+  return { runs: out, kinds: plan.kinds, missing: plan.missing };
+}
+
+/**
+ * 種類はあるのに入れる定義が無い：要対応として残し（同じ原因の未解決は 1 行に束ね、回数を数える）、
+ * WORLD ruler. のハブへ知らせる（封筒の ID で、同じマージでは二度送らない）
+ */
+async function noteMissing(env: Env, repo: RepoRow, sha: string, kind: AppKind, now: number): Promise<void> {
+  const name = KIND_LABEL[kind];
+  await recordOperation(
+    env,
+    { owner_id: repo.owner_id, repo_id: repo.id, kind: "after_merge", stage: "missing", status: "failed", needs_human: true, reason: `main へのマージ後に ${name} へ入れる定義がありません（.upbeater/ に ${name} を組み立てて入れるジョブを足してください）`, detail: { kind, sha } });
+  await queueMissingNotice(env, { repo: repo.full_name, repoId: repo.id, kind, sha }, now).catch(() => false);
+}
+
+async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventInfo, now: number, opts: { jobs?: string[]; afterMerge?: string } = {}): Promise<CreatedRun> {
   const id = crypto.randomUUID();
   const number = await nextNumber(env, repo);
   const stmts: D1PreparedStatement[] = [
@@ -237,7 +301,9 @@ async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventInfo, now
   // 公開・TestFlight の定義は、リポジトリ × 定義ファイルごとの列で 1 件ずつ動かす
   const lane = classifyWorkflow(w.file, w.name) ? w.file : null;
   const heavy = new Map(w.jobs.map((j) => [j.id, isHeavyJob(w, j)]));
+  const only = opts.jobs ? new Set(opts.jobs) : null;
   for (const j of topoOrder(w.jobs)) {
+    if (only && !only.has(j.id)) continue;
     const combos = j.matrix ? expandMatrix(j.matrix) : [null];
     for (const combo of combos) {
       const spec: JobSpec = {
@@ -276,7 +342,7 @@ async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventInfo, now
       );
     }
   }
-  stmts.push(operationStatement(env, { owner_id: repo.owner_id, repo_id: repo.id, run_id: id, kind: "run", stage: "created", status: "ok", detail: { workflow: w.file, event: e.kind, sha: e.sha, number } }, now));
+  stmts.push(operationStatement(env, { owner_id: repo.owner_id, repo_id: repo.id, run_id: id, kind: "run", stage: "created", status: "ok", detail: { workflow: w.file, event: e.kind, sha: e.sha, number, ...(opts.afterMerge ? { after_merge: opts.afterMerge, jobs: opts.jobs } : {}) } }, now));
   await env.DB.batch(stmts);
   await advanceRun(env, repo, id, now);
   return { run_id: id, number, workflow: w.file };

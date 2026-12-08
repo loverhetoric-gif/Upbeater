@@ -1,0 +1,96 @@
+# Upbeater アプリ（Mac 版）を、この Mac の上で署名して組み立て、/Applications/Upbeater.app と入れ替える。
+# - on は手動だけ。main へのマージの後は、Upbeater のハブがこの定義の Mac のジョブを起こす（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」）
+# - 組み立ては app/scripts/build-macos-push.sh（完了通知の APNs を受けられる、開発チームの署名つき）。ビルド番号は Upbeater の実行番号
+# - 署名を確かめ、SHA-256 をログに残してから入れ替える。直旧バージョンを控え、新しいバージョンが起動しなければ直旧バージョンに戻す
+name: install-mac
+on:
+  manual: {}
+env:
+  FLUTTER_VERSION: 3.47.7
+  HUB: https://upbeater.loverhetoric.com
+jobs:
+  mac:
+    name: Mac に入れる
+    runs-on: macos
+    timeout: 40
+    rerun: false
+    # 組み立て（xcodebuild）はスクリプトの中にあり、手順の本文から重さを推定できないため明示する（同じ Mac で TestFlight と同時に組み立てない）
+    heavy: true
+    concurrency:
+      group: upbeater-app-mac
+      cancel-in-progress: false
+    steps:
+      - uses: checkout
+      - uses: setup-flutter
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - run: flutter pub get
+        working-directory: app
+
+      - name: Upbeater の公開鍵
+        run: |
+          set -euo pipefail
+          KEYS="$(curl -fsS --max-time 20 "$HUB/v1/keys")" || { echo "Hub の公開鍵を取れません（Hub の署名鍵が未設定なら .upbeater/hub-signing-key.yml を先に実行）"; exit 1; }
+          PUB="$(printf '%s' "$KEYS" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps({str(k["gen"]): k["jwk"]["x"] for k in d["keys"] if k["status"] != "revoked"}, separators=(",",":")))')"
+          REV="$(printf '%s' "$KEYS" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(",".join(str(k["gen"]) for k in d["keys"] if k["status"] == "revoked"))')"
+          [ "$PUB" != "{}" ] || { echo "使える公開鍵がありません"; exit 1; }
+          echo "HUB_PUBLIC_KEYS=$PUB" >> "$GITHUB_ENV"
+          echo "HUB_REVOKED_GENERATIONS=$REV" >> "$GITHUB_ENV"
+
+      - name: 署名つきで組み立てる
+        working-directory: app
+        run: |
+          set -euo pipefail
+          echo "ビルド番号：$GITHUB_RUN_NUMBER"
+          bash scripts/build-macos-push.sh --build-number="$GITHUB_RUN_NUMBER" \
+            --dart-define=UPBEATER_PUBLIC_KEYS="$HUB_PUBLIC_KEYS" \
+            --dart-define=UPBEATER_REVOKED_GENERATIONS="$HUB_REVOKED_GENERATIONS"
+
+      - name: 署名を確かめて入れ替える
+        run: |
+          set -euo pipefail
+          NEW="$PWD/app/build/macos-push/Build/Products/Release/upbeater.app"
+          APP="/Applications/Upbeater.app"
+          SUPPORT="$HOME/Library/Application Support/Upbeater"
+          KEEP="$SUPPORT/previous.app"
+          mkdir -p "$SUPPORT"
+          codesign --verify --deep --strict "$NEW"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW/Contents/Info.plist")" = "com.upbeater.upbeater" ] || { echo "バンドル ID が違います"; exit 1; }
+          echo "新しいバージョン：$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$NEW/Contents/Info.plist")（ビルド $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$NEW/Contents/Info.plist")）"
+          echo "新しいバージョンの SHA-256：$(shasum -a 256 "$NEW/Contents/MacOS/upbeater" | cut -d' ' -f1)"
+
+          # 直旧バージョンを控える
+          if [ -d "$APP" ]; then rm -rf "$KEEP"; ditto "$APP" "$KEEP"; fi
+          # Upbeater の実行役は、ジョブの終わりにフラグ（UPBEATER_JOB_MARK）の付いたプロセスを止める。
+          # アプリがそのフラグを受け継ぐと入れ替えの直後に止められるため、フラグを外した環境で起動する
+          launch_app() { env -u UPBEATER_JOB_MARK /usr/bin/open "$APP"; }
+          stop_app() {
+            osascript -e 'tell application id "com.upbeater.upbeater" to quit' >/dev/null 2>&1 || true
+            for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -x upbeater >/dev/null || return 0; sleep 1; done
+            pkill -x upbeater || true
+            for i in 1 2 3 4 5; do pgrep -x upbeater >/dev/null || return 0; sleep 1; done
+          }
+          rollback() {
+            trap - ERR
+            echo "$1"
+            stop_app
+            if [ -d "$KEEP" ]; then
+              echo "直旧バージョンに戻します"
+              rm -rf "$APP"; ditto "$KEEP" "$APP"; launch_app
+            fi
+            exit 1
+          }
+          # ここから先は、どこで失敗しても直旧バージョンに戻す（/Applications から消えたままにしない）
+          trap 'rollback "入れ替えの途中で失敗しました"' ERR
+          stop_app
+          rm -rf "$APP"
+          ditto "$NEW" "$APP"
+          launch_app
+
+          # 起動を確かめる：20 秒以内に起動し、さらに 5 秒動き続けること
+          UP=0
+          for i in $(seq 1 20); do sleep 1; pgrep -x upbeater >/dev/null && { UP=1; break; }; done
+          [ "$UP" = 1 ] || rollback "新しいバージョンが 20 秒以内に起動しませんでした"
+          sleep 5
+          pgrep -x upbeater >/dev/null || rollback "新しいバージョンが起動の直後に止まりました"
+          echo "Mac に入れました（/Applications/Upbeater.app・ビルド $GITHUB_RUN_NUMBER）"

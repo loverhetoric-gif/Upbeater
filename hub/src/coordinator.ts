@@ -10,7 +10,7 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -28,6 +28,10 @@ interface PendingEvent {
   useDefaultBranch: boolean;
   attempt: number;
 }
+
+export type AfterMergeOutcome =
+  | { status: "done"; sha: string; runs: CreatedRun[]; kinds: ("mac" | "iphone")[]; missing: ("mac" | "iphone")[] }
+  | { status: "skipped" | "failed"; reason: string };
 
 export type EventOutcome = { status: "created"; runs: CreatedRun[] } | { status: "queued_retry"; retry_at: number; reason: string } | { status: "skipped"; reason: string } | { status: "failed"; reason: string };
 
@@ -110,6 +114,8 @@ export class RepoCoordinator extends DurableObject<Env> {
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
         return Response.json({ ok: true });
+      case "/after-merge":
+        return Response.json(await this.serial(() => this.afterMerge(repo)));
       case "/rerun":
         return Response.json({ ok: true, jobs: await this.serial(() => rerunFailed(this.env, repo, String(body.run_id))) });
       default:
@@ -124,6 +130,31 @@ export class RepoCoordinator extends DurableObject<Env> {
     for (const p of pending) {
       const repo = await getRepo(this.env, p.repo_id);
       if (repo) await this.serial(() => this.handleEvent(p, repo, true));
+    }
+  }
+
+  /**
+   * マージ後の組み立てと入れ替えを、既定の枝の最新のコミットでやり直す（取りこぼし・ハブの公開と同じ push で新しい処理が動かなかった時のため）。
+   * push を聞く定義・同じコミットで実行済みの定義は起こさない（dispatchAfterMerge の決まり）。GitHub は先頭と定義ファイルだけを読む
+   */
+  private async afterMerge(repo: RepoRow): Promise<AfterMergeOutcome> {
+    if (repo.paused) return { status: "skipped", reason: "一時停止中です" };
+    const gh = createGitHubClient(this.env);
+    const ref = parseRepo(repo.full_name);
+    try {
+      const sha = await gh.getBranchHead(ref, repo.default_branch);
+      if (!sha) return { status: "skipped", reason: "既定ブランチが見つかりません" };
+      const files = await gh.listWorkflowFiles(ref, sha);
+      const workflows = files.flatMap((f) => {
+        const r = parseWorkflow(f.path, f.text);
+        return r.ok ? [r.workflow] : [];
+      });
+      const e: EventInfo = { kind: "push", ref: `refs/heads/${repo.default_branch}`, branch: repo.default_branch, sha, actor: "mcp", isFork: false };
+      const r = await dispatchAfterMerge(this.env, repo, e, workflows, []);
+      await flushChecks(this.env, { gh }).catch(() => undefined);
+      return { status: "done", sha, ...r };
+    } catch (e) {
+      return { status: "failed", reason: e instanceof Error ? e.message : "定義を読めませんでした" };
     }
   }
 

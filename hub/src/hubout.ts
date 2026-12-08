@@ -127,6 +127,41 @@ export async function collectFailures(env: Env, now: number): Promise<number> {
   return queued;
 }
 
+/** マージ後に入れる定義が無い時の知らせ（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」） */
+export const NOTICE_FORMAT = "event.upbeater.notice";
+const KIND_NAME = { mac: "Mac", iphone: "iPhone" } as const;
+
+/**
+ * 種類（Mac・iPhone）はあるのに、組み立てて入れる定義が無いことを、event.upbeater.notice（level error）の封筒で hub_outbox に入れる。
+ * 封筒の ID は種類・コミット・リポジトリから作り、同じマージでは二度入れない。署名鍵が無い間は何もしない（false）
+ */
+export async function queueMissingNotice(env: Env, a: { repo: string; repoId: string; kind: "mac" | "iphone"; sha: string }, now = Date.now()): Promise<boolean> {
+  const name = KIND_NAME[a.kind];
+  const id = `upb-miss-${a.kind}-${a.sha.slice(0, 16)}-${a.repoId}`.slice(0, 64);
+  const env1: Record<string, unknown> = {
+    v: 1,
+    l: "event",
+    f: NOTICE_FORMAT,
+    id,
+    co: COMPANY,
+    by: HUB_ID,
+    at: now,
+    c: 1,
+    b: {
+      level: "error",
+      summary: oneLine(`${a.repo}：main へのマージ後に ${name} へ入れる定義がありません`, 140),
+      detail: oneLine(
+        `コミット ${a.sha.slice(0, 7)} のマージの後、${name} の組み立てと入れ替えをしていません。.upbeater/ に ${name} を組み立てて入れるジョブ（${a.kind === "mac" ? "Mac のアプリを組み立てて /Applications の中を置き換える手順" : "TestFlight の定義か、組み込みアクション install-ios"}）を足してください`,
+        400,
+      ),
+    },
+  };
+  const sig = await signEnvelope(env.HUB_KEY_LOVERHETORIC, env1);
+  if (!sig) return false;
+  const ins = await env.DB.prepare("INSERT OR IGNORE INTO hub_outbox (id, envelope, next_at, created_at) VALUES (?, ?, ?, ?)").bind(id, JSON.stringify({ ...env1, sig }), now, now).run();
+  return (ins.meta.changes ?? 0) > 0;
+}
+
 type Send = (url: string, init: RequestInit) => Promise<Response>;
 
 /** 保存した封筒を送る。届いた（200・DUPLICATE）・通らないと分かった（4xx）・また送る（5xx・通信の失敗） */

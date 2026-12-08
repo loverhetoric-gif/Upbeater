@@ -1,0 +1,112 @@
+/**
+ * マージ後の組み立てと入れ替え（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」）。
+ *
+ * 既定の枝への push（マージ）を受けたら、リポジトリの定義から「アプリの種類（Mac・iPhone）」と
+ * 「その種類を組み立てて入れるジョブ」を見分け、定義の on の書き方（manual だけ等）に頼らず Upbeater が実行を起こす。
+ * 見分け方は特定のアプリに依らない一般的な道具・置き場所の名前だけで行う（このモジュールは Workers に依存しない）。
+ */
+import { classifyWorkflow } from "./notify";
+import type { Job, Step, Workflow } from "./workflow";
+import { triggerMatches } from "./workflow";
+
+export type AppKind = "mac" | "iphone";
+export const APP_KINDS: readonly AppKind[] = ["mac", "iphone"];
+export const KIND_LABEL: Record<AppKind, string> = { mac: "Mac", iphone: "iPhone" };
+
+/** 手順の本文（run・uses・distribute の要点）を 1 つの文字列にする */
+function stepText(s: Step): string {
+  if (s.kind === "run") return s.run;
+  if (s.kind === "uses") return `uses:${s.uses}`;
+  return `distribute:${s.platform}`;
+}
+const jobText = (j: Pick<Job, "steps">): string => j.steps.map(stepText).join("\n");
+
+/** macOS 向けの組み立て（xcodebuild の macOS・flutter build macos・macosx の SDK） */
+const MAC_BUILD = /platform=macOS|flutter\s+build\s+macos|-sdk\s+macosx/i;
+/** iOS 向けの組み立て（xcodebuild の iOS・flutter build ios / ipa・iphoneos の SDK） */
+const IOS_BUILD = /platform=iOS|flutter\s+build\s+(ios|ipa)|-sdk\s+iphoneos/i;
+/** /Applications のアプリを置き換える道具（ditto・cp・mv・rsync） */
+const COPY_TOOL = /(^|[\s;&|(])(ditto|cp|mv|rsync)\s/m;
+
+/**
+ * Mac に入れるジョブか：macOS の端末への配布（distribute）、または
+ * Mac のアプリを組み立てて（xcodebuild・flutter）、/Applications の中を置き換える
+ */
+export function isMacInstallJob(j: Pick<Job, "steps">): boolean {
+  if (j.steps.some((s) => s.kind === "distribute" && s.platform.toLowerCase() === "macos")) return true;
+  const t = jobText(j);
+  return /\/Applications\//.test(t) && COPY_TOOL.test(t) && (MAC_BUILD.test(t) || /\b(xcodebuild|flutter)\b/.test(t));
+}
+
+/** iPhone に入れるジョブか：TestFlight の定義のジョブ、または組み込みアクション install-ios */
+export function isIphoneInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
+  if (classifyWorkflow(w.file, w.name) === "testflight") return true;
+  return j.steps.some((s) => s.kind === "uses" && /(^|\/)install-ios(@|$)/.test(s.uses));
+}
+
+/** 入れる種類を選ぶ時の、定義の中のジョブとその needs（推移的に）を集める */
+export function withNeeds(jobs: Pick<Job, "id" | "needs">[], ids: string[]): string[] {
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const out = new Set<string>();
+  const stack = [...ids];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    for (const n of byId.get(id)?.needs ?? []) stack.push(n);
+  }
+  return jobs.map((j) => j.id).filter((id) => out.has(id));
+}
+
+export interface Installer {
+  kind: AppKind;
+  /** 定義ファイル */
+  file: string;
+  /** 動かすジョブ（needs を含む）。定義のすべてのジョブなら全体 */
+  jobs: string[];
+}
+
+export interface AfterMergePlan {
+  /** リポジトリのアプリの種類（組み立てか入れる手順が見える種類） */
+  kinds: AppKind[];
+  installers: Installer[];
+  /** 種類はあるのに、組み立てて入れる定義が無い */
+  missing: AppKind[];
+}
+
+/**
+ * 既定の枝の定義から、マージ後に組み立てて入れるものを決める。
+ * - Mac：/Applications のアプリを置き換えるジョブ（または macOS への distribute）
+ * - iPhone：TestFlight の定義を優先し、無ければ install-ios のジョブ（同じ Wi-Fi 越しの導入）。両方を重ねて動かさない
+ * - 種類：入れるジョブがある、または定義のどこかで（検査も含めて）その種類を組み立てている
+ */
+export function planAfterMerge(workflows: Workflow[]): AfterMergePlan {
+  const seen = { mac: false, iphone: false };
+  const mac: Installer[] = [];
+  const testflight: Installer[] = [];
+  const near: Installer[] = [];
+  for (const w of workflows) {
+    const macJobs: string[] = [];
+    const iosJobs: string[] = [];
+    for (const j of w.jobs) {
+      const t = jobText(j);
+      if (MAC_BUILD.test(t)) seen.mac = true;
+      if (IOS_BUILD.test(t)) seen.iphone = true;
+      if (isMacInstallJob(j)) macJobs.push(j.id);
+      if (isIphoneInstallJob(w, j)) iosJobs.push(j.id);
+    }
+    if (macJobs.length) mac.push({ kind: "mac", file: w.file, jobs: withNeeds(w.jobs, macJobs) });
+    if (iosJobs.length) (classifyWorkflow(w.file, w.name) === "testflight" ? testflight : near).push({ kind: "iphone", file: w.file, jobs: withNeeds(w.jobs, iosJobs) });
+  }
+  const iphone = testflight.length ? testflight : near;
+  if (mac.length) seen.mac = true;
+  if (iphone.length) seen.iphone = true;
+  const kinds = APP_KINDS.filter((k) => seen[k]);
+  const missing = kinds.filter((k) => (k === "mac" ? mac.length : iphone.length) === 0);
+  return { kinds, installers: [...mac, ...iphone], missing };
+}
+
+/** 定義が既定の枝への push を聞いているか（paths の絞り込みは問わない）。聞いている定義は、その on・paths に従う */
+export function listensToBranchPush(w: Pick<Workflow, "on">, branch: string): boolean {
+  return triggerMatches({ ...w.on, push: w.on.push ? { ...w.on.push, paths: undefined } : undefined }, { kind: "push", branch });
+}

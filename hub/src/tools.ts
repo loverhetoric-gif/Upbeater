@@ -4,7 +4,7 @@
 import { openAttentionCount, reopenOperations, resolveOperations } from "./attention";
 import { listCases } from "./cases";
 import { cancelAutoMerge } from "./automerge";
-import { coordinatorCall, syncDefaultBranchDefinitions, type EventOutcome } from "./coordinator";
+import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome } from "./coordinator";
 import type { Env, JobRow, RepoRow, RunRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
 import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRepo, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
@@ -317,6 +317,19 @@ export const TOOLS: Tool[] = [
         return { ok: true, runs: r.runs };
       }
       if (r.status === "queued_retry") return { ok: true, queued: true, retry_at: r.retry_at, reason: r.reason, note: "GitHub に届かないため、待ち行列に残して再試行します" };
+      throw new OpError(r.status === "failed" ? "github_error" : "skipped", r.reason, { needsHuman: r.status === "failed" });
+    },
+  },
+  {
+    name: "after_merge",
+    title: "マージ後の組み立てをやり直す",
+    description:
+      "既定ブランチの最新のコミットで、マージ後の Mac・iPhone の組み立てと入れ替えをやり直す（定義の on に manual だけでも動く）。push で動く定義と、同じコミットで実行済みの定義は起こさない。入れる定義が無い種類は missing に出し、WORLD ruler. へ知らせる",
+    inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
+    async run(ctx, a) {
+      const repo = await ownedRepo(ctx, a.repo as string);
+      const r = await coordinatorCall<AfterMergeOutcome>(ctx.env, repo.id, "/after-merge", {});
+      if (r.status === "done") return { ok: true, sha: r.sha, kinds: r.kinds, runs: r.runs, missing: r.missing, ...(r.runs.length === 0 ? { note: "起こす実行はありません（push で動く定義か、このコミットで実行済み）" } : {}) };
       throw new OpError(r.status === "failed" ? "github_error" : "skipped", r.reason, { needsHuman: r.status === "failed" });
     },
   },

@@ -11,7 +11,7 @@ describe("MCP サーバー", () => {
     const { access } = await connect();
     expect((await rpc(access, "initialize", { protocolVersion: "2025-03-26" })).body.result.protocolVersion).toBe("2025-03-26");
     const names = (await rpc(access, "tools/list")).body.result.tools.map((t: any) => t.name);
-    for (const n of ["run_workflow", "rerun", "cancel", "pause", "list_runs", "get_run", "get_logs", "list_runners", "migrate_workflows", "list_secrets", "request_secrets", "create_branch", "commit_files", "open_pr", "merge_pr"]) expect(names).toContain(n);
+    for (const n of ["run_workflow", "after_merge", "rerun", "cancel", "pause", "list_runs", "get_run", "get_logs", "list_runners", "migrate_workflows", "list_secrets", "request_secrets", "create_branch", "commit_files", "open_pr", "merge_pr"]) expect(names).toContain(n);
     expect((await rpc(access, "nope")).body.error.code).toBe(-32601);
     expect((await rpc(access, "tools/call", { name: "get_run", arguments: {} })).body.error.code).toBe(-32602);
     expect((await rpc(access, "ping", undefined, { origin: "https://evil.example" })).status).toBe(403);
