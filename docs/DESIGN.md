@@ -19,7 +19,7 @@ Upbeater は実行の制御をすべて自前で持ち、GitHub には「Webhook
 
 ## 動作の流れ
 
-1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）。「検査は手元で行う」がオン（既定）の間は、PR と既定の枝以外への push では実行を作らない（下の「検査は手元で行う」）
+1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）。「検査は手元で行う」がオン（既定）の間は、PR では実行を作らず、既定の枝以外への push では、その枝を `on.push.branches` で名指しした定義だけを動かす（下の「検査は手元で行う」）
 2. Hub が該当リポジトリの定義ファイルを読み、ジョブを作って待ち行列へ入れる
 3. Runner が Hub からジョブを取りに行き、実行する（Runner 側から接続する方式。エンドポイントを外部に開けない）
 4. ログを逐次 Hub へ送る。成果物とキャッシュは R2 へ保存する
@@ -194,13 +194,31 @@ claude.ai の GitHub コネクタでは、PR 作成時の確認画面が読み�
 
 AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安全判定で止められる。利用者の設定（許可リスト）を変えさせる作りは採らない。代わりに「マージを AI が行う」のをやめ、「持ち主が事前に有効にした規則に従って、Upbeater 自身がマージする」（GitHub の auto-merge と同じ考え方）。
 
-- **設定（リポジトリごと）**：`repos.auto_merge_enabled`（既定 0）と `auto_merge_method`（既定 squash）。**有効にできるのは持ち主だけ**：管理 API `PUT /v1/admin/auto-merge`（`ADMIN_TOKEN` が要る。AI は持たない）。MCP の `set_auto_merge` は**無効にする**ことだけができる（安全な向き）。`list_repos` で状態が見える
+- **設定（リポジトリごと）**：`repos.auto_merge_enabled`（**既定 1＝有効**。2026-12-08 から。新しく登録するリポジトリは `gitops.ts`・管理 API の登録の時に 1 で作る。既にある登録分は migration `0020_auto_merge_default_on.sql` で一括で 1 にする。この migration は Hub の公開＝WORLD ruler. の承認（恒久指示 P24 の委託）を経たマージでだけ当たるため、一括の切り替えも持ち主の承認を経る）と `auto_merge_method`（既定 squash）。**有効にできるのは持ち主だけ**：管理 API `PUT /v1/admin/auto-merge`（`ADMIN_TOKEN` が要る。AI は持たない）。MCP の `set_auto_merge` は**無効にする**ことだけができる（安全な向き）。`list_repos` で状態が見える
 - **予約**：`open_pr`・`ship_change` の `auto_merge: true`（`ship_change` では即時のマージの代わりに予約する）。設定が無効なら予約の時点で `auto_merge_disabled`（needs_human）で断る。予約は `auto_merges`（リポジトリ × PR 番号で 1 件）に残る。状態は waiting（待機）・merging（マージ中）・merged・cancelled・closed・stopped（人の判断待ち）
 - **マージの条件**（すべて満たした時だけ）：設定が有効／PR が下書きでない／予約したコミット（head）に対する Upbeater の run（`runs.sha`・種類を問わない）が 1 件以上あり、すべて完了して success（`definition_error`・cancelled は失敗。run が 10 分たっても 1 件も無ければ needs_human）／衝突が無い（behind・dirty は main を 1 回取り込む。取り込みで head が変わるので**新しい head の検査を待ち直す**。取り込めない衝突は stopped にして needs_human で残す）／ブランチ保護・必須の検査を満たす。マージには**検査済みの SHA** を渡す（検査していないコミットをマージしない）
 - **起きた時に評価する（定期の問い合わせはしない）**：run の完了（`flushChecks` の後）／Webhook の pull_request（synchronize＝新しい head：検査を待ち直す、closed＝取り消し・マージ済みの記録、ready_for_review）／Cron（5 分ごと。DB の run がすべて成功している予約だけ GitHub を読む。判定待ち・保留中の検査は間隔を広げ、12 回で stopped にして needs_human）。7 日たった予約は期限切れで閉じる
 - **失敗・取り消し**：検査が失敗なら予約は残して理由を needs_human で 1 度だけ記録し、再実行の成功か新しいコミットで評価し直す。PR が閉じられたら closed。取り消しは `cancel_auto_merge`。二重のマージは、waiting → merging の条件つき更新で防ぐ
-- **記録**：すべてのフェーズを operations の kind `auto_merge`（reserved・waiting・head_changed・merged・stopped・cancelled・closed）に残し、`get_request` に予約の現在の状態と履歴を出す。既存の `merge_pr`・`open_pr`・`ship_change` の動作は、`auto_merge` を指定しない限り変えない
-- **「検査は手元で行う」がオンの間**：PR の head には run が作られないため、予約は「run が 10 分たっても 1 件も無い」で needs_human になり、マージまで進まない。仕組みは消さずに残す（設定をオフにすれば今まで通り動く）。`merge_pr`・`/v1/release-merge` は、GitHub の検査が無ければそのままマージできる
+- **記録**：すべてのフェーズを operations の kind `auto_merge`（reserved・waiting・head_changed・merged・stopped・cancelled・closed）に残し、`get_request` に予約の現在の状態と履歴を出す。既存の `merge_pr`・`open_pr`・`ship_change` の道具の動作は、`auto_merge` を指定しない限り変えない（開いた PR は下の「自動の予約」の対象になる）
+- **自動の予約（2026-12-08）**：`auto_merge: true` を付けずに開いた PR（`gh`・GitHub の画面・Upbeater の `open_pr` のどれでも）も、Webhook の pull_request の opened・reopened・ready_for_review・synchronize で、Upbeater が自動で予約する（`request_id` は `auto:pr<番号>`）。各リポジトリの側には設定も定義も足さない。予約するのは次をすべて満たす PR だけ（**除外**）
+  - リポジトリの自動マージが有効（持ち主が無効にしたリポジトリは予約しない）
+  - 下書きでない（下書きは準備完了 ready_for_review の時に予約する。作業中の PR を止めておく正式な方法は下書き）
+  - 開いているフォークでない（head のリポジトリ＝base のリポジトリ）
+  - 開いた人が Upbeater の GitHub App（`UPBEATER_BOT_LOGIN`）か `ALLOWED_GITHUB_USERS` の利用者（知らない人の PR は自動ではマージしない）
+  - 向き先が既定の枝
+  - 人が `cancel_auto_merge` で取り消した予約は作り直さない。自動の予約が PR のクローズで閉じた後に開き直されたら作り直す。今ある未マージの PR は、次の push・準備完了の時に予約される（有効にした瞬間に一斉にマージしない）
+- **「検査は手元で行う」がオンの間（PR に run が無い時の扱い）**：PR の head には run が作られない。検査（型・試験）は AI の作業場所で行い、WORLD ruler. が試験の通過を確かめる。そこで Upbeater は次の条件で**検査の結果を待たずにマージへ進む**
+  - **静かな時間 30 分**（`QUIET_MS`）：予約・最後の新しいコミットから 30 分、新しいコミットが無いこと。新しいコミットのたびに数え直す（code `quiet`）
+  - その後は上の GitHub の判定をそのまま使う：衝突が無い・ブランチ保護と必須の検査を満たす。さらに保護の無いリポジトリでも、**必須でない GitHub 側の検査・コミットの状態**（mergeable_state `unstable`）に失敗があればマージせず needs_human、保留があれば待つ
+  - マージには、静かな時間を数えた head の SHA を渡す（その後にコミットが積まれたらマージしない）
+  - オフの時は今まで通り（run が 10 分たっても 1 件も無ければ needs_human）。`merge_pr`・`/v1/release-merge` は、GitHub の検査が無ければそのままマージできる
+- **自動マージどうしの間隔 5 分**（`MERGE_SPACING_MS`。全リポジトリ合わせて）：直前 5 分に自動マージがあれば、残りの時間だけ待つ（code `pacing`）。1 時間に多くて 12 件
+- **検査の無いリポジトリの扱いの決め方（恒久指示 P20）**
+  - 「最低限の検査を足す」は採らない：各リポジトリに定義を足して回ることになり（利用者の指示で禁止）、PR ごとの run は D1 の書き込みの主因として止めたもの（上限 10 万行／日の 83% に達した記録がある）
+  - 「競合が無ければマージする」を、上の除外・静かな時間・GitHub 側の検査の確認・間隔で守って採る。検査そのものは WORLD ruler. の作業場所での試験（test_run）が受け持ち、公開の後に壊れた時は `rollback` で動く版に戻せる
+  - 静かな時間 30 分の根拠：AI の作業は push が数分おきに続くため、10 分（今までの「run が始まらない」の目安）では試験の待ちや考え中に途中の PR をマージしうる。30 分待つことの利用者の不利益（マージが 30 分遅れる）は、途中の変更が main と公開に入る不利益よりずっと小さい
+  - 間隔 5 分の根拠：GitHub の二次的な制限（内容を作る要求は 1 分に 80・1 時間に 500 まで）よりずっと少なく、2026-11 にアカウントが止められた「PR を作って数秒でマージ」の繰り返しにならない。Cron（5 分ごと）と同じ間隔
+- **恒久指示 P24 との関係**：マージ・公開の承認は WORLD ruler. に委託している。自動マージを有効にする一括の切り替え（migration）は WORLD ruler. の承認を経た Hub の公開でだけ当たり、持ち主はいつでも `set_auto_merge`（無効にするだけ）・管理 API で止められる
 
 ## 検査は手元で行う（2026-12-05）
 
@@ -208,12 +226,140 @@ D1 の書き込み（1 日 約 4.95 万行。上限は 10 万行）の主因は�
 
 - **設定**：wrangler の変数 `LOCAL_CHECKS`。**既定はオン**（値が無い・`"1"` などはオン、`"0"`・`"false"`・`"off"` だけがオフ）。特定のリポジトリ名では分けず、全リポジトリに同じ決まりで効く
 - **オンの時の決まり**（定義ファイルの `on` で判断する。ワークフローの名前・ファイル名では分けない。名前で分けると db-migrate・preview などが漏れるため）
-  1. `pull_request` と、既定の枝以外への `push` では、実行（runs）を作らない。Webhook の受け口で、Durable Object を呼ぶ前・GitHub を読む前に打ち切る。RepoCoordinator の `handleEvent` でも同じ判定をして、公開の前から待ち行列に残っていた分も作らない
+  1. `pull_request` では、実行（runs）を作らない。既定の枝以外への `push` では、**既定の枝の定義の写し（`syncWorkflows` の `workflows` 表）に、その枝を `on.push.branches` で名指しした定義**（`site-draft/**` などの型も含む。`!` の除外も効く）がある時だけ、その定義の実行を作る（2026-12-08 変更。例：RhetoricISM の `preview-home.yml` は `site-draft/loverhetoric/**` を名指しし、Rhetoric Studio の下書きの push でプレビューを公開する）
+     - 判定は GitHub を読まずに写しで行う。一致する定義が無い push は、Webhook の受け口で、Durable Object を呼ぶ前・GitHub を読む前・D1 に書く前に打ち切る（読むのは写しの 1 回だけ）。RepoCoordinator の `handleEvent` でも GitHub を読む前に同じ判定をして、公開の前から待ち行列に残っていた分も作らない
+     - 動かすのは、写しで名指しされていて、かつ枝のコミットの定義でも枝が一致する定義だけ（中身は枝のコミットの物を使う）。枝の中で定義を書き換えて名指しを足しても、写しに無ければ動かない（下書きの枝から秘密情報つきの定義を起こせないようにする）
+     - 枝の指定の無い定義（下の 2）は、既定の枝以外への push でも動かさない。枝のコミットで定義の書き方が誤っていても `definition_error` の実行は作らない（知らせるのは既定の枝だけ）
   2. 既定の枝への `push` では、**枝の指定の無い push**（`on.push` に `branches` が無い定義。例：すべての push で動く `check.yml`・warphole の `preview.yml`）だけを動かさない。`branches` を書いた定義（`[main]` のほか `**` などの型も含めて「名指し」と扱う）は今まで通り動く（公開・TestFlight・db-migrate・gas-check・build・update など）。`paths` の絞り込みも今まで通り効く。定義と定期実行の写し（`syncWorkflows`）と `last_seen_sha` の更新は今まで通り行う
   3. 動かさない分は run・job を作らず、`check_updates`・`check_runs` も作らず、`operations` にも 1 件ずつは書かない（D1 の書き込みを増やさない）。Webhook では `webhook_deliveries` の持ち主の書き直しもしない
   - 既定の枝への push で定義ファイルの書き方が誤っている時は、今まで通り `definition_error` の実行として知らせる（件数は少なく、公開の定義が壊れたことに気づくため）
 - **変えない物**：タグの push・手動（manual）・定期（schedule）・ブランチの削除（delete）の実行。案件カード（`cases`）の記録、マージの完了通知（APNs の `enqueueDone`）、LIFElive への転送、要対応の整理、自動マージの予約への反映、`webhook_deliveries` の重複防止
 - **オフの時**：今まで通り、PR と全ての枝の push で検査を動かす
+- **Hub を Mac のローカルへ移した後も**同じ決まりで動く（写しは `workflows` 表をそのまま使う。D1 と同じ形の部品の上で、問い合わせは変えない）
+
+## Hub を Mac のローカルで動かす（D1 を使わない・2026-12-08 利用者の決定）
+
+### 決めたこと
+
+- Upbeater は D1 を使わない。Hub（`hub/`）を、Runner が動く Mac の上で常駐させ、データはその Mac の中に置く。クラウドには何も保存しない（D1・Durable Objects・KV・R2 を使わない）
+- 外から届く入口（GitHub の Webhook、claude.ai の MCP、Runner・アプリ・端末の API）は、Cloudflare Tunnel（無料）で Mac のローカルの Hub を今と同じアドレス `upbeater.loverhetoric.com` で外に出す。Tunnel は受け渡しだけで、何も保存しない
+- 理由：ジョブはもともとこの Mac の Runner だけが動かしており、Mac が止まっている間はジョブもどのみち動かない。記録を Mac に置いて困る場面が無く、D1 の無料枠（1 日 書き込み 10 万行・読み取り 500 万行）に左右されなくなる
+
+### 変える物と変えない物
+
+Hub のコードは、問い合わせ（321 か所）と表の作り替え（migrations 22 本）を書き直さず、Workers の部品を Mac の上の同じ形の部品に差し替える（調べた結果、使っているのは `prepare`・`bind`・`first`・`all`・`run`・`raw`・`batch` と、結果の `meta` だけ）。
+
+| Workers の部品 | Mac の上の部品 | 守ること |
+| --- | --- | --- |
+| D1 | `node:sqlite`（Node.js 22 の標準機能）の上に、D1 と同じ形の薄い層を置く。ファイルは `~/Library/Application Support/Upbeater/hub/upbeater.sqlite`（WAL） | `batch` は 1 つのトランザクションで実行する。`meta.changes`・`meta.last_row_id` を返す。migrations は同じファイルを順に当て、当てた記録を表に残す |
+| R2（ログ・成果物・キャッシュ・配布物） | 同じキーの並びのファイル（`…/hub/blobs/<キー>`）。書き込みは一時ファイルに書いてから名前を変える（途中で落ちても半端なファイルを残さない） | SHA-256 の照合は今と同じ。一覧（`list`）は前置きでファイルを並べる |
+| Durable Object（`RepoCoordinator`） | リポジトリごとに 1 本の直列の待ち行列（同じプロセスの中）。未処理のイベント（`pending`）と再試行の予定は SQLite の表に置く | 同じリポジトリのイベントは 1 件ずつ処理する。プロセスが落ちても、起動時に `pending` から続ける |
+| Cron（5 分ごと） | 同じプロセスの中のタイマー（5 分ごと。前の回が終わってから次を始める） | 間隔は今と同じ。止まっていた間の回は一度だけ補う（`schedules` の今の決まり） |
+| `fetch`（APNs） | APNs は HTTP/2 が要るため、APNs だけ `node:http2` で送る | ほかの送信は標準の `fetch` のまま |
+| Worker の秘密情報 | macOS のキーチェーン。値は HeavyWorker 経由で入れ、Hub は起動時に読む | 名前だけを設計書に書く（下） |
+| `wrangler deploy`（`deploy-hub`） | Hub の自己更新（下の「Hub の更新」） | 失敗したら必ず動いていたバージョンに戻す |
+
+- 実行するのは Node.js（今の Mac は 22.15）。`launchd` の常駐（`KeepAlive`）で、落ちたら自動で起動し直す。Tunnel の `cloudflared` も同じく `launchd` で常駐させる
+- LOVE connect HUB の部品（`hub/src/vendor/love-connect-hub.mjs`）は Node.js 22.6 以上で同じように動く（規格書 第16章）。Durable Object に置いていた重複防止の記憶は、SQLite の表に置く
+- 同じコードを Workers でも動かせる形のまま残す（切り替えの後で戻せるように）
+
+### 秘密情報（名前だけ）
+
+`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`GITHUB_APP_PRIVATE_KEY`・`GITHUB_APP_CLIENT_SECRET`・`GCP_SERVICE_ACCOUNT_KEY`・`MANIFEST_SIGNING_KEYS`・`APNS_KEY_P8`（`APNS_KEY_ID`・`APNS_TEAM_ID`）・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC`・Tunnel のトークン。すべて HeavyWorker で受け渡し、キーチェーンに置く。リポジトリ・ログ・チャットに出さない。`SECRETS_KEY` は今の値をそのまま移す（変えると保存済みの秘密情報が読めなくなる）。
+
+### 外からの入口と、届かなかった Webhook
+
+- `upbeater.loverhetoric.com`：Worker のルートを外し、Tunnel の公開ホスト名に付け替える。GitHub App の Webhook の送り先・Runner・アプリ・端末の Hub のアドレスは変わらない
+- `mcp.loverhetoric.com/upbeater`：WORLD ruler. の中継（Worker）が Service binding で渡している。Service binding は Worker どうしでしか使えないため、中継の送り先を Tunnel のホスト名への `fetch` に変える。同じゾーンの、Cloudflare を通るホスト名への `fetch` はオリジンへのサブリクエストとして届く（Cloudflare の公式資料で確認）。**WORLD-rulers. の変更が要るため、別の作業として切り出す**
+  - **元のホスト名の引き継ぎ**：Hub は新アドレスの要求を「ホスト名が `mcp.loverhetoric.com`」だけで見分けている（`hub/src/mount.ts` の `isMounted`）。Service binding は元の URL のまま渡すが、Tunnel のホスト名へ `fetch` し直すと Host が Tunnel のホスト名に変わり、新アドレスの要求が旧アドレスとして扱われる。切り替えの前に次のどちらかで引き継ぐ（フェーズ 2 で確かめて決める）
+    - 中継が URL は `mcp.loverhetoric.com` のまま、行き先だけを Tunnel のホスト名にする（`fetch` の `cf.resolveOverride`。同じゾーンで使えるかを確かめる）
+    - 中継が元のホスト名を見出しに入れ、Hub は中継からの物と確かめられた時だけ信じる（LOVE connect HUB の署名と同じ会社の署名キーで見出しに署名する。署名の無い・合わない見出しは無視する）
+- 失敗の知らせ（`hub_outbox`）は Mac から中継の公開アドレスへ普通に送る（Service binding は要らない）
+- Mac が止まっていた間の Webhook：GitHub App の「失敗した配達」を、Hub の起動時に 1 回だけ一覧で取り、まだ受けていない配信 ID だけを再配達してもらう（間隔 5 秒以上・回数に上限。定期的な問い合わせはしない）。GitHub が配達を残すのは約 3 日のため、**3 日を超えて止まっていた時の取りこぼしは戻らない**。その時は MCP `after_merge`・`register_repo` で取り直す
+
+### データの移し方
+
+- 移すのは設定と身元の表だけ：`owners`・`repos`（`next_run_number` を含む。ビルド番号・TestFlight の番号が戻らないように必ず移す）・`workflows`・`schedules`・`secrets`（暗号化のまま）・`runners`・`devices`・`push_devices`・`apns_token`・`dist_settings`・`dist_targets`・`releases`・`installs`・`notify_settings`・`oauth_clients`・`oauth_tokens`・`oauth_preapprovals`・`mcp_tokens`・`auto_merges`（開いているもの）・`hub_out_state`
+- 移さない（履歴）：`runs`・`jobs`・`steps`・`log_chunks`・`operations`・`check_updates`・`check_runs`・`webhook_deliveries`・`cases`・`notify_events`・`hub_outbox`・期限の短い表（`oauth_codes`・`oauth_requests`・各種の登録コード・`secret_forms`・`commons_*`・`github_requests`・`requested_refs`・`artifacts`）
+- 移す時に D1 を読むのは一度だけ（表ごとに全件を 1 回）。配布物（R2）は、端末が今のバージョンを照合するのに要る最新のものだけを移す
+
+### 切り替えと戻し方
+
+1. 切り替えの前は、Worker と Mac の Hub の両方を動かし、Mac の Hub は別のホスト名で試す（本物の Webhook はまだ Worker）
+2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ 設定の表を移す → `upbeater.loverhetoric.com` を Tunnel へ付け替え → 中継の送り先を変える → 試しの実行で確かめる
+3. 戻し方：ルートを Worker に戻す。Worker と D1 は消さずに残しておく（切り替えの後に Mac で変わった設定は、戻すと Worker 側に無い。戻す時は移し直す）
+4. 安定して動いた後に、Worker・D1・R2・Durable Object を消す（取り返しがつかないため、`destructive` の承認を取る）
+
+### Hub の更新（`deploy-hub` の代わり）
+
+- main の `hub/` が変わったら、Runner が新しいバージョンを組み立て、検査（型・試験）を通してから入れ替える
+- 直前のバージョンを残す（2 つ）。入れ替えた後、新しいバージョンが決めた時間の内に `/healthz` に答え、SQLite を開けなければ、自動で直前のバージョンに戻して起動し、知らせる
+- 表の作り替え（migrations）は、入れ替えの前に SQLite の写しを取ってから当てる。失敗したら写しに戻す
+
+### あらゆる局面（`docs/RESILIENCE.md`・`docs/RESILIENCE-JOBS.md` の Hub の項目への対応）
+
+| 局面 | 対応 | 試験 |
+| --- | --- | --- |
+| Hub のプロセスが落ちる | `launchd` が起動し直す。`pending` とジョブの状態は SQLite にあるので続きから進む。心拍の途絶の扱いは今と同じ | 処理の途中でプロセスを止め、起動し直して同じ結果になる |
+| Mac の停止・スリープ | ジョブも Hub も止まる。復帰時に、届かなかった Webhook を再配達してもらい、各リポジトリの最新だけを扱う（`supersede`） | 停止中の Webhook を再配達で受け、重複を捨てる |
+| SQLite の破損 | 起動時に `PRAGMA quick_check`。壊れていたら、最新の写し（下の数値）に戻して起動し、知らせる | 壊したファイルで起動し、写しから戻る |
+| ディスクの空き不足 | 起動時と 5 分ごとに空きを確かめ、下限を割ったら新しいジョブを受けずに知らせる（今のジョブは続ける） | 空きの下限を小さく偽って確かめる |
+| Tunnel の停止 | `cloudflared` を `launchd` で起動し直す。届かなかった Webhook は GitHub の再配達で戻す | Tunnel を止めた間の Webhook を再配達で受ける |
+| Hub の更新の失敗 | 直前のバージョンに自動で戻す（上） | 起動しないバージョンを入れ、戻ることを確かめる |
+| Hub の停止中の端末 | 端末は今のバージョンで動き続ける（大原則 5）。復帰後に照合して追いつく | 今の試験のまま |
+| 秘密情報 | キーチェーンから読み、ログで伏せる（今と同じ）。SQLite には暗号化した値だけ | 今の試験のまま |
+
+### 新しく決める数値（P20。案と理由。承認を取ってから実装する）
+
+| 数値 | 案 | 理由 |
+| --- | --- | --- |
+| SQLite の写し | 1 日 1 回（`VACUUM INTO`）、7 世代 | 壊れた時に失うのを 1 日以内にし、1 週間前まで戻れる。今のデータの量では 1 世代数十 MB に収まる |
+| 起動時の再配達 | 1 回の起動で最大 100 件、間隔 5 秒 | CLAUDE.md の「5 秒以上・上限つき」。1 日の main への push は最多のリポジトリで約 23 件（12/1〜7 の実測の 1 日平均）で、数日分でも 100 件に収まる |
+| 更新後の確かめ | 30 秒以内に `/healthz` に答える | 今の Hub の起動は数秒。余裕をみて 30 秒、超えたら戻す |
+| ディスクの空きの下限 | 10 GB | Xcode・Flutter の組み立て 1 回で数 GB を使うため |
+| 履歴の保存 | 実行の記録 90 日、ログ 30 日 | 過去の失敗の調べに足り、Mac のディスクを圧迫しない |
+| 安定とみなす期間（D1 などを消すまで） | 14 日 | 定期実行・TestFlight・公開が一通り何度か動く長さ |
+
+### 進め方（フェーズごとに、動く状態を残す）
+
+1. **土台**：D1・R2・Durable Object・Cron と同じ形の部品を作り、Node.js の上で Hub を動かす。今の試験を `@cloudflare/vitest-pool-workers` のほかに Node.js の上でも動かし、すべて通す。本番は変えない
+   - 2026-12-08 実装：`hub/src/platform/node/`（`d1.ts`：node:sqlite の上の D1 と同じ形。node:sqlite が番号付きの値 `?1` を受け付けないため、番号なしの `?` に並べ直して渡す／`r2.ts`：ファイル。中身は流しながら書き、同時に SHA-256 を数える（500 MB でもメモリーに載せない）／`durable.ts`：永続領域とアラームを SQLite の表 `local_do_storage`・`local_do_alarms` に置く。失敗したアラームは Workers と同じく 2 秒から倍々で最大 6 回やり直す／`apns-http2.ts`／`server.ts`：入口。`/healthz`、起動時の `PRAGMA quick_check` と migrations、5 分の区切りの定期処理、SIGTERM で止める。応答は受け手の速さに合わせて流す）。組み立ては `npm run build:node`（`dist/node/bin/hub-node.mjs`）
+   - 試験：`npm run test:node`（`vitest.node.config.ts`。今の試験のファイルをそのまま使い、`cloudflare:test`・`cloudflare:workers` だけを差し替える）。D1 の行数を数える 3 ファイル（read-rows・write-rows・cron-read-rows）は D1 の料金の確かめのため Node.js では動かさない。部品そのものの試験は `test/node/platform.test.ts`（batch の巻き戻し・SHA-256 の不一致・置き場所の外のキー・落ちた後のアラーム・壊れたデータベースで起動しない など）
+2. **Mac での並行稼働と自己更新**：`launchd` の常駐、Tunnel（試しのホスト名）、キーチェーン、Hub の自己更新と戻し、写し。データの移し方の予行
+3. **切り替え**：承認を取り、上の「切り替えと戻し方」の手順で移す。WORLD ruler. の中継の送り先の変更（別の作業）と同時に行う
+4. **マージ後の Mac・iPhone の組み立てと入れ替え**：PR 84 の判定の部品（`hub/src/apptargets.ts`）と試験を、Mac の Hub の上に移す（下の節）
+5. **片付け**：安定した後に Worker・D1・R2・Durable Object を消す（`destructive` の承認）
+
+### 完了条件
+
+- Upbeater が D1・Durable Objects・KV・R2 を読み書きしない（Cloudflare の使用量で、切り替えの後の 1 日の D1 の読み書きが 0 行）
+- GitHub の Webhook・claude.ai の MCP（新旧のアドレス）・Runner・アプリ・端末の API が、Mac のローカルの Hub で動く
+- 上の「あらゆる局面」の試験と、今の試験（hub・runner・app）がすべて通る
+- main へのマージで、公開・TestFlight・Mac への入れ替えが動き、Upbeater 自身の Mac 版が入れ替わる
+
+## マージ後の Mac・iPhone の組み立てと入れ替え（2026-12-08・hub/src/apptargets.ts）
+
+上の「Hub を Mac のローカルで動かす」のフェーズ 4 で実装する（判定の部品と試験は PR 84 で作ったものを移す。D1 には書かない）。
+
+main へマージした後は、Mac と iPhone の**両方**を組み立てて入れる。その指示は Upbeater が出し、各リポジトリの定義の `on` の書き方（`manual` だけ等）には頼らない（利用者の決定。2026-12-08 に WORLD-rulers. の PR 211・212 で、iPhone の TestFlight は動いたが Mac の `install.yml` が `manual` だけのため動かず、Mac 側の修正が Mac に入らなかった）。全リポジトリに同じ決まりで効く。
+
+- **いつ**：既定の枝への push（マージ。タグは除く）で、定義から実行を作った直後（`createRuns`）。新しく GitHub を読まない（その push で読んだ定義だけを使う）。PR・ほかの枝・タグ・手動・定期・ブランチの削除では何もしない。Upbeater 自身のコミット（設定しない限りイベントにしない物）も今まで通り対象外
+- **アプリの種類の見分け方**（特定のアプリに依らない、一般的な道具・置き場所の名前だけで見る。2026-12-08 に全リポジトリの定義で確かめた）
+  - **Mac に入れるジョブ**：macOS の端末への `distribute`、または Mac のアプリを組み立て（`xcodebuild`・`flutter`）、`/Applications/` の中を `ditto`・`cp`・`mv`・`rsync` で置き換えるジョブ。`/Applications` を読むだけ・開くだけのジョブ（probe・restart など）と、組み立てだけの検査（check.yml の macOS の組み立て）は入れるジョブではない
+  - **iPhone に入れるジョブ**：TestFlight の定義（ファイル名・名前に testflight。完了の通知の分類と同じ）のジョブを優先し、TestFlight の定義が無い時だけ組み込みアクション `install-ios` のジョブ。両方を重ねて動かさない（install.yml の iphone のジョブと TestFlight を同じマージで二重に組み立てない）
+  - **種類**：入れるジョブがある、または定義のどこか（検査を含む）でその種類を組み立てている（`platform=macOS`・`flutter build macos`・`-sdk macosx`／`platform=iOS`・`flutter build ios|ipa`・`-sdk iphoneos`）
+- **起こし方**：入れるジョブを持つ定義ごとに、次の順で決める
+  1. この push で、その定義の実行を作った → 何もしない（二重に動かさない）
+  2. 定義が既定の枝への push を聞いている（`on.push` の `branches` が合う）が、`paths` で外れた → 何もしない（定義の `paths` に従う。利用者の承認 2026-12-08）
+  3. 同じリポジトリ・同じコミット・同じ定義ファイルの実行がすでにある（Webhook の再送・定期照合での二度目）→ 何もしない。Mac の SQLite の `runs_repo_sha` の索引で 1 行だけ読む
+  4. それ以外（`manual` だけ・定期だけ等）→ **入れるジョブ（と、その `needs`）だけ**の実行を、event `push` で作る。定義のほかのジョブは作らない。`operations` の `created` に `after_merge`（`mac`・`iphone`）を残す。文書だけの変更でも動かす（利用者の承認 2026-12-08）
+- **時期**：マージ後すぐ。作業中のセッションは待たない（WORLD ruler. の Mac 版は入れ替えの約 1 分つながらない。失敗すれば各定義の手順で前の版に戻る）。Upbeater が起こした実行の古い物は、`supersede` を `queued` で扱う（まだ始まっていない古い入れ替えを取り消し、最新だけを入れる。実行中の入れ替えは中断しない）（利用者の承認 2026-12-08）
+- **失敗の知らせ**（WORLD ruler. のハブへ日本語で）
+  - 起こした実行が失敗した時：今までの失敗の知らせ（`event.upbeater.run.failed`。下の「失敗の知らせ」）にそのまま乗る
+  - 種類はあるのに入れる定義が無い時：マージ 1 回につき 1 回、`event.upbeater.notice`（`level: error`）の封筒を `hub_outbox` に入れて知らせる（封筒の ID は種類・コミット・リポジトリから作り、同じマージで二度送らない）。`operations` にも `kind=after_merge`・`stage=missing`・`needs_human` で残す。署名キーが無い間は `operations` だけ
+- **やり直し**：MCP `after_merge`（repo）。既定の枝の最新のコミットで、上と同じ決まりで起こし直す（push を聞く定義・同じコミットで実行済みの定義は起こさない）。GitHub は先頭と定義ファイルだけを読む。Hub 自身の更新と同じ push のマージは、更新前の Hub が受けるため、更新の後にこれで起こす。取りこぼしの回復にも使う
+- **Upbeater 自身の Mac 版**：`.upbeater/install-mac.yml`（on は manual だけ）。`app/scripts/build-macos-push.sh` で署名つきで組み立て（ビルド番号は実行番号）、`codesign --verify`・バンドル ID・SHA-256 をログに残し、直旧バージョンを `~/Library/Application Support/Upbeater/previous.app` に控えて `/Applications/Upbeater.app` と入れ替える。20 秒以内に起動し 5 秒動き続けなければ直旧バージョンに戻す。起動は `env -u UPBEATER_JOB_MARK` で行う。iPhone は今までの `testflight.yml`（manual だけ）が、上の決まりでマージのたびに動く
+- **記録の置き場所**：起こした実行の記録は Mac の SQLite に置く。D1 は使わない
 
 ## マージ後の Mac・iPhone の組み立てと入れ替え（2026-12-08・hub/src/apptargets.ts）
 
@@ -241,7 +387,7 @@ main へマージした後は、Mac と iPhone の**両方**を組み立てて�
 
 | コンポーネント | 技術 | 役割 |
 | --- | --- | --- |
-| `hub/` | Cloudflare Workers（TypeScript）＋ D1 ＋ R2 ＋ Durable Objects ＋ Cron | イベントの受信、定義の解釈、待ち行列、ログ、GitHub への結果表示、秘密情報、MCP、配布 |
+| `hub/` | Cloudflare Workers（TypeScript）＋ D1 ＋ R2 ＋ Durable Objects ＋ Cron。**Mac のローカル（Node.js ＋ SQLite ＋ Cloudflare Tunnel）へ移す**（上の「Hub を Mac のローカルで動かす」） | イベントの受信、定義の解釈、待ち行列、ログ、GitHub への結果表示、秘密情報、MCP、配布 |
 | `runner/` | Go（macOS・Linux 用の単一実行ファイル） | ジョブの取得・実行・ログ送信 |
 | `cloud-runner/` | runner のコンテナバージョン（Cloud Run Jobs） | Mac 停止時の Linux ジョブ |
 | `app/` | Flutter（macOS・Linux・Android・iOS） | 管理画面、端末への配布の受け手 |
@@ -249,6 +395,9 @@ main へマージした後は、Mac と iPhone の**両方**を組み立てて�
 Upbeater 自身の公開も Upbeater で行い、Actions は使わない。PR ごとの検査は、2026-12-05 から AI の作業場所（手元）で行う（下の「検査は手元で行う」）。
 
 ## データ（D1）
+
+切り替えの後は、同じ表を Mac の SQLite に置く（上の「Hub を Mac のローカルで動かす」）。下の D1 の書き込み・読み取りを減らす工夫は、切り替えまでの間のもの。
+
 
 - `repos`・`workflows`（定義の写し）・`runs`・`jobs`・`steps`（ログ本体は R2）・`runners`・`secrets`（暗号化）・`artifacts`
 - 配布用：`releases`・`devices`・`installs`

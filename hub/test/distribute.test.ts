@@ -106,6 +106,8 @@ describe("端末への配布", () => {
     await pushAndRun("b", { ".upbeater/ci.yml": WF });
     await build(t, "バージョン 2");
     const first = await device("first");
+    // 先行する端末は登録の早い順で決まる。同じミリ秒に登録すると ID の順になるため、登録の時刻をずらす（Node.js の上では同じミリ秒になり得る）
+    await new Promise((r) => setTimeout(r, 5));
     const second = await device("second");
     const now = Date.now();
     await env.DB.prepare("INSERT INTO dist_settings (owner_id, repo_id, platform, paused, updated_at) VALUES (?, ?, 'android', 1, ?)").bind(OWNER, repoId, now).run();

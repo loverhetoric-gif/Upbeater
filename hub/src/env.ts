@@ -78,6 +78,8 @@ export interface Env {
   APNS_TEAM_ID?: string;
   /** テスト用：APNs の送り先を差し替える */
   APNS_HOST_OVERRIDE?: string;
+  /** Mac のローカルの Hub：APNs へ HTTP/2 で送る関数（Workers では使わない） */
+  APNS_SEND?: (url: string, init: RequestInit) => Promise<Response>;
   /** LOVE connect HUB の会社ごとの署名鍵（base64url・32 バイト以上。会社 loverhetoric。LOVE connect HUB の各アプリで共通の値）。無い間は知らせを送らない */
   HUB_KEY_LOVERHETORIC?: string;
 }

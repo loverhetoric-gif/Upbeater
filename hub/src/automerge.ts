@@ -9,6 +9,7 @@ import { refusalText, REFUSALS, AUTO_STATE_STOPPED, AUTO_STATE_WAITING, type Ref
 import type { Env, RepoRow } from "./env";
 import { GitHubError, parseRepo, type GitHubClient, type PullRequest } from "./github";
 import { recordOperation } from "./operations";
+import { localChecksEnabled } from "./runs";
 
 export type MergeMethod = "merge" | "squash" | "rebase";
 export type AutoMergeStatus = "waiting" | "merging" | "merged" | "cancelled" | "closed" | "stopped";
@@ -42,6 +43,14 @@ export const NO_RUN_NOTICE_MS = 10 * MIN;
 export const MAX_DEFER = 12;
 /** 予約の有効期間 */
 export const RESERVATION_TTL_MS = 7 * 24 * 60 * MIN;
+/**
+ * 検査は手元で行う（LOCAL_CHECKS）間、PR の head に run が無い時の静かな時間。
+ * 最後の push（予約・head の更新）からこの時間だけ新しいコミットが無ければ、作業が一区切りついたとみなす。
+ * 根拠は docs/DESIGN.md「検査通過後の自動マージ」（作業中の PR を途中でマージしないため。待つ不利益は小さい）
+ */
+export const QUIET_MS = 30 * MIN;
+/** 自動マージどうしの間隔（全リポジトリ合わせて）。GitHub に連続マージと見なされないため */
+export const MERGE_SPACING_MS = 5 * MIN;
 /** merging のまま止まった予約を待機に戻すまでの時間 */
 const MERGING_LEASE_MS = 5 * MIN;
 
@@ -206,7 +215,12 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
     status: string;
     conclusion: string | null;
   }>();
-  if (runs.results.length === 0) {
+  // 検査は手元で行う間は PR に run が作られない。静かな時間の後、GitHub 側の検査・衝突・保護を確かめてマージへ進む
+  const localNoRuns = runs.results.length === 0 && localChecksEnabled(env);
+  if (localNoRuns && now - row.head_updated_at < QUIET_MS) {
+    return wait(env, row, "quiet", "最後のコミットから一定の時間がたつのを待っています（作業中の PR を途中でマージしないため）", now, { next_in: row.head_updated_at + QUIET_MS - now });
+  }
+  if (runs.results.length === 0 && !localNoRuns) {
     if (now - row.head_updated_at > NO_RUN_NOTICE_MS) {
       return wait(env, row, "no_runs", why(repo, row, REFUSALS.noRuns(), AUTO_STATE_WAITING), now, { needs_human: true, next_in: 30 * MIN });
     }
@@ -220,6 +234,10 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
   if (runs.results.some((r) => r.status !== "completed")) {
     return wait(env, row, "checks_pending", "検査の完了を待っています", now, { next_in: 5 * MIN });
   }
+
+  // 自動マージどうしの間隔をあける（全リポジトリ合わせて。GitHub に自動の連続操作と見なされないため）
+  const recent = await env.DB.prepare("SELECT updated_at FROM auto_merges WHERE status = 'merged' AND updated_at > ? ORDER BY updated_at DESC LIMIT 1").bind(now - MERGE_SPACING_MS).first<{ updated_at: number }>();
+  if (recent) return wait(env, row, "pacing", "ほかの自動マージの直後のため、間隔をあけてからマージします", now, { next_in: recent.updated_at + MERGE_SPACING_MS - now });
 
   // ③ ここから GitHub を読む。同時に動かないよう、待機 → マージ中に条件つきで切り替える
   if (!(await patchRow(env, row, { status: "merging" }, now, "waiting"))) return "skipped";
@@ -284,6 +302,19 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
       return stop(env, cur, "merge_conflict", why(repo, cur, REFUSALS.conflict(pr.base_ref, conflicting), AUTO_STATE_STOPPED, title), now, { pr_url: pr.html_url, conflicting_files: conflicting });
     }
 
+    // Upbeater の run が無い時は、保護の無いリポジトリでも GitHub 側の検査（他の CI・コミットの状態）の失敗・保留を見てから進む
+    if (localNoRuns && state === "unstable") {
+      const checks = await gh.getChecks(full, pr.head_sha);
+      const failing = checks.filter((c) => c.state === "failure").map((c) => c.name);
+      const pending = checks.filter((c) => c.state === "pending").map((c) => c.name);
+      const detail = { pr_url: pr.html_url, failing_checks: failing, pending_checks: pending };
+      if (failing.length) {
+        await patchRow(env, cur, { status: "waiting" }, now);
+        return wait(env, { ...cur, status: "waiting", code: row.code }, "checks_failed", why(repo, cur, REFUSALS.checksFailed(failing, false), AUTO_STATE_WAITING, title), now, { needs_human: true, next_in: 60 * MIN, detail });
+      }
+      if (pending.length) return defer("checks_pending", REFUSALS.checksPending(pending), { detail });
+    }
+
     if (state === "blocked") {
       const checks = await gh.getChecks(full, pr.head_sha);
       const failing = checks.filter((c) => c.state === "failure").map((c) => c.name);
@@ -303,8 +334,9 @@ export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: stri
     const m = await gh.mergePull(full, n, { sha: row.head_sha, method });
     if (m.merged) {
       await markRequested(env, row.owner_id, repo.full_name, "commit", m.sha, now);
-      await patchRow(env, cur, { status: "merged", code: "merged", reason: "検査が通ったためマージしました", merge_commit_sha: m.sha }, now);
-      await record(env, cur, { stage: "merged", status: "ok", reason: "検査が通ったためマージしました", detail: { merge_commit_sha: m.sha, method } });
+      const done = localNoRuns ? "手元の検査の後、衝突・GitHub 側の検査・保護の条件がそろったためマージしました" : "検査が通ったためマージしました";
+      await patchRow(env, cur, { status: "merged", code: "merged", reason: done, merge_commit_sha: m.sha }, now);
+      await record(env, cur, { stage: "merged", status: "ok", reason: done, detail: { merge_commit_sha: m.sha, method, local_checks: localNoRuns } });
       return "merged";
     }
     if (m.reason === "head_changed") return defer("head_changed", "判定の間に PR が更新されました。検査を待ち直します");
@@ -346,16 +378,56 @@ export async function autoMergeAfterRun(env: Env, gh: GitHubClient, repoId: stri
 export interface PullEventPayload {
   action?: string;
   number?: number;
-  pull_request?: { number?: number; merged?: boolean; draft?: boolean; head?: { sha?: string } };
+  pull_request?: {
+    number?: number;
+    title?: string;
+    merged?: boolean;
+    draft?: boolean;
+    state?: string;
+    user?: { login?: string; id?: number };
+    head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
+    base?: { ref?: string; repo?: { full_name?: string } };
+  };
+}
+
+/** PR を開いた人が、Upbeater の GitHub App か ALLOWED_GITHUB_USERS の利用者か（それ以外の PR は自動では予約しない） */
+function trustedAuthor(env: Env, user: { login?: string; id?: number } | undefined): boolean {
+  const login = (user?.login ?? "").toLowerCase();
+  if (!login) return false;
+  if (login === (env.UPBEATER_BOT_LOGIN ?? "upbeater[bot]").toLowerCase()) return true;
+  const list = (env.ALLOWED_GITHUB_USERS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return list.includes(login) || (typeof user?.id === "number" && list.includes(String(user.id)));
+}
+
+/** 自動マージが有効なリポジトリの PR を、開いた・開き直した・準備完了・新しいコミットの時に自動で予約する（下書き・フォーク・知らない人の PR は除く） */
+async function autoReserve(env: Env, repoId: string, n: number, p: PullEventPayload, now: number): Promise<AutoMergeRow | null> {
+  const pr = p.pull_request;
+  const sha = pr?.head?.sha;
+  if (!pr || !sha || pr.draft === true || pr.merged === true || (pr.state && pr.state !== "open")) return null;
+  const base = (pr.base?.repo?.full_name ?? "").toLowerCase();
+  if (!base || (pr.head?.repo?.full_name ?? "").toLowerCase() !== base) return null;
+  if (!trustedAuthor(env, pr.user)) return null;
+  const repo = await getRepo(env, repoId);
+  if (!repo || repo.auto_merge_enabled !== 1 || repo.full_name !== base) return null;
+  if (pr.base?.ref && pr.base.ref !== repo.default_branch) return null;
+  return reserveAutoMerge(env, { owner_id: repo.owner_id, repo, pr: { number: n, head_sha: sha, title: pr.title ?? "" } as PullRequest, request_id: `auto:pr${n}` }, now);
 }
 
 /** pull_request の Webhook：新しいコミット・クローズ・準備完了を予約に反映する（run の作成とは別。自分の書き込みでも反映する） */
 export async function onPullRequestEvent(env: Env, gh: GitHubClient, repoId: string, p: PullEventPayload, now = Date.now()): Promise<void> {
   const n = p.pull_request?.number ?? p.number;
   if (typeof n !== "number") return;
-  const row = await getRow(env, repoId, n);
-  if (!row) return;
   const action = p.action ?? "";
+  const row = await getRow(env, repoId, n);
+  if (!row) {
+    if (["opened", "reopened", "ready_for_review", "synchronize"].includes(action)) await autoReserve(env, repoId, n, p, now);
+    return;
+  }
+  if (action === "reopened" && row.status === "closed" && row.request_id?.startsWith("auto:")) {
+    // 自動で予約した PR が開き直された：予約を作り直す（人が取り消した cancelled は作り直さない）
+    await autoReserve(env, repoId, n, p, now);
+    return;
+  }
   if (action === "synchronize") {
     const sha = p.pull_request?.head?.sha;
     if (!sha || sha === row.head_sha || row.status === "merged" || row.status === "cancelled" || row.status === "closed") return;

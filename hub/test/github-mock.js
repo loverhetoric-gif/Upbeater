@@ -99,6 +99,7 @@ function prJson(repo, pr) {
     const prot = S.protect.get(repo);
     if (a.conflicts.length) (mergeable = false), (state = "dirty");
     else if (prot?.strict && a.behind) (mergeable = true), (state = "behind");
+    else if (prot?.unstable && (prot.failing?.length || prot.pending?.length)) (mergeable = true), (state = "unstable"); // 必須でない検査の失敗・保留（保護の無いリポジトリ）
     else if (prot && (prot.failing?.length || prot.pending?.length || prot.reviews)) (mergeable = true), (state = "blocked");
     else (mergeable = true), (state = "clean");
   }
@@ -368,7 +369,7 @@ export default {
       }
       if (sub === "/merge" && method === "PUT") {
         if (body.sha && body.sha !== headSha) return json({ message: "Head branch was modified. Review and try the merge again." }, 409);
-        if (prJson(repo, pr).mergeable_state !== "clean") return json({ message: "Pull Request is not mergeable" }, 405);
+        if (!["clean", "unstable"].includes(prJson(repo, pr).mergeable_state)) return json({ message: "Pull Request is not mergeable" }, 405);
         const a = analyze(repo, headSha, baseSha);
         const sha = newCommit(repo, a.merged, body.merge_method === "merge" ? [baseSha, headSha] : [baseSha]);
         S.branches.set(bkey(repo, pr.base), sha);

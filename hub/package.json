@@ -4,12 +4,15 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "test:node": "vitest run -c vitest.node.config.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "build:node": "node scripts/build-node.mjs",
     "dev": "wrangler dev"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261104.1",
+    "@types/node": "^22.20.7",
     "@vitest/runner": "^4.1.12",
     "@vitest/snapshot": "^4.1.12",
     "esbuild": "0.28.1",
