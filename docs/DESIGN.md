@@ -207,6 +207,7 @@ AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安�
   - 開いた人が Upbeater の GitHub App（`UPBEATER_BOT_LOGIN`）か `ALLOWED_GITHUB_USERS` の利用者（知らない人の PR は自動ではマージしない）
   - 向き先が既定の枝
   - 人が `cancel_auto_merge` で取り消した予約は作り直さない。自動の予約が PR のクローズで閉じた後に開き直されたら作り直す。今ある未マージの PR は、次の push・準備完了の時に予約される（有効にした瞬間に一斉にマージしない）
+  - 自動の予約の状況は、案件カードのマージの段（waiting・merging は実行中）と、operations の kind `auto_merge` の記録（理由の code は quiet・pacing・merged など）で見える。`get_request` は依頼 ID の無い自動の予約を返さない。止めたい PR は下書きに戻すか `cancel_auto_merge` で取り消す
 - **「検査は手元で行う」がオンの間（PR に run が無い時の扱い）**：PR の head には run が作られない。検査（型・試験）は AI の作業場所で行い、WORLD ruler. が試験の通過を確かめる。そこで Upbeater は次の条件で**検査の結果を待たずにマージへ進む**
   - **静かな時間 30 分**（`QUIET_MS`）：予約・最後の新しいコミットから 30 分、新しいコミットが無いこと。新しいコミットのたびに数え直す（code `quiet`）
   - その後は上の GitHub の判定をそのまま使う：衝突が無い・ブランチ保護と必須の検査を満たす。さらに保護の無いリポジトリでも、**必須でない GitHub 側の検査・コミットの状態**（mergeable_state `unstable`）に失敗があればマージせず needs_human、保留があれば待つ
