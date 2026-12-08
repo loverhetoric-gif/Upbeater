@@ -19,7 +19,7 @@ Upbeater は実行の制御をすべて自前で持ち、GitHub には「Webhook
 
 ## 動作の流れ
 
-1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）。「検査は手元で行う」がオン（既定）の間は、PR と既定の枝以外への push では実行を作らない（下の「検査は手元で行う」）
+1. **イベント**：GitHub の Webhook（push・pull_request・ブランチ削除など）／定期実行（Hub の Cron）／手動実行（MCP・管理画面）。「検査は手元で行う」がオン（既定）の間は、PR では実行を作らず、既定の枝以外への push では、その枝を `on.push.branches` で名指しした定義だけを動かす（下の「検査は手元で行う」）
 2. Hub が該当リポジトリの定義ファイルを読み、ジョブを作って待ち行列へ入れる
 3. Runner が Hub からジョブを取りに行き、実行する（Runner 側から接続する方式。エンドポイントを外部に開けない）
 4. ログを逐次 Hub へ送る。成果物とキャッシュは R2 へ保存する
@@ -208,12 +208,16 @@ D1 の書き込み（1 日 約 4.95 万行。上限は 10 万行）の主因は�
 
 - **設定**：wrangler の変数 `LOCAL_CHECKS`。**既定はオン**（値が無い・`"1"` などはオン、`"0"`・`"false"`・`"off"` だけがオフ）。特定のリポジトリ名では分けず、全リポジトリに同じ決まりで効く
 - **オンの時の決まり**（定義ファイルの `on` で判断する。ワークフローの名前・ファイル名では分けない。名前で分けると db-migrate・preview などが漏れるため）
-  1. `pull_request` と、既定の枝以外への `push` では、実行（runs）を作らない。Webhook の受け口で、Durable Object を呼ぶ前・GitHub を読む前に打ち切る。RepoCoordinator の `handleEvent` でも同じ判定をして、公開の前から待ち行列に残っていた分も作らない
+  1. `pull_request` では、実行（runs）を作らない。既定の枝以外への `push` では、**既定の枝の定義の写し（`syncWorkflows` の `workflows` 表）に、その枝を `on.push.branches` で名指しした定義**（`site-draft/**` などの型も含む。`!` の除外も効く）がある時だけ、その定義の実行を作る（2026-12-08 変更。例：RhetoricISM の `preview-home.yml` は `site-draft/loverhetoric/**` を名指しし、Rhetoric Studio の下書きの push でプレビューを公開する）
+     - 判定は GitHub を読まずに写しで行う。一致する定義が無い push は、Webhook の受け口で、Durable Object を呼ぶ前・GitHub を読む前・D1 に書く前に打ち切る（読むのは写しの 1 回だけ）。RepoCoordinator の `handleEvent` でも GitHub を読む前に同じ判定をして、公開の前から待ち行列に残っていた分も作らない
+     - 動かすのは、写しで名指しされていて、かつ枝のコミットの定義でも枝が一致する定義だけ（中身は枝のコミットの物を使う）。枝の中で定義を書き換えて名指しを足しても、写しに無ければ動かない（下書きの枝から秘密情報つきの定義を起こせないようにする）
+     - 枝の指定の無い定義（下の 2）は、既定の枝以外への push でも動かさない。枝のコミットで定義の書き方が誤っていても `definition_error` の実行は作らない（知らせるのは既定の枝だけ）
   2. 既定の枝への `push` では、**枝の指定の無い push**（`on.push` に `branches` が無い定義。例：すべての push で動く `check.yml`・warphole の `preview.yml`）だけを動かさない。`branches` を書いた定義（`[main]` のほか `**` などの型も含めて「名指し」と扱う）は今まで通り動く（公開・TestFlight・db-migrate・gas-check・build・update など）。`paths` の絞り込みも今まで通り効く。定義と定期実行の写し（`syncWorkflows`）と `last_seen_sha` の更新は今まで通り行う
   3. 動かさない分は run・job を作らず、`check_updates`・`check_runs` も作らず、`operations` にも 1 件ずつは書かない（D1 の書き込みを増やさない）。Webhook では `webhook_deliveries` の持ち主の書き直しもしない
   - 既定の枝への push で定義ファイルの書き方が誤っている時は、今まで通り `definition_error` の実行として知らせる（件数は少なく、公開の定義が壊れたことに気づくため）
 - **変えない物**：タグの push・手動（manual）・定期（schedule）・ブランチの削除（delete）の実行。案件カード（`cases`）の記録、マージの完了通知（APNs の `enqueueDone`）、LIFElive への転送、要対応の整理、自動マージの予約への反映、`webhook_deliveries` の重複防止
 - **オフの時**：今まで通り、PR と全ての枝の push で検査を動かす
+- **Hub を Mac のローカルへ移した後も**同じ決まりで動く（写しは `workflows` 表をそのまま使う。D1 と同じ形の部品の上で、問い合わせは変えない）
 
 ## Hub を Mac のローカルで動かす（D1 を使わない・2026-12-08 利用者の決定）
 

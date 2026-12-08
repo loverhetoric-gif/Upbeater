@@ -10,7 +10,7 @@ import { forwardToLifelive } from "../lifelive";
 import type { Env, RepoRow } from "../env";
 import { json } from "../http";
 import { recordOperation } from "../operations";
-import { skipEventForLocalChecks, type EventInfo } from "../runs";
+import { loadNamedBranchFiles, needsNamedBranchCheck, skipEventForLocalChecks, type EventInfo } from "../runs";
 
 const MAX_BODY = 25 * 1024 * 1024;
 
@@ -158,8 +158,13 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   const full = (payload.repository?.full_name ?? "").toLowerCase();
   const repos = (await env.DB.prepare("SELECT * FROM repos WHERE full_name = ?").bind(full).all<RepoRow>()).results;
   if (repos.length === 0) return json({ ok: true, ignored: "not_registered" }, 202);
-  // 検査は手元で行う：PR と既定の枝以外への push では実行を作らない。Durable Object を呼ばず、GitHub も読まず、D1 にも書かない（docs/DESIGN.md「検査は手元で行う」）
-  const targets = repos.filter((r) => !skipEventForLocalChecks(env, r, ev.info));
+  // 検査は手元で行う：PR と、名指しの無い枝への push では実行を作らない。Durable Object を呼ばず、GitHub も読まず、D1 にも書かない（docs/DESIGN.md「検査は手元で行う」）。
+  // 既定の枝以外への push は、既定の枝の定義の写しにその枝を名指しした定義がある時だけ通す
+  const targets: RepoRow[] = [];
+  for (const r of repos) {
+    if (!skipEventForLocalChecks(env, r, ev.info)) targets.push(r);
+    else if (needsNamedBranchCheck(env, r, ev.info) && (await loadNamedBranchFiles(env, r, ev.info.branch!)).length > 0) targets.push(r);
+  }
   if (targets.length === 0) return json({ ok: true, ignored: "local_checks" }, 202);
   await env.DB.prepare("UPDATE webhook_deliveries SET owner_id = ? WHERE delivery_id = ?").bind(targets[0]!.owner_id, delivery).run();
 
