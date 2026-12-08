@@ -153,6 +153,28 @@ describe("Durable Object と同じ形の部品", () => {
     ns2.stop();
     db2.close();
   });
+
+  it("失敗したアラームは間隔を広げてやり直し、成功したら止める（Workers と同じ）", async () => {
+    let calls = 0;
+    class Flaky extends DurableObject<unknown> {
+      async fetch(): Promise<Response> {
+        await this.ctx.storage.setAlarm(Date.now());
+        return new Response("ok");
+      }
+      async alarm(): Promise<void> {
+        calls++;
+        if (calls < 3) throw new Error("一時的な失敗");
+      }
+    }
+    const db = new LocalD1Database(":memory:");
+    const ns = new LocalDurableNamespace(db, "Flaky", Flaky as never, () => ({}), true, 5);
+    await ns.get(ns.idFromName("r")).fetch("https://do/x", { method: "POST" });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(calls).toBe(3);
+    expect(await ns.peek("r").state.storage.getAlarm()).toBeNull();
+    ns.stop();
+    db.close();
+  });
 });
 
 describe("Mac のローカルの Hub の起動", () => {

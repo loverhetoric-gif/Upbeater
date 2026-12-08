@@ -11,6 +11,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import worker, { RepoCoordinator } from "../../index";
 import { runCron } from "../../scheduled";
 import { apnsSendHttp2 } from "./apns-http2";
@@ -135,28 +136,43 @@ async function writeResponse(res: ServerResponse, r: Response): Promise<void> {
   const cookies = r.headers.getSetCookie();
   if (cookies.length) headers["set-cookie"] = cookies;
   res.writeHead(r.status, headers);
-  if (!r.body) return void res.end();
-  for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk);
-  res.end();
+  if (!r.body || res.req.method === "HEAD") {
+    await r.body?.cancel().catch(() => undefined);
+    return void res.end();
+  }
+  // 受け手の速さに合わせて流す（大きな配布物・成果物をメモリーに溜めない）。受け手が切れたら読むのをやめる
+  await pipeline(Readable.fromWeb(r.body as unknown as import("node:stream/web").ReadableStream), res).catch(() => undefined);
 }
 
-export function startServer(o: ServerOptions) {
-  const hub = openHub(o);
-  const server = createServer((req, res) => {
+/** node:http の要求を標準の Request にして fetch の形の処理へ渡し、答えを流しながら返す */
+export function nodeHandler(handle: (req: Request) => Promise<Response>, healthy: () => boolean) {
+  return (req: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
       try {
         if (req.url === "/healthz") {
-          const ok = hub.db.sqlite.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined;
-          return void (await writeResponse(res, Response.json({ ok: ok?.ok === 1 }, { status: ok?.ok === 1 ? 200 : 503 })));
+          const ok = healthy();
+          return void (await writeResponse(res, Response.json({ ok }, { status: ok ? 200 : 503 })));
         }
-        await writeResponse(res, await worker.fetch(await toRequest(req), hub.env));
+        await writeResponse(res, await handle(await toRequest(req)));
       } catch (e) {
         console.error("要求の処理に失敗しました", e instanceof Error ? e.name : typeof e);
         if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: "internal_error" }));
       }
     })();
-  });
+  };
+}
+
+export function startServer(o: ServerOptions) {
+  const hub = openHub(o);
+  const healthy = () => {
+    try {
+      return (hub.db.sqlite.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined)?.ok === 1;
+    } catch {
+      return false;
+    }
+  };
+  const server = createServer(nodeHandler((req) => worker.fetch(req, hub.env), healthy));
   server.listen(o.port, o.host ?? "127.0.0.1");
 
   let cronTimer: ReturnType<typeof setTimeout> | undefined;

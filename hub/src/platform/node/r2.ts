@@ -6,10 +6,11 @@
  * - Hub のコードが使う put・get（range）・head・delete・list（prefix・cursor・limit）だけを持つ
  */
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 const META = ".meta.json";
 
@@ -36,13 +37,29 @@ export interface LocalR2ObjectBody extends LocalR2Object {
 
 type PutValue = ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob | null;
 
-async function toBytes(v: PutValue): Promise<Uint8Array> {
-  if (v === null) return new Uint8Array();
-  if (typeof v === "string") return new TextEncoder().encode(v);
-  if (v instanceof ArrayBuffer) return new Uint8Array(v);
-  if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-  if (v instanceof Blob) return new Uint8Array(await v.arrayBuffer());
-  return new Uint8Array(await new Response(v).arrayBuffer());
+/** 中身を流しながら一時ファイルへ書き、同時に SHA-256・MD5 を数える（500 MB の成果物でもメモリーに全部を載せない） */
+async function writeStreaming(v: PutValue, file: string): Promise<{ size: number; sha256: string; md5: string }> {
+  const sha = createHash("sha256");
+  const md5 = createHash("md5");
+  let size = 0;
+  async function* chunks(): AsyncGenerator<Uint8Array> {
+    if (v === null) return;
+    if (typeof v === "string") return yield new TextEncoder().encode(v);
+    if (v instanceof ArrayBuffer) return yield new Uint8Array(v);
+    if (ArrayBuffer.isView(v)) return yield new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    const stream = v instanceof Blob ? v.stream() : v;
+    for await (const c of stream as unknown as AsyncIterable<Uint8Array>) yield c;
+  }
+  async function* counted(): AsyncGenerator<Uint8Array> {
+    for await (const c of chunks()) {
+      sha.update(c);
+      md5.update(c);
+      size += c.byteLength;
+      yield c;
+    }
+  }
+  await pipeline(Readable.from(counted()), createWriteStream(file));
+  return { size, sha256: sha.digest("hex"), md5: md5.digest("hex") };
 }
 
 export class LocalR2Bucket {
@@ -57,18 +74,21 @@ export class LocalR2Bucket {
 
   async put(key: string, value: PutValue, opts: { sha256?: string; customMetadata?: Record<string, string> } = {}): Promise<LocalR2Object> {
     const file = this.path(key);
-    const bytes = await toBytes(value);
-    const hex = createHash("sha256").update(bytes).digest("hex");
-    if (opts.sha256 && opts.sha256.toLowerCase() !== hex) throw new Error("put: The SHA-256 checksum you specified did not match what we received.");
-    const etag = createHash("md5").update(bytes).digest("hex");
     await mkdir(dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
-    const meta: StoredMeta = { customMetadata: opts.customMetadata, uploaded: new Date().toISOString(), etag };
-    await writeFile(tmp, bytes);
+    let w: { size: number; sha256: string; md5: string };
+    try {
+      w = await writeStreaming(value, tmp);
+      if (opts.sha256 && opts.sha256.toLowerCase() !== w.sha256) throw new Error("put: The SHA-256 checksum you specified did not match what we received.");
+    } catch (e) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
+    const meta: StoredMeta = { customMetadata: opts.customMetadata, uploaded: new Date().toISOString(), etag: w.md5 };
     await writeFile(`${tmp}${META}`, JSON.stringify(meta));
     await rename(`${tmp}${META}`, `${file}${META}`);
     await rename(tmp, file);
-    return this.describe(key, bytes.byteLength, meta);
+    return this.describe(key, w.size, meta);
   }
 
   private describe(key: string, size: number, m: StoredMeta): LocalR2Object {

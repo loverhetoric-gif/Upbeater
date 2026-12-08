@@ -249,6 +249,9 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 
 - `upbeater.loverhetoric.com`：Worker のルートを外し、Tunnel の公開ホスト名に付け替える。GitHub App の Webhook の送り先・Runner・アプリ・端末の Hub のアドレスは変わらない
 - `mcp.loverhetoric.com/upbeater`：WORLD ruler. の中継（Worker）が Service binding で渡している。Service binding は Worker どうしでしか使えないため、中継の送り先を Tunnel のホスト名への `fetch` に変える。同じゾーンの、Cloudflare を通るホスト名への `fetch` はオリジンへのサブリクエストとして届く（Cloudflare の公式資料で確認）。**WORLD-rulers. の変更が要るため、別の作業として切り出す**
+  - **元のホスト名の引き継ぎ**：Hub は新アドレスの要求を「ホスト名が `mcp.loverhetoric.com`」だけで見分けている（`hub/src/mount.ts` の `isMounted`）。Service binding は元の URL のまま渡すが、Tunnel のホスト名へ `fetch` し直すと Host が Tunnel のホスト名に変わり、新アドレスの要求が旧アドレスとして扱われる。切り替えの前に次のどちらかで引き継ぐ（フェーズ 2 で確かめて決める）
+    - 中継が URL は `mcp.loverhetoric.com` のまま、行き先だけを Tunnel のホスト名にする（`fetch` の `cf.resolveOverride`。同じゾーンで使えるかを確かめる）
+    - 中継が元のホスト名を見出しに入れ、Hub は中継からの物と確かめられた時だけ信じる（LOVE connect HUB の署名と同じ会社の署名キーで見出しに署名する。署名の無い・合わない見出しは無視する）
 - 失敗の知らせ（`hub_outbox`）は Mac から中継の公開アドレスへ普通に送る（Service binding は要らない）
 - Mac が止まっていた間の Webhook：GitHub App の「失敗した配達」を、Hub の起動時に 1 回だけ一覧で取り、まだ受けていない配信 ID だけを再配達してもらう（間隔 5 秒以上・回数に上限。定期的な問い合わせはしない）。GitHub が配達を残すのは約 3 日のため、**3 日を超えて止まっていた時の取りこぼしは戻らない**。その時は MCP `after_merge`・`register_repo` で取り直す
 
@@ -298,7 +301,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 ### 進め方（フェーズごとに、動く状態を残す）
 
 1. **土台**：D1・R2・Durable Object・Cron と同じ形の部品を作り、Node.js の上で Hub を動かす。今の試験を `@cloudflare/vitest-pool-workers` のほかに Node.js の上でも動かし、すべて通す。本番は変えない
-   - 2026-12-08 実装：`hub/src/platform/node/`（`d1.ts`：node:sqlite の上の D1 と同じ形。node:sqlite が番号付きの値 `?1` を受け付けないため、番号なしの `?` に並べ直して渡す／`r2.ts`：ファイル／`durable.ts`：永続領域とアラームを SQLite の表 `local_do_storage`・`local_do_alarms` に置く／`apns-http2.ts`／`server.ts`：入口。`/healthz`、起動時の `PRAGMA quick_check` と migrations、5 分の区切りの定期処理、SIGTERM で止める）。組み立ては `npm run build:node`（`dist/node/bin/hub-node.mjs`）
+   - 2026-12-08 実装：`hub/src/platform/node/`（`d1.ts`：node:sqlite の上の D1 と同じ形。node:sqlite が番号付きの値 `?1` を受け付けないため、番号なしの `?` に並べ直して渡す／`r2.ts`：ファイル。中身は流しながら書き、同時に SHA-256 を数える（500 MB でもメモリーに載せない）／`durable.ts`：永続領域とアラームを SQLite の表 `local_do_storage`・`local_do_alarms` に置く。失敗したアラームは Workers と同じく 2 秒から倍々で最大 6 回やり直す／`apns-http2.ts`／`server.ts`：入口。`/healthz`、起動時の `PRAGMA quick_check` と migrations、5 分の区切りの定期処理、SIGTERM で止める。応答は受け手の速さに合わせて流す）。組み立ては `npm run build:node`（`dist/node/bin/hub-node.mjs`）
    - 試験：`npm run test:node`（`vitest.node.config.ts`。今の試験のファイルをそのまま使い、`cloudflare:test`・`cloudflare:workers` だけを差し替える）。D1 の行数を数える 3 ファイル（read-rows・write-rows・cron-read-rows）は D1 の料金の確かめのため Node.js では動かさない。部品そのものの試験は `test/node/platform.test.ts`（batch の巻き戻し・SHA-256 の不一致・置き場所の外のキー・落ちた後のアラーム・壊れたデータベースで起動しない など）
 2. **Mac での並行稼働と自己更新**：`launchd` の常駐、Tunnel（試しのホスト名）、キーチェーン、Hub の自己更新と戻し、写し。データの移し方の予行
 3. **切り替え**：承認を取り、上の「切り替えと戻し方」の手順で移す。WORLD ruler. の中継の送り先の変更（別の作業）と同時に行う

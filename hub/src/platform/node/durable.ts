@@ -74,11 +74,16 @@ export interface LocalDurableStub {
   readonly name: string;
 }
 
+/** 失敗したアラームのやり直し（Workers と同じ：2 秒から倍々、最大 6 回） */
+export const ALARM_RETRY_BASE_MS = 2_000;
+export const ALARM_MAX_RETRIES = 6;
+
 type Ctor<E> = new (ctx: LocalDurableState, env: E) => Alarmable;
 
 export class LocalDurableNamespace<E> {
   private readonly instances = new Map<string, { obj: Alarmable; state: LocalDurableState; timer?: ReturnType<typeof setTimeout> }>();
   private stopped = false;
+  private readonly retries = new Map<string, number>();
 
   constructor(
     private readonly db: LocalD1Database,
@@ -87,6 +92,8 @@ export class LocalDurableNamespace<E> {
     private readonly env: () => E,
     /** 試験ではタイマーで鳴らさず、runDurableObjectAlarm で鳴らす */
     private readonly autoAlarms = true,
+    /** 失敗したアラームのやり直しの最初の間隔（試験で短くする） */
+    private readonly retryBaseMs = ALARM_RETRY_BASE_MS,
   ) {
     db.sqlite.exec(TABLES);
   }
@@ -144,7 +151,17 @@ export class LocalDurableNamespace<E> {
         const now = await it.state.storage.getAlarm();
         if (now === null) return;
         if (now > Date.now()) return this.schedule(name, now);
-        await this.runAlarm(name).catch((e) => console.error(`アラームの処理に失敗しました（${this.ns}/${name}）`, e));
+        try {
+          await this.runAlarm(name);
+          this.retries.delete(name);
+        } catch (e) {
+          // Workers と同じく、失敗したアラームは 2 秒から間隔を倍にして最大 6 回までやり直す
+          const n = (this.retries.get(name) ?? 0) + 1;
+          console.error(`アラームの処理に失敗しました（${this.ns}/${name}・${n} 回目）`, e instanceof Error ? e.name : typeof e);
+          if (n > ALARM_MAX_RETRIES) return void this.retries.delete(name);
+          this.retries.set(name, n);
+          await it.state.storage.setAlarm(Date.now() + this.retryBaseMs * 2 ** (n - 1));
+        }
       })();
     }, delay);
     (it.timer as { unref?: () => void }).unref?.();
