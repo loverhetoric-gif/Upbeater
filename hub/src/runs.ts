@@ -53,6 +53,30 @@ export function skipEventForLocalChecks(env: Pick<Env, "LOCAL_CHECKS">, repo: Pi
   return e.kind === "push" && !e.tag && e.branch !== repo.default_branch;
 }
 
+/** 既定の枝以外への push で、写しの定義に枝の名指しがあるかを確かめる場面か（「検査は手元で行う」がオンの時だけ） */
+export function needsNamedBranchCheck(env: Pick<Env, "LOCAL_CHECKS">, repo: Pick<RepoRow, "default_branch">, e: Pick<EventInfo, "kind" | "branch" | "tag">): boolean {
+  return localChecksEnabled(env) && e.kind === "push" && !e.tag && !!e.branch && e.branch !== repo.default_branch;
+}
+
+/** 定義のうち、この枝を on.push.branches で名指しした（型の一致を含む）定義のファイル名。枝の指定の無い定義は含めない */
+export function namedBranchFiles(defs: Pick<Workflow, "file" | "on">[], branch: string): string[] {
+  return defs.filter((w) => !isUnnamedPush(w) && triggerMatches(w.on, { kind: "push", branch })).map((w) => w.file);
+}
+
+/** 既定の枝の定義の写し（syncWorkflows の workflows 表）から、この枝を名指しした定義のファイル名を読む。GitHub は読まず、D1 にも書かない */
+export async function loadNamedBranchFiles(env: Env, repo: Pick<RepoRow, "id">, branch: string): Promise<string[]> {
+  const rows = (await env.DB.prepare("SELECT file, definition FROM workflows WHERE repo_id = ? AND definition IS NOT NULL").bind(repo.id).all<{ file: string; definition: string }>()).results;
+  const defs = rows.flatMap((r) => {
+    try {
+      const w = JSON.parse(r.definition) as Pick<Workflow, "on">;
+      return w && typeof w.on === "object" && w.on ? [{ file: r.file, on: w.on }] : [];
+    } catch {
+      return [];
+    }
+  });
+  return namedBranchFiles(defs, branch);
+}
+
 /** 枝の指定の無い push の定義か（on.push があり、branches が無い・空）。「検査は手元で行う」で既定の枝への push でも動かさない */
 export function isUnnamedPush(w: Pick<Workflow, "on">): boolean {
   return w.on.push !== undefined && (w.on.push.branches?.length ?? 0) === 0;
@@ -144,13 +168,23 @@ function problemsSummary(problems: Problem[]): string {
 /** 定義ファイルの一覧とイベントから run を作る */
 export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now()): Promise<CreatedRun[]> {
   const created: CreatedRun[] = [];
-  if (skipEventForLocalChecks(env, repo, e)) return created;
+  // 既定の枝以外への push は、既定の枝の写しでその枝を名指しした定義だけを動かす（docs/DESIGN.md「検査は手元で行う」の 1）
+  let named: Set<string> | null = null;
+  if (skipEventForLocalChecks(env, repo, e)) {
+    if (!needsNamedBranchCheck(env, repo, e)) return created;
+    named = new Set(await loadNamedBranchFiles(env, repo, e.branch!));
+    if (named.size === 0) return created;
+  }
   // 既定の枝への push では、枝の指定の無い push の定義（すべての push で動く検査）を動かさない。名指しの定義（公開・TestFlight など）は動かす
-  const skipUnnamed = localChecksEnabled(env) && e.kind === "push" && !e.tag && e.branch === repo.default_branch;
+  const skipUnnamed = (localChecksEnabled(env) && e.kind === "push" && !e.tag && e.branch === repo.default_branch) || named !== null;
   for (const f of files) {
     if (e.workflowFile && f.path !== e.workflowFile) continue;
+    // 写しで名指しされていない定義は、枝の中の中身を読まない（誤りの知らせも出さない）
+    if (named && !named.has(f.path)) continue;
     const parsed = parseWorkflow(f.path, f.text);
     if (!parsed.ok) {
+      // 既定の枝以外の枝の定義の誤りは知らせない（知らせるのは既定の枝だけ）
+      if (named) continue;
       // 誤りは実行前に報告し、GitHub にも失敗として表示する（手動・定期では対象のファイルだけ）
       const id = crypto.randomUUID();
       const number = await nextNumber(env, repo);
