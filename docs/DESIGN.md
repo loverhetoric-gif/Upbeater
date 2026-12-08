@@ -297,7 +297,9 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 
 ### 進め方（フェーズごとに、動く状態を残す）
 
-1. **土台**：D1・R2・Durable Object・Cron と同じ形の部品を作り、Node.js の上で Hub を動かす。試験（今の 310 件）を `@cloudflare/vitest-pool-workers` から Node.js の上へ移し、すべて通す。本番は変えない
+1. **土台**：D1・R2・Durable Object・Cron と同じ形の部品を作り、Node.js の上で Hub を動かす。今の試験を `@cloudflare/vitest-pool-workers` のほかに Node.js の上でも動かし、すべて通す。本番は変えない
+   - 2026-12-08 実装：`hub/src/platform/node/`（`d1.ts`：node:sqlite の上の D1 と同じ形。node:sqlite が番号付きの値 `?1` を受け付けないため、番号なしの `?` に並べ直して渡す／`r2.ts`：ファイル／`durable.ts`：永続領域とアラームを SQLite の表 `local_do_storage`・`local_do_alarms` に置く／`apns-http2.ts`／`server.ts`：入口。`/healthz`、起動時の `PRAGMA quick_check` と migrations、5 分の区切りの定期処理、SIGTERM で止める）。組み立ては `npm run build:node`（`dist/node/bin/hub-node.mjs`）
+   - 試験：`npm run test:node`（`vitest.node.config.ts`。今の試験のファイルをそのまま使い、`cloudflare:test`・`cloudflare:workers` だけを差し替える）。D1 の行数を数える 3 ファイル（read-rows・write-rows・cron-read-rows）は D1 の料金の確かめのため Node.js では動かさない。部品そのものの試験は `test/node/platform.test.ts`（batch の巻き戻し・SHA-256 の不一致・置き場所の外のキー・落ちた後のアラーム・壊れたデータベースで起動しない など）
 2. **Mac での並行稼働と自己更新**：`launchd` の常駐、Tunnel（試しのホスト名）、キーチェーン、Hub の自己更新と戻し、写し。データの移し方の予行
 3. **切り替え**：承認を取り、上の「切り替えと戻し方」の手順で移す。WORLD ruler. の中継の送り先の変更（別の作業）と同時に行う
 4. **マージ後の Mac・iPhone の組み立てと入れ替え**：PR 84 の判定の部品（`hub/src/apptargets.ts`）と試験を、Mac の Hub の上に移す（下の節）
@@ -307,7 +309,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 
 - Upbeater が D1・Durable Objects・KV・R2 を読み書きしない（Cloudflare の使用量で、切り替えの後の 1 日の D1 の読み書きが 0 行）
 - GitHub の Webhook・claude.ai の MCP（新旧のアドレス）・Runner・アプリ・端末の API が、Mac のローカルの Hub で動く
-- 上の「あらゆる局面」の試験と、今の試験（hub 310 件・runner・app）がすべて通る
+- 上の「あらゆる局面」の試験と、今の試験（hub・runner・app）がすべて通る
 - main へのマージで、公開・TestFlight・Mac への入れ替えが動き、Upbeater 自身の Mac 版が入れ替わる
 
 ## マージ後の Mac・iPhone の組み立てと入れ替え（2026-12-08・hub/src/apptargets.ts）

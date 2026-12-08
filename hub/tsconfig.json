@@ -12,5 +12,6 @@
     "isolatedModules": true,
     "allowJs": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["src/platform/node", "test/node"]
 }

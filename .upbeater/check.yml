@@ -14,7 +14,7 @@ jobs:
       - uses: checkout
       - run: npm ci --no-audit --no-fund
         working-directory: hub
-      - run: npx tsc --noEmit && npx vitest run
+      - run: npm run typecheck && npx vitest run && npm run test:node
         working-directory: hub
   app:
     name: アプリの解析と試験
