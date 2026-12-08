@@ -1,5 +1,5 @@
 import { env, SELF } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claim, finish, ORIGIN, runCronAt, webhook } from "./helpers";
 import { connectWithRepo, mockCall, tool } from "./mcp-helpers";
 
@@ -18,7 +18,8 @@ const setAuto = (enabled: boolean, method?: string) => admin("PUT", "/v1/admin/a
 
 async function setup(enable = true) {
   const c = await connectWithRepo(REPO);
-  if (enable) expect((await setAuto(true)).status).toBe(200);
+  // 既定は有効（2026-12-08）。enable が false の時は持ち主が無効にした状態を作る
+  expect((await setAuto(enable)).status).toBe(200);
   const { code } = (await (await admin("POST", "/v1/admin/runner-codes", { owner_id: OWNER })).json()) as { code: string };
   const r = await SELF.fetch(`${ORIGIN}/v1/runners/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: "r1", labels: ["linux"] }) });
   const runner = ((await r.json()) as { token: string }).token;
@@ -235,5 +236,121 @@ describe("検査通過後の自動マージ", () => {
     expect(await state(p.result.number)).toBeNull();
     expect(await tool(t, "merge_pr", { repo: REPO, number: p.result.number })).toMatchObject({ ok: true, result: { merged: true } });
     expect(await tool(t, "ship_change", { repo: REPO, branch: "feat/y", title: "y", files: [{ path: "y.md", content: "y\n" }], auto_merge: true, merge: true })).toMatchObject({ ok: false, code: "invalid_input" });
+  });
+});
+
+describe("既定で有効・PR の自動予約（検査は手元で行う間）", () => {
+  const OWNER_LOGIN = "allowed-user"; // 試験の ALLOWED_GITHUB_USERS（test/node/test-bindings.ts）
+  beforeEach(() => {
+    env.LOCAL_CHECKS = "1";
+  });
+  afterEach(() => {
+    env.LOCAL_CHECKS = "0";
+  });
+  const MIN = 60_000;
+  const open = (n: number, sha: string, o: { login?: string; draft?: boolean; fork?: boolean; action?: string } = {}) =>
+    webhook("pull_request", {
+      action: o.action ?? "opened",
+      number: n,
+      repository: { full_name: REPO },
+      sender: { login: o.login ?? OWNER_LOGIN },
+      pull_request: {
+        number: n,
+        title: "試し",
+        state: "open",
+        draft: !!o.draft,
+        user: { login: o.login ?? OWNER_LOGIN, id: 1 },
+        head: { sha, ref: "feat/x", repo: { full_name: o.fork ? "someone/widget" : REPO } },
+        base: { ref: "main", repo: { full_name: REPO } },
+      },
+    });
+  /** Upbeater の予約を通さずに（gh・GitHub の画面と同じく）PR を作る */
+  async function rawPr(t: string, branch = "feat/x") {
+    await tool(t, "create_branch", { repo: REPO, branch });
+    await tool(t, "commit_files", { repo: REPO, branch, message: "追加", files: [{ path: `${branch.replace("/", "-")}.md`, content: "x\n" }] });
+    const p = await tool(t, "open_pr", { repo: REPO, head: branch, title: "試し" });
+    return { n: p.result.number as number, sha: (await headOf(branch))! };
+  }
+
+  it("新しく登録したリポジトリは自動マージが有効から始まる", async () => {
+    const c = await connectWithRepo(REPO);
+    expect((await tool(c.access, "list_repos")).repos[0].auto_merge).toEqual({ enabled: true, method: "squash" });
+  });
+
+  it("持ち主が開いた PR を自動で予約し、静かな時間の後に人の操作なしでマージする", async () => {
+    const c = await connectWithRepo(REPO);
+    const { n, sha } = await rawPr(c.access);
+    expect(await state(n)).toBeNull();
+    await open(n, sha);
+    expect(await state(n)).toMatchObject({ status: "waiting", request_id: `auto:pr${n}`, head_sha: sha });
+    await runCronAt(Date.now() + 10 * MIN); // まだ静かな時間の内
+    expect(await state(n)).toMatchObject({ status: "waiting", code: "quiet" });
+    expect(await prMerged()).toBe(false);
+    await runCronAt(Date.now() + 31 * MIN);
+    expect((await state(n)).status).toBe("merged");
+    expect(await prMerged()).toBe(true);
+    expect((await ops()).at(-1)).toMatchObject({ stage: "merged", status: "ok" });
+  });
+
+  it("下書き・フォーク・知らない人の PR は予約しない。下書きは準備完了で予約する", async () => {
+    const c = await connectWithRepo(REPO);
+    const { n, sha } = await rawPr(c.access);
+    await open(n, sha, { draft: true });
+    await open(n, sha, { fork: true, action: "reopened" });
+    await open(n, sha, { login: "stranger", action: "synchronize" });
+    expect(await state(n)).toBeNull();
+    await open(n, sha, { action: "ready_for_review" });
+    expect((await state(n)).status).toBe("waiting");
+  });
+
+  it("持ち主が無効にしたリポジトリでは予約しない", async () => {
+    const c = await connectWithRepo(REPO);
+    expect((await setAuto(false)).status).toBe(200);
+    const { n, sha } = await rawPr(c.access);
+    await open(n, sha);
+    expect(await state(n)).toBeNull();
+  });
+
+  it("新しいコミットが積まれたら、静かな時間を数え直す", async () => {
+    const c = await connectWithRepo(REPO);
+    const { n, sha } = await rawPr(c.access);
+    await open(n, sha);
+    await tool(c.access, "commit_files", { repo: REPO, branch: "feat/x", message: "追い", files: [{ path: "more.md", content: "y\n" }] });
+    const sha2 = (await headOf("feat/x"))!;
+    const t1 = Date.now() + 25 * MIN;
+    const { onPullRequestEvent } = await import("../src/automerge");
+    const { createGitHubClient } = await import("../src/github");
+    const repoId = (await env.DB.prepare("SELECT id FROM repos").first<{ id: string }>())!.id;
+    await onPullRequestEvent(env, createGitHubClient(env), repoId, { action: "synchronize", pull_request: { number: n, head: { sha: sha2 } } }, t1);
+    await runCronAt(t1 + 20 * MIN); // 最初のコミットからは 45 分、新しいコミットからは 20 分
+    expect(await state(n)).toMatchObject({ status: "waiting", code: "quiet", head_sha: sha2 });
+    await runCronAt(t1 + 31 * MIN);
+    expect((await state(n)).status).toBe("merged");
+  });
+
+  it("GitHub 側の検査（必須でない物）が失敗していればマージしない", async () => {
+    const c = await connectWithRepo(REPO);
+    await mockCall("protect", { repo: REPO, unstable: true, failing: ["外部の検査"] });
+    const { n, sha } = await rawPr(c.access);
+    await open(n, sha);
+    await runCronAt(Date.now() + 31 * MIN);
+    expect(await state(n)).toMatchObject({ status: "waiting", code: "checks_failed" });
+    expect(await prMerged()).toBe(false);
+  });
+
+  it("自動マージどうしは全リポジトリ合わせて間隔をあける", async () => {
+    const c = await connectWithRepo(REPO);
+    const a = await rawPr(c.access, "feat/a");
+    const b = await rawPr(c.access, "feat/b");
+    await open(a.n, a.sha);
+    await open(b.n, b.sha);
+    const t0 = Date.now() + 31 * MIN;
+    await runCronAt(t0);
+    const states = [(await state(a.n)).status, (await state(b.n)).status].sort();
+    expect(states).toEqual(["merged", "waiting"]);
+    const waitingN = (await state(a.n)).status === "waiting" ? a.n : b.n;
+    expect((await state(waitingN)).code).toBe("pacing");
+    await runCronAt(t0 + 6 * MIN);
+    expect((await state(waitingN)).status).toBe("merged");
   });
 });
