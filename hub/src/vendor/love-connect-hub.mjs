@@ -1,4 +1,4 @@
-// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.5.14（5f140d3）の src/。
+// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.5.15（9342854）の src/。
 // love-connect-hub/src/lanes.ts
 var SPEC_VERSION = 2;
 var SPEC_VERSIONS = [1, 2];
