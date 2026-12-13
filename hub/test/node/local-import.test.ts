@@ -5,7 +5,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-// @ts-expect-error 型の無い .mjs の道具
 import { blobPath, IMPORT_TABLES, importAll, latestReleases } from "../../scripts/local-import.mjs";
 import { applyMigrationFiles, LocalD1Database } from "../../src/platform/node/d1";
 
@@ -47,7 +46,7 @@ describe("D1 から設定の表を移す", () => {
       owners: [row("owners", { id: "o1" })],
       repos: [row("repos", { id: "r1", owner_id: "o1", next_run_number: 42 })],
     };
-    const counts = importAll(db, (t: string, where?: string) => {
+    const counts: Record<string, number> = importAll(db, (t: string, where?: string) => {
       seen[t] = where;
       return data[t] ?? [];
     });

@@ -13,10 +13,13 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import worker, { RepoCoordinator } from "../../index";
+import { createAppJwt } from "../../github-app";
+import { queueHubNotice } from "../../hubout";
 import { runCron } from "../../scheduled";
 import { apnsSendHttp2 } from "./apns-http2";
 import { applyMigrationFiles, LocalD1Database } from "./d1";
 import { LocalDurableNamespace } from "./durable";
+import { backupIfDue, DISK_FLOOR_BYTES, freeBytes, pruneHistory, redeliverMissed, restoreIfCorrupt } from "./maintenance";
 import { LocalR2Bucket } from "./r2";
 import { wranglerVars } from "./wrangler-vars";
 
@@ -49,6 +52,8 @@ export interface ServerOptions {
   /** 秘密情報を読む（既定は環境変数 → キーチェーン） */
   readSecret?: (name: string) => string | undefined;
   cron?: boolean;
+  /** 起動時に、届かなかった Webhook の再配達を頼む（切り替えの後だけ） */
+  redeliver?: boolean;
 }
 
 /** キーチェーンから読む。無ければ undefined（値は返すだけで、ログに出さない） */
@@ -67,7 +72,7 @@ export function defaultDataDir(): string {
   return join(homedir(), "Library", "Application Support", "Upbeater", "hub");
 }
 
-/** 起動時の点検：SQLite が壊れていないか（壊れていれば起動しない。写しへの戻しはフェーズ 2） */
+/** 起動時の点検：SQLite が壊れていないか（openHub は先に写しへ戻すので、ここで壊れていれば起動しない） */
 export function checkDatabase(db: LocalD1Database): { ok: boolean; detail: string } {
   const rows = db.sqlite.prepare("PRAGMA quick_check").all() as { quick_check: string }[];
   const detail = rows.map((r) => r.quick_check).join("; ");
@@ -76,6 +81,9 @@ export function checkDatabase(db: LocalD1Database): { ok: boolean; detail: strin
 
 export function openHub(o: ServerOptions) {
   mkdirSync(o.dataDir, { recursive: true });
+  // 壊れていれば、壊れたファイルを脇に除けて最新の写しに戻す（戻せなければ投げて起動しない）
+  const restored = restoreIfCorrupt(join(o.dataDir, "upbeater.sqlite"), backupDir(o.dataDir));
+  if (restored) console.error(`データベースが壊れていたため、写しに戻しました（${restored}）`);
   const db = new LocalD1Database(join(o.dataDir, "upbeater.sqlite"));
   const check = checkDatabase(db);
   if (!check.ok) {
@@ -98,9 +106,10 @@ export function openHub(o: ServerOptions) {
     if (v !== undefined) env[n] = v;
   }
   const ns = new LocalDurableNamespace(db, "RepoCoordinator", RepoCoordinator as never, () => env);
-  Object.assign(env, { DB: db, BLOBS: new LocalR2Bucket(join(o.dataDir, "blobs")), REPO_COORDINATOR: ns, APNS_SEND: apnsSendHttp2 });
+  const blobs = new LocalR2Bucket(join(o.dataDir, "blobs"));
+  Object.assign(env, { DB: db, BLOBS: blobs, REPO_COORDINATOR: ns, APNS_SEND: apnsSendHttp2 });
   ns.start();
-  return { env, db, ns, applied };
+  return { env, db, ns, blobs, applied, restored };
 }
 
 /** 外から届いた要求の URL。Tunnel を通った要求は公開のホスト名（https）。手元から直接の要求だけ http */
@@ -163,8 +172,47 @@ export function nodeHandler(handle: (req: Request) => Promise<Response>, healthy
   };
 }
 
+export const backupDir = (dataDir: string) => join(dataDir, "backups");
+
+/** 新しいジョブの受け取り（Runner の「仕事はあるか」）。ディスクの空きが下限を割っている間は渡さない */
+const isClaim = (url: string | undefined) => /\/v1\/runners\/claim(\?|$)/.test(url ?? "");
+
+/** 1 日の区切りごと・5 分ごとの手入れ（写し・空きの確かめ・履歴の片付け）。空きが下限を割っていれば true */
+export async function maintain(hub: ReturnType<typeof openHub>, dataDir: string, now = Date.now(), free = freeBytes): Promise<boolean> {
+  try {
+    backupIfDue(hub.db, backupDir(dataDir), now);
+  } catch (e) {
+    console.error("写しを取れませんでした", e instanceof Error ? e.message : typeof e);
+  }
+  const low = free(dataDir) < DISK_FLOOR_BYTES;
+  if (low) {
+    console.error("ディスクの空きが下限（10 GB）を割っています。新しいジョブを受けません");
+    await queueHubNotice(
+      hub.env,
+      { id: `upb-disk-${new Date(now).toISOString().slice(0, 10)}`, summary: "Upbeater：Mac のディスクの空きが 10 GB を割りました", detail: "新しいジョブを受け取らずに止めています（今のジョブは続けます）。空きを作ると、次の 5 分の区切りで受け取りを再開します" },
+      now,
+    ).catch(() => false);
+  }
+  await pruneHistory(hub.db, hub.blobs, now).catch((e) => console.error("履歴を片付けられませんでした", e instanceof Error ? e.message : typeof e));
+  return low;
+}
+
+/** GitHub App として GitHub API を呼ぶ（起動時の再配達だけに使う） */
+function appApi(env: { GITHUB_APP_ID?: string; GITHUB_APP_PRIVATE_KEY?: string }) {
+  return async (path: string, method = "GET"): Promise<unknown> => {
+    const jwt = await createAppJwt(env.GITHUB_APP_ID ?? "", env.GITHUB_APP_PRIVATE_KEY ?? "", Date.now());
+    const r = await fetch(`https://api.github.com${path}`, {
+      method,
+      headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "upbeater-hub", "x-github-api-version": "2022-11-28" },
+    });
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    return r.status === 204 ? null : r.json().catch(() => null);
+  };
+}
+
 export function startServer(o: ServerOptions) {
   const hub = openHub(o);
+  let diskLow = false;
   const healthy = () => {
     try {
       return (hub.db.sqlite.prepare("SELECT 1 AS ok").get() as { ok: number } | undefined)?.ok === 1;
@@ -172,7 +220,11 @@ export function startServer(o: ServerOptions) {
       return false;
     }
   };
-  const server = createServer(nodeHandler((req) => worker.fetch(req, hub.env), healthy));
+  const handler = nodeHandler((req) => worker.fetch(req, hub.env), healthy);
+  const server = createServer((req, res) => {
+    if (diskLow && req.method === "POST" && isClaim(req.url)) return void res.writeHead(204).end();
+    handler(req, res);
+  });
   server.listen(o.port, o.host ?? "127.0.0.1");
 
   let cronTimer: ReturnType<typeof setTimeout> | undefined;
@@ -181,11 +233,24 @@ export function startServer(o: ServerOptions) {
     if (stopped || o.cron === false) return;
     const now = Date.now();
     cronTimer = setTimeout(async () => {
+      diskLow = await maintain(hub, o.dataDir);
       await runCron(hub.env).catch((e) => console.error("定期処理に失敗しました", e instanceof Error ? e.name : typeof e));
       nextCron();
     }, CRON_INTERVAL_MS - (now % CRON_INTERVAL_MS));
   };
   nextCron();
+  void maintain(hub, o.dataDir).then((low) => (diskLow = low));
+  if (hub.restored)
+    void queueHubNotice(hub.env, {
+      id: `upb-restore-${Date.now()}`,
+      summary: "Upbeater：Mac の Hub のデータベースが壊れていたため、写しに戻しました",
+      detail: `最新の写し（${hub.restored.split("/").pop()}）に戻して起動しました。写しの後の変更は失われています`,
+    }).catch(() => false);
+  // 止まっていた間に届かなかった Webhook を、起動時に 1 回だけ再配達してもらう（切り替えの後だけ。UPBEATER_HUB_REDELIVER=1）
+  if (o.redeliver && hub.env.GITHUB_APP_PRIVATE_KEY)
+    void redeliverMissed(hub.db, appApi(hub.env))
+      .then((n) => n && console.log(`届かなかった Webhook の再配達を ${n} 件頼みました`))
+      .catch((e) => console.error("再配達を頼めませんでした", e instanceof Error ? e.message : typeof e));
 
   const stop = async () => {
     stopped = true;
@@ -201,7 +266,7 @@ export function startServer(o: ServerOptions) {
 function main(): void {
   const assetsDir = process.env.UPBEATER_HUB_ASSETS ?? join(import.meta.dirname, "..");
   if (!existsSync(join(assetsDir, "migrations"))) throw new Error(`migrations が見つかりません：${assetsDir}`);
-  const s = startServer({ dataDir: process.env.UPBEATER_HUB_DATA ?? defaultDataDir(), assetsDir, port: Number(process.env.UPBEATER_HUB_PORT ?? 8790) });
+  const s = startServer({ dataDir: process.env.UPBEATER_HUB_DATA ?? defaultDataDir(), assetsDir, port: Number(process.env.UPBEATER_HUB_PORT ?? 8790), redeliver: process.env.UPBEATER_HUB_REDELIVER === "1" });
   s.server.once("listening", () =>
     console.log(`Upbeater の Hub を起動しました（127.0.0.1:${(s.server.address() as { port: number } | null)?.port ?? "?"}・migrations ${s.hub.applied.length} 件を当てました）`),
   );

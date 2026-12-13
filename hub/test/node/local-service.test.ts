@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, mkdtempSync, readlinkSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-// @ts-expect-error 型の無い .mjs の道具
 import { hubPlist, KEEP_VERSIONS, paths, revert, stage, tunnelPlist, waitHealthy } from "../../scripts/local-service.mjs";
 
 const dirs: string[] = [];
