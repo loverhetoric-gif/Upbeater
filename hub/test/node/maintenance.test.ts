@@ -173,6 +173,10 @@ describe("起動時の再配達", () => {
     expect(calls).toEqual(["GET /app/hook/deliveries?per_page=100", "POST /app/hook/deliveries/10/attempts", "POST /app/hook/deliveries/11/attempts"]);
     expect(waits).toEqual([REDELIVER_INTERVAL_MS]);
     expect(REDELIVER_INTERVAL_MS).toBeGreaterThanOrEqual(5000);
+    // 起動し直しが続いても、5 分の内は GitHub に問い合わせない
+    const before = calls.length;
+    expect(await redeliverMissed(db, async (p) => void calls.push(p), async () => undefined)).toBe(0);
+    expect(calls.length).toBe(before);
     db.close();
   });
 });

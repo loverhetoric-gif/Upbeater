@@ -17,6 +17,8 @@ export const RUN_RETENTION_MS = 90 * 86_400_000;
 export const LOG_RETENTION_MS = 30 * 86_400_000;
 export const REDELIVER_MAX = 100;
 export const REDELIVER_INTERVAL_MS = 5_000;
+/** 起動し直しが続いても GitHub に短い間隔で問い合わせない：前回の再配達の問い合わせからこの間は飛ばす（定期処理と同じ 5 分） */
+export const REDELIVER_MIN_GAP_MS = 5 * 60_000;
 
 const BACKUP_RE = /^upbeater-(\d{8})\.sqlite$/;
 
@@ -158,7 +160,11 @@ export async function redeliverMissed(
   db: LocalD1Database,
   gh: (path: string, method?: string) => Promise<unknown>,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now = Date.now(),
 ): Promise<number> {
+  const last = db.sqlite.prepare("SELECT v FROM hub_out_state WHERE k = 'redeliver_at'").get() as { v: number } | undefined;
+  if (last && now - last.v < REDELIVER_MIN_GAP_MS) return 0;
+  db.sqlite.prepare("INSERT OR REPLACE INTO hub_out_state (k, v) VALUES ('redeliver_at', ?)").run(now);
   const list = (await gh("/app/hook/deliveries?per_page=100")) as Delivery[];
   const has = db.sqlite.prepare("SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?");
   const picks = pickRedeliveries(Array.isArray(list) ? list : [], (guid) => has.get(guid) !== undefined);
