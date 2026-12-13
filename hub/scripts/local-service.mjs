@@ -8,12 +8,13 @@
  *   node hub/scripts/local-service.mjs tunnel
  *       cloudflared を launchd で常駐させる。トークンはキーチェーン（サービス upbeater-hub・名前 TUNNEL_TOKEN）から起動の時に読み、ファイルに書かない
  *   node hub/scripts/local-service.mjs status | rollback | uninstall
+ *   --redeliver on|off：起動時に届かなかった Webhook の再配達を頼むか（切り替えの後に on。設定は hub-app/settings.json に残り、自己更新でも引き継ぐ）
  *
  * 置き場所：~/Library/Application Support/Upbeater/hub-app/versions/<版>、current・previous はその版への別名（直前の版を 2 つまで残す）
  * データ（SQLite・blobs）は ~/Library/Application Support/Upbeater/hub で、版とは別（入れ替えで消さない）
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readlinkSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,7 @@ export function paths(home = homedir()) {
     app,
     versions: join(app, "versions"),
     current: join(app, "current"),
+    settings: join(app, "settings.json"),
     previous: join(app, "previous"),
     data: join(support, "hub"),
     logs: join(support, "hub-logs"),
@@ -71,11 +73,27 @@ ${envXml}
 `;
 }
 
-export function hubPlist(p, { node = process.execPath, port = 8790 } = {}) {
+/** 常駐の設定（切り替えの前後で変わる物だけ。秘密情報は置かない） */
+export function readSettings(p) {
+  try {
+    return JSON.parse(readFileSync(p.settings, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+export function hubPlist(p, { node = process.execPath, port = 8790, redeliver = false } = {}) {
   return plist({
     label: HUB_LABEL,
     program: [node, join(p.current, "bin", "hub-node.mjs")],
-    env: { UPBEATER_HUB_MAIN: "1", UPBEATER_HUB_PORT: String(port), UPBEATER_HUB_DATA: p.data, UPBEATER_HUB_ASSETS: p.current, NODE_NO_WARNINGS: "1" },
+    env: {
+      UPBEATER_HUB_MAIN: "1",
+      UPBEATER_HUB_PORT: String(port),
+      UPBEATER_HUB_DATA: p.data,
+      UPBEATER_HUB_ASSETS: p.current,
+      NODE_NO_WARNINGS: "1",
+      ...(redeliver ? { UPBEATER_HUB_REDELIVER: "1" } : {}),
+    },
     log: join(p.logs, "hub.log"),
   });
 }
@@ -149,13 +167,17 @@ export async function waitHealthy(port, timeoutMs = HEALTH_TIMEOUT_MS, fetchImpl
   return false;
 }
 
-async function install(p, dist, port) {
+async function install(p, dist, port, redeliver) {
   mkdirSync(p.logs, { recursive: true });
   mkdirSync(p.agents, { recursive: true });
   mkdirSync(p.data, { recursive: true });
   const { dir, before } = stage(p, dist);
   const file = join(p.agents, `${HUB_LABEL}.plist`);
-  writeFileSync(file, hubPlist(p, { port }));
+  const settings = readSettings(p);
+  if (redeliver !== undefined) settings.redeliver = redeliver;
+  mkdirSync(p.app, { recursive: true });
+  writeFileSync(p.settings, JSON.stringify(settings));
+  writeFileSync(file, hubPlist(p, { port, redeliver: settings.redeliver === true }));
   restart(HUB_LABEL, file);
   if (await waitHealthy(port)) {
     console.log(`Hub を入れ替えました（版 ${basename(dir)}）`);
@@ -175,14 +197,16 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   let dist = join(HUB, "dist", "node");
   let port = 8790;
+  let redeliver;
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === "--dist") dist = resolve(rest[++i]);
     else if (rest[i] === "--port") port = Number(rest[++i]);
+    else if (rest[i] === "--redeliver") redeliver = rest[++i] === "on";
   }
   const p = paths();
   switch (cmd) {
     case "install":
-      process.exitCode = await install(p, dist, port);
+      process.exitCode = await install(p, dist, port, redeliver);
       return;
     case "rollback": {
       if (!revert(p)) {

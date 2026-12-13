@@ -60,6 +60,9 @@ describe("Hub の版の入れ替えと戻し", () => {
     expect(hub).toContain("UPBEATER_HUB_MAIN");
     expect(hub).toContain("Application Support/Upbeater/hub-app/current/bin/hub-node.mjs");
     expect(hub).not.toMatch(/SECRET|TOKEN|PRIVATE_KEY/);
+    // 再配達は切り替えの後（--redeliver on）だけ
+    expect(hub).not.toContain("UPBEATER_HUB_REDELIVER");
+    expect(hubPlist(p, { redeliver: true })).toContain("<key>UPBEATER_HUB_REDELIVER</key><string>1</string>");
     const tunnel = tunnelPlist(p);
     expect(tunnel).toContain("find-generic-password -s upbeater-hub -a TUNNEL_TOKEN -w");
     expect(tunnel).toContain("tunnel --no-autoupdate run");

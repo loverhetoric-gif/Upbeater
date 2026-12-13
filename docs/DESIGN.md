@@ -290,7 +290,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 ### 切り替えと戻し方
 
 1. 切り替えの前は、Worker と Mac の Hub の両方を動かし、Mac の Hub は別のホスト名で試す（本物の Webhook はまだ Worker）
-2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ ローカルの Hub を止めて設定の表を移す（`node hub/scripts/local-import.mjs`）→ ローカルの Hub を `UPBEATER_HUB_REDELIVER=1` で起動 → `upbeater.loverhetoric.com` を Tunnel へ付け替え → Runner の `hub_url` を直して起動し直す → 中継の送り先を変える → 試しの実行で確かめる（Runner の受け取りが Mac の Hub の記録に出ること）
+2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ ローカルの Hub を止めて設定の表を移す（`node hub/scripts/local-import.mjs`）→ ローカルの Hub を `node hub/scripts/local-service.mjs install --redeliver on` で起動し直す（以後の自己更新でも引き継ぐ） → `upbeater.loverhetoric.com` を Tunnel へ付け替え → Runner の `hub_url` を直して起動し直す → 中継の送り先を変える → 試しの実行で確かめる（Runner の受け取りが Mac の Hub の記録に出ること）
 3. 戻し方：ルートを Worker に戻す。Worker と D1 は消さずに残しておく（切り替えの後に Mac で変わった設定は、戻すと Worker 側に無い。戻す時は移し直す）
 4. 安定して動いた後に、Worker・D1・R2・Durable Object を消す（取り返しがつかないため、`destructive` の承認を取る）
 
