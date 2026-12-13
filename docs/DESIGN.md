@@ -72,6 +72,7 @@ jobs:
 ### プロジェクトごとの列と同時実行（Runner の枠）
 
 - Runner は同時に複数のジョブを動かす（枠）。枠の数は設定 `max_jobs`（`config.json`・`register --max-jobs`・環境変数 `UPBEATER_RUNNER_MAX_JOBS`）。0・省略は自動：**物理メモリ 12 GB ごとに 1 枠、CPU のコア数の 1/4 まで、最大 4、最少 1**（同じ Mac で Claude のセッション・シミュレーターも動くため控えめにする）。重いジョブ（`heavy`）は同時に `max_heavy_jobs`（既定 1）件まで
+- 重いジョブを 2 件以上並べる Mac（2026-12-13 利用者の決定：yu-kinoMac は `max_heavy_jobs: 2`）：作業場所・`TMPDIR`・DerivedData（各定義が作業場所の中を指す）はジョブごとに分かれ、署名はキーチェーンを触らない自動署名のため取り合わない。同じ定義の公開・TestFlight は Hub の「プロジェクトごとの列」と `concurrency` で 1 本に絞る。組み込みアクション `install-ios` は、同じ実機へ同時に入れないよう実機ごとの排他の鍵（Runner 専用のディレクトリの `.device-<UDID>.lock`）を取ってから入れる
 - 重いジョブ：ジョブの `heavy: true|false` で指定。省くと、TestFlight の定義・組み込みアクション `install-ios`・`run` に `xcodebuild`・`fastlane`・`gradle`・`gradlew`・`flutter build` を含むジョブを重いとみなす。判定は作成時にジョブの spec（JSON）へ入れる（列は足さない）
 - Runner は重い枠が埋まっている間、受け取りに `heavy_ok: false` を付け、Hub は重いジョブを渡さない（付けない古い Runner には今までどおり渡す）。Hub は受け取りの応答に `job.heavy` を入れる。入っていない（古い Hub）ジョブは、Runner がそのジョブだけを動かす（重いジョブを並べないため）
 - 枠・列の順番待ちは Runner 不在ではない：受け取れる Runner が動いていてほかのジョブを実行中なら、30 分を超えても「Runner 不在」のお知らせを出さない。列で待っているジョブにはクラウド Runner を起動しない

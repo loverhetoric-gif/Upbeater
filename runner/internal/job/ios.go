@@ -130,7 +130,16 @@ func (r *runner) installIOS(ctx context.Context, with map[string]string) (int, e
 	for _, d := range targets {
 		r.line(fmt.Sprintf("%s（%s）に %s を入れます", d.Name, transportName(d.Transport), filepath.Base(app)))
 		ictx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		// 重いジョブを 2 件並べた時に、同じ実機へ同時に入れない（実機ごとに 1 件ずつ）
+		unlock, lerr := lockDevice(ictx, filepath.Dir(r.ws.Root), d.ID)
+		if lerr != nil {
+			cancel()
+			failed++
+			r.line(fmt.Sprintf("✕ %s に入れられません：ほかのジョブの入れ込みが終わりません（%v）", d.Name, lerr))
+			continue
+		}
 		out, err := devicectl(ictx, "device", "install", "app", "--device", d.ID, app)
+		unlock()
 		cancel()
 		if err != nil {
 			failed++

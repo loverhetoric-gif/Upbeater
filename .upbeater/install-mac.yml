@@ -14,7 +14,8 @@ jobs:
     runs-on: macos
     timeout: 40
     rerun: false
-    # 組み立て（xcodebuild）はスクリプトの中にあり、手順の本文から重さを推定できないため明示する（同じ Mac で TestFlight と同時に組み立てない）
+    # 組み立て（xcodebuild）はスクリプトの中にあり、手順の本文から重さを推定できないため明示する。
+    # 重いジョブの枠が 2 の Mac では TestFlight と並んで組み立てることがある（DerivedData はそれぞれ作業場所の中・署名は自動署名で、取り合う物が無い）
     heavy: true
     concurrency:
       group: upbeater-app-mac

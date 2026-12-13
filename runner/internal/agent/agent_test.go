@@ -118,11 +118,17 @@ func TestWorkBaseAvoidsSpaces(t *testing.T) {
 // runSlots は枠 3・重い枠 1 の Runner でジョブを全部動かし、模擬 Hub とログを返す。heavy が nil のジョブは重さを送らない古い Hub の形
 func runSlots(t *testing.T, heavy func(id string) *bool, ids []string) (*fakehub.Hub, string) {
 	t.Helper()
+	return runSlotsWith(t, 1, heavy, ids)
+}
+
+// runSlotsWith は重い枠の数を指定して runSlots と同じことをする
+func runSlotsWith(t *testing.T, maxHeavy int, heavy func(id string) *bool, ids []string) (*fakehub.Hub, string) {
+	t.Helper()
 	h := fakehub.New()
 	t.Cleanup(h.Close)
 	t.Setenv("UPBEATER_RUNNER_MAX_JOBS", "")
 	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_JOBS", "")
-	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"linux"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 3, MaxHeavyJobs: 1}
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"linux"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 3, MaxHeavyJobs: maxHeavy}
 	remote, sha := gitRepo(t)
 	for _, id := range ids {
 		j := &hub.Job{}
@@ -176,6 +182,18 @@ func TestSlotsRunJobsInParallelWithOneHeavy(t *testing.T) {
 		t.Fatalf("重いジョブは同時に 1 件までのはず：%d", maxHeavy)
 	}
 	if !strings.Contains(logs, "同時に 3 件まで実行します（重いジョブは 1 件まで）") {
+		t.Fatalf("枠の数をログに出していない：%s", logs)
+	}
+}
+
+// 重い枠 2（max_heavy_jobs: 2）：重いジョブ 2 件が同時に動いて両方成功し、3 件目は並べない
+func TestSlotsTwoHeavyJobsInParallel(t *testing.T) {
+	h, logs := runSlotsWith(t, 2, func(id string) *bool { v := strings.HasPrefix(id, "heavy"); return &v }, []string{"heavy-1", "heavy-2", "heavy-3", "light-1"})
+	_, _, maxHeavy := h.Stats()
+	if maxHeavy != 2 {
+		t.Fatalf("重いジョブは同時に 2 件動くはず：%d\n%s", maxHeavy, logs)
+	}
+	if !strings.Contains(logs, "同時に 3 件まで実行します（重いジョブは 2 件まで）") {
 		t.Fatalf("枠の数をログに出していない：%s", logs)
 	}
 }
