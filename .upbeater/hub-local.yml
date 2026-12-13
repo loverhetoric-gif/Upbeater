@@ -1,0 +1,48 @@
+# Mac のローカルの Hub（docs/DESIGN.md「Hub を Mac のローカルで動かす」「Hub の更新」）を、この Mac の上で組み立てて入れ替える。
+# main の hub/ が変わった時と、手動の実行で動く。型と試験（Node.js の上）を通してから入れ替え、
+# 30 秒以内に /healthz が答えなければ直前の版に戻して失敗で終わる（hub/scripts/local-service.mjs）。
+# Upbeater に登録した秘密情報のうち Hub が使う物を、macOS のキーチェーン（サービス upbeater-hub）へ入れる（値はログに出さない）。
+name: hub-local
+on:
+  manual: {}
+  push:
+    branches: [main]
+    paths:
+      - hub/**
+      - .upbeater/hub-local.yml
+jobs:
+  install:
+    name: Mac の Hub を入れ替え
+    runs-on: macos
+    timeout: 20
+    concurrency:
+      group: hub-local
+      cancel-in-progress: false
+    secrets:
+      - GOOGLE_CLIENT_ID
+      - GOOGLE_CLIENT_SECRET
+      - HUB_KEY_LOVERHETORIC
+    env:
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      HUB_KEY_LOVERHETORIC: ${{ secrets.HUB_KEY_LOVERHETORIC }}
+    steps:
+      - uses: checkout
+      - run: npm ci --no-audit --no-fund
+        working-directory: hub
+      - name: 試験
+        run: npm run typecheck && npm run test:node
+        working-directory: hub
+      - name: 組み立て
+        run: npm run build:node
+        working-directory: hub
+      - name: 秘密情報をキーチェーンへ
+        run: |
+          set -eu
+          for n in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET HUB_KEY_LOVERHETORIC; do
+            v=$(printenv "$n" || true)
+            if [ -n "$v" ]; then /usr/bin/security add-generic-password -U -s upbeater-hub -a "$n" -w "$v" && echo "$n を入れました"; else echo "$n は未登録のため入れません"; fi
+          done
+      - name: 入れ替え
+        run: node scripts/local-service.mjs install
+        working-directory: hub

@@ -72,6 +72,7 @@ jobs:
 ### プロジェクトごとの列と同時実行（Runner の枠）
 
 - Runner は同時に複数のジョブを動かす（枠）。枠の数は設定 `max_jobs`（`config.json`・`register --max-jobs`・環境変数 `UPBEATER_RUNNER_MAX_JOBS`）。0・省略は自動：**物理メモリ 12 GB ごとに 1 枠、CPU のコア数の 1/4 まで、最大 4、最少 1**（同じ Mac で Claude のセッション・シミュレーターも動くため控えめにする）。重いジョブ（`heavy`）は同時に `max_heavy_jobs`（既定 1）件まで
+- 重いジョブを 2 件以上並べる Mac（2026-12-13 利用者の決定：yu-kinoMac は `max_heavy_jobs: 2`）：作業場所・`TMPDIR`・DerivedData（各定義が作業場所の中を指す）はジョブごとに分かれ、署名はキーチェーンを触らない自動署名のため取り合わない。同じ定義の公開・TestFlight は Hub の「プロジェクトごとの列」と `concurrency` で 1 本に絞る。組み込みアクション `install-ios` は、同じ実機へ同時に入れないよう実機ごとの排他の鍵（Runner 専用のディレクトリの `.device-<UDID>.lock`）を取ってから入れる
 - 重いジョブ：ジョブの `heavy: true|false` で指定。省くと、TestFlight の定義・組み込みアクション `install-ios`・`run` に `xcodebuild`・`fastlane`・`gradle`・`gradlew`・`flutter build` を含むジョブを重いとみなす。判定は作成時にジョブの spec（JSON）へ入れる（列は足さない）
 - Runner は重い枠が埋まっている間、受け取りに `heavy_ok: false` を付け、Hub は重いジョブを渡さない（付けない古い Runner には今までどおり渡す）。Hub は受け取りの応答に `job.heavy` を入れる。入っていない（古い Hub）ジョブは、Runner がそのジョブだけを動かす（重いジョブを並べないため）
 - 枠・列の順番待ちは Runner 不在ではない：受け取れる Runner が動いていてほかのジョブを実行中なら、30 分を超えても「Runner 不在」のお知らせを出さない。列で待っているジョブにはクラウド Runner を起動しない
@@ -270,11 +271,13 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 
 ### 外からの入口と、届かなかった Webhook
 
-- `upbeater.loverhetoric.com`：Worker のルートを外し、Tunnel の公開ホスト名に付け替える。GitHub App の Webhook の送り先・Runner・アプリ・端末の Hub のアドレスは変わらない
+- `upbeater.loverhetoric.com`：Worker のルートを外し、Tunnel の公開ホスト名に付け替える。GitHub App の Webhook の送り先・アプリ・端末の Hub のアドレスは変わらない
+- **Runner の Hub のアドレス**（2026-12-13 に確かめた）：Mac の Runner の設定（`config.json` の `hub_url`）は Worker の `workers.dev` のアドレスを直接指している。`workers.dev` は Tunnel に付け替えられないため、切り替えでは Runner の `hub_url` を `https://upbeater.loverhetoric.com` に直して Runner を起動し直す（直さないと、Runner の「仕事はあるか」が Worker と D1 に向いたままになる）。手元の `~/.upbeater/hub-secrets.json` の `hub_url` も同じく直す
 - `mcp.loverhetoric.com/upbeater`：WORLD ruler. の中継（Worker）が Service binding で渡している。Service binding は Worker どうしでしか使えないため、中継の送り先を Tunnel のホスト名への `fetch` に変える。同じゾーンの、Cloudflare を通るホスト名への `fetch` はオリジンへのサブリクエストとして届く（Cloudflare の公式資料で確認）。**WORLD-rulers. の変更が要るため、別の作業として切り出す**
   - **元のホスト名の引き継ぎ**：Hub は新アドレスの要求を「ホスト名が `mcp.loverhetoric.com`」だけで見分けている（`hub/src/mount.ts` の `isMounted`）。Service binding は元の URL のまま渡すが、Tunnel のホスト名へ `fetch` し直すと Host が Tunnel のホスト名に変わり、新アドレスの要求が旧アドレスとして扱われる。切り替えの前に次のどちらかで引き継ぐ（フェーズ 2 で確かめて決める）
     - 中継が URL は `mcp.loverhetoric.com` のまま、行き先だけを Tunnel のホスト名にする（`fetch` の `cf.resolveOverride`。同じゾーンで使えるかを確かめる）
     - 中継が元のホスト名を見出しに入れ、Hub は中継からの物と確かめられた時だけ信じる（LOVE connect HUB の署名と同じ会社の署名キーで見出しに署名する。署名の無い・合わない見出しは無視する）
+    - **決定（2026-12-13）：1 つ目（`resolveOverride`）を使う**。Cloudflare の資料（Workers の Request の `cf.resolveOverride`）では「URL のホストと上書き先のホストが同じゾーンの時だけ効き、Host 見出しは URL のまま」。`mcp.loverhetoric.com` と Tunnel の試しのホスト名はどちらも `loverhetoric.com` のゾーンなので条件を満たし、Hub のコードは変えなくてよい。合わない時は黙って無視されるため、Tunnel を作った後に本物の要求で Host が `mcp.loverhetoric.com` のまま Mac の Hub に届くことを確かめる（Tunnel の入口の決まりは、ホスト名を問わず `http://127.0.0.1:8790` へ渡す 1 行にする）。届かなければ 2 つ目に切り替える
 - 失敗の知らせ（`hub_outbox`）は Mac から中継の公開アドレスへ普通に送る（Service binding は要らない）
 - Mac が止まっていた間の Webhook：GitHub App の「失敗した配達」を、Hub の起動時に 1 回だけ一覧で取り、まだ受けていない配信 ID だけを再配達してもらう（間隔 5 秒以上・回数に上限。定期的な問い合わせはしない）。GitHub が配達を残すのは約 3 日のため、**3 日を超えて止まっていた時の取りこぼしは戻らない**。その時は MCP `after_merge`・`register_repo` で取り直す
 
@@ -287,7 +290,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 ### 切り替えと戻し方
 
 1. 切り替えの前は、Worker と Mac の Hub の両方を動かし、Mac の Hub は別のホスト名で試す（本物の Webhook はまだ Worker）
-2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ 設定の表を移す → `upbeater.loverhetoric.com` を Tunnel へ付け替え → 中継の送り先を変える → 試しの実行で確かめる
+2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ ローカルの Hub を止めて設定の表を移す（`node hub/scripts/local-import.mjs`）→ ローカルの Hub を `node hub/scripts/local-service.mjs install --redeliver on` で起動し直す（以後の自己更新でも引き継ぐ） → `upbeater.loverhetoric.com` を Tunnel へ付け替え → Runner の `hub_url` を直して起動し直す → 中継の送り先を変える → 試しの実行で確かめる（Runner の受け取りが Mac の Hub の記録に出ること）
 3. 戻し方：ルートを Worker に戻す。Worker と D1 は消さずに残しておく（切り替えの後に Mac で変わった設定は、戻すと Worker 側に無い。戻す時は移し直す）
 4. 安定して動いた後に、Worker・D1・R2・Durable Object を消す（取り返しがつかないため、`destructive` の承認を取る）
 
@@ -296,6 +299,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 - main の `hub/` が変わったら、Runner が新しいバージョンを組み立て、検査（型・試験）を通してから入れ替える
 - 直前のバージョンを残す（2 つ）。入れ替えた後、新しいバージョンが決めた時間の内に `/healthz` に答え、SQLite を開けなければ、自動で直前のバージョンに戻して起動し、知らせる
 - 表の作り替え（migrations）は、入れ替えの前に SQLite の写しを取ってから当てる。失敗したら写しに戻す
+- 2026-12-13 実装：`.upbeater/hub-local.yml`（main の `hub/` が変わった時と手動。型と Node.js の上の試験 → `npm run build:node` → Upbeater に登録した `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC` をキーチェーンへ → `local-service.mjs install`）。並行稼働の間は `deploy-hub`（Worker）と両方が動き、切り替えの後に `deploy-hub` を止める
 
 ### あらゆる局面（`docs/RESILIENCE.md`・`docs/RESILIENCE-JOBS.md` の Hub の項目への対応）
 
@@ -310,7 +314,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 | Hub の停止中の端末 | 端末は今のバージョンで動き続ける（大原則 5）。復帰後に照合して追いつく | 今の試験のまま |
 | 秘密情報 | キーチェーンから読み、ログで伏せる（今と同じ）。SQLite には暗号化した値だけ | 今の試験のまま |
 
-### 新しく決める数値（P20。案と理由。承認を取ってから実装する）
+### 新しく決める数値（P20。2026-12-13 に利用者が承認）
 
 | 数値 | 案 | 理由 |
 | --- | --- | --- |
@@ -327,6 +331,9 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
    - 2026-12-08 実装：`hub/src/platform/node/`（`d1.ts`：node:sqlite の上の D1 と同じ形。node:sqlite が番号付きの値 `?1` を受け付けないため、番号なしの `?` に並べ直して渡す／`r2.ts`：ファイル。中身は流しながら書き、同時に SHA-256 を数える（500 MB でもメモリーに載せない）／`durable.ts`：永続領域とアラームを SQLite の表 `local_do_storage`・`local_do_alarms` に置く。失敗したアラームは Workers と同じく 2 秒から倍々で最大 6 回やり直す／`apns-http2.ts`／`server.ts`：入口。`/healthz`、起動時の `PRAGMA quick_check` と migrations、5 分の区切りの定期処理、SIGTERM で止める。応答は受け手の速さに合わせて流す）。組み立ては `npm run build:node`（`dist/node/bin/hub-node.mjs`）
    - 試験：`npm run test:node`（`vitest.node.config.ts`。今の試験のファイルをそのまま使い、`cloudflare:test`・`cloudflare:workers` だけを差し替える）。D1 の行数を数える 3 ファイル（read-rows・write-rows・cron-read-rows）は D1 の料金の確かめのため Node.js では動かさない。部品そのものの試験は `test/node/platform.test.ts`（batch の巻き戻し・SHA-256 の不一致・置き場所の外のキー・落ちた後のアラーム・壊れたデータベースで起動しない など）
 2. **Mac での並行稼働と自己更新**：`launchd` の常駐、Tunnel（試しのホスト名）、キーチェーン、Hub の自己更新と戻し、写し。データの移し方の予行
+   - 2026-12-13 実装：`hub/scripts/local-service.mjs`（`install`：組み立てた Hub を `~/Library/Application Support/Upbeater/hub-app/versions/<版>` に置き、`current`・`previous` の別名を一度に付け替え、launchd（`com.upbeater.hub`・KeepAlive）で起動。30 秒以内に `/healthz` が答えなければ直前の版に戻して起動し直す。版は 2 つまで残す／`tunnel`：cloudflared を launchd（`com.upbeater.tunnel`）で常駐。トークンは起動のたびにキーチェーン（サービス `upbeater-hub`・名前 `TUNNEL_TOKEN`）から読み、ファイルに書かない／`status`・`rollback`・`uninstall`）。`hub/src/platform/node/maintenance.ts`（写し 1 日 1 回・7 世代、起動時に壊れていれば壊れたファイルを脇に除けて点検に通る最新の写しに戻し知らせる、空き 10 GB を割ったら `/v1/runners/claim` に 204 を返して新しいジョブを渡さず知らせる、実行の記録 90 日・ログ 30 日を過ぎた終わった物を消す、起動時の再配達は `UPBEATER_HUB_REDELIVER=1` の時だけ＝切り替えの後だけ）。知らせは `event.upbeater.notice` の封筒（`hubout.ts` の `queueHubNotice`）。`hub/scripts/local-import.mjs`（移す表だけを表ごとに 1 回読み、1 つのトランザクションで入れ、参照の食い違いがあれば巻き戻す。入れる前の写しを取る。`--dry-run` は写しのデータベースに入れて数だけを出す。配布物は ready の最新だけを移し SHA-256 を照合）
+   - 2026-12-13 の Mac での確かめ：launchd で常駐して `/healthz` が答える。起動しない版を入れると 30 秒で直前の版に戻った。データの移し方の予行（`--dry-run`）で 20 表を読み、本物の置き場所は変えなかった。並行稼働の間のローカルの Hub はデータを空のまま動かす（設定を移すと、定期処理が Worker と二重に動くため）
+   - 残り：Tunnel（試しのホスト名）は cloudflared のログイン（利用者の本人確認）と Tunnel のトークンが要る。キーチェーンへは、手元にある 4 つ（`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`MANIFEST_SIGNING_KEYS`）のほかを HeavyWorker で受け渡す
 3. **切り替え**：承認を取り、上の「切り替えと戻し方」の手順で移す。WORLD ruler. の中継の送り先の変更（別の作業）と同時に行う
 4. **マージ後の Mac・iPhone の組み立てと入れ替え**：PR 84 の判定の部品（`hub/src/apptargets.ts`）と試験を、Mac の Hub の上に移す（下の節）
 5. **片付け**：安定した後に Worker・D1・R2・Durable Object を消す（`destructive` の承認）

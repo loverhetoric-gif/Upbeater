@@ -137,7 +137,23 @@ const KIND_NAME = { mac: "Mac", iphone: "iPhone" } as const;
  */
 export async function queueMissingNotice(env: Env, a: { repo: string; repoId: string; kind: "mac" | "iphone"; sha: string }, now = Date.now()): Promise<boolean> {
   const name = KIND_NAME[a.kind];
-  const id = `upb-miss-${a.kind}-${a.sha.slice(0, 16)}-${a.repoId}`.slice(0, 64);
+  return queueHubNotice(
+    env,
+    {
+      id: `upb-miss-${a.kind}-${a.sha.slice(0, 16)}-${a.repoId}`,
+      summary: `${a.repo}：main へのマージ後に ${name} へ入れる定義がありません`,
+      detail: `コミット ${a.sha.slice(0, 7)} のマージの後、${name} の組み立てと入れ替えをしていません。.upbeater/ に ${name} を組み立てて入れるジョブ（${a.kind === "mac" ? "Mac のアプリを組み立てて /Applications の中を置き換える手順" : "TestFlight の定義か、組み込みアクション install-ios"}）を足してください`,
+    },
+    now,
+  );
+}
+
+/**
+ * Upbeater からのお知らせ（event.upbeater.notice・level error）を hub_outbox に入れる。
+ * 同じ ID は二度入れない。署名鍵が無い間は何もしない（false）
+ */
+export async function queueHubNotice(env: Env, n: { id: string; summary: string; detail: string }, now = Date.now()): Promise<boolean> {
+  const id = n.id.slice(0, 64);
   const env1: Record<string, unknown> = {
     v: 1,
     l: "event",
@@ -147,14 +163,7 @@ export async function queueMissingNotice(env: Env, a: { repo: string; repoId: st
     by: HUB_ID,
     at: now,
     c: 1,
-    b: {
-      level: "error",
-      summary: oneLine(`${a.repo}：main へのマージ後に ${name} へ入れる定義がありません`, 140),
-      detail: oneLine(
-        `コミット ${a.sha.slice(0, 7)} のマージの後、${name} の組み立てと入れ替えをしていません。.upbeater/ に ${name} を組み立てて入れるジョブ（${a.kind === "mac" ? "Mac のアプリを組み立てて /Applications の中を置き換える手順" : "TestFlight の定義か、組み込みアクション install-ios"}）を足してください`,
-        400,
-      ),
-    },
+    b: { level: "error", summary: oneLine(n.summary, 140), detail: oneLine(n.detail, 400) },
   };
   const sig = await signEnvelope(env.HUB_KEY_LOVERHETORIC, env1);
   if (!sig) return false;
