@@ -299,6 +299,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 - main の `hub/` が変わったら、Runner が新しいバージョンを組み立て、検査（型・試験）を通してから入れ替える
 - 直前のバージョンを残す（2 つ）。入れ替えた後、新しいバージョンが決めた時間の内に `/healthz` に答え、SQLite を開けなければ、自動で直前のバージョンに戻して起動し、知らせる
 - 表の作り替え（migrations）は、入れ替えの前に SQLite の写しを取ってから当てる。失敗したら写しに戻す
+- 2026-12-13 実装：`.upbeater/hub-local.yml`（main の `hub/` が変わった時と手動。型と Node.js の上の試験 → `npm run build:node` → Upbeater に登録した `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC` をキーチェーンへ → `local-service.mjs install`）。並行稼働の間は `deploy-hub`（Worker）と両方が動き、切り替えの後に `deploy-hub` を止める
 
 ### あらゆる局面（`docs/RESILIENCE.md`・`docs/RESILIENCE-JOBS.md` の Hub の項目への対応）
 
