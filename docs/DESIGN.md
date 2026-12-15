@@ -333,9 +333,12 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 2. **Mac での並行稼働と自己更新**：`launchd` の常駐、Tunnel（試しのホスト名）、キーチェーン、Hub の自己更新と戻し、写し。データの移し方の予行
    - 2026-12-13 実装：`hub/scripts/local-service.mjs`（`install`：組み立てた Hub を `~/Library/Application Support/Upbeater/hub-app/versions/<版>` に置き、`current`・`previous` の別名を一度に付け替え、launchd（`com.upbeater.hub`・KeepAlive）で起動。30 秒以内に `/healthz` が答えなければ直前の版に戻して起動し直す。版は 2 つまで残す／`tunnel`：cloudflared を launchd（`com.upbeater.tunnel`）で常駐。トークンは起動のたびにキーチェーン（サービス `upbeater-hub`・名前 `TUNNEL_TOKEN`）から読み、ファイルに書かない／`status`・`rollback`・`uninstall`）。`hub/src/platform/node/maintenance.ts`（写し 1 日 1 回・7 世代、起動時に壊れていれば壊れたファイルを脇に除けて点検に通る最新の写しに戻し知らせる、空き 10 GB を割ったら `/v1/runners/claim` に 204 を返して新しいジョブを渡さず知らせる、実行の記録 90 日・ログ 30 日を過ぎた終わった物を消す、起動時の再配達は `UPBEATER_HUB_REDELIVER=1` の時だけ＝切り替えの後だけ）。知らせは `event.upbeater.notice` の封筒（`hubout.ts` の `queueHubNotice`）。`hub/scripts/local-import.mjs`（移す表だけを表ごとに 1 回読み、1 つのトランザクションで入れ、参照の食い違いがあれば巻き戻す。入れる前の写しを取る。`--dry-run` は写しのデータベースに入れて数だけを出す。配布物は ready の最新だけを移し SHA-256 を照合）
    - 2026-12-13 の Mac での確かめ：launchd で常駐して `/healthz` が答える。起動しない版を入れると 30 秒で直前の版に戻った。データの移し方の予行（`--dry-run`）で 20 表を読み、本物の置き場所は変えなかった。並行稼働の間のローカルの Hub はデータを空のまま動かす（設定を移すと、定期処理が Worker と二重に動くため）
-   - 残り：Tunnel（試しのホスト名）は cloudflared のログイン（利用者の本人確認）と Tunnel のトークンが要る。キーチェーンへは、手元にある 4 つ（`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`MANIFEST_SIGNING_KEYS`）のほかを HeavyWorker で受け渡す
+   - 2026-12-15 の Mac での確かめ：Tunnel `upbeater-hub` を作り、試しのホスト名 `upbeater-local.loverhetoric.com` で `/healthz` が Tunnel 越しに答える（`com.upbeater.tunnel` で常駐。トークンはキーチェーン）。キーチェーンには 14 の名前のうち 8 つ（`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`MANIFEST_SIGNING_KEYS`・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC`・`TUNNEL_TOKEN`）がある
+   - 切り替えの前の確かめ：`node hub/scripts/local-service.mjs check --public https://upbeater-local.loverhetoric.com`。キーチェーンの名前（値は読まない）・手元と Tunnel 越しの `/healthz`・2 つの常駐を並べる。切り替えに欠かせない名前（`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`GITHUB_APP_PRIVATE_KEY`・`GITHUB_APP_CLIENT_SECRET`・`TUNNEL_TOKEN`）が欠ければ失敗で終わる。ほか（GCP・APNs など）は、無い間その機能だけが止まるため注意として出す
+   - 残り：`GITHUB_APP_PRIVATE_KEY`・`GITHUB_APP_CLIENT_SECRET`・`GCP_SERVICE_ACCOUNT_KEY`・`APNS_KEY_P8`・`APNS_KEY_ID`・`APNS_TEAM_ID` を HeavyWorker で受け渡してキーチェーンに入れる（Worker の秘密情報は読み出せないため、元の値から入れ直す）。`check` が通ったらフェーズ 3 へ進む
 3. **切り替え**：承認を取り、上の「切り替えと戻し方」の手順で移す。WORLD ruler. の中継の送り先の変更（別の作業）と同時に行う
 4. **マージ後の Mac・iPhone の組み立てと入れ替え**：PR 84 の判定の部品（`hub/src/apptargets.ts`）と試験を、Mac の Hub の上に移す（下の節）
+   - 2026-12-15 確かめ：判定の部品（`hub/src/apptargets.ts`）は `runs.ts` から呼ばれ、同じコードが Node.js の上でも動く。試験（`test/after-merge.test.ts`）は `npm run test:node` でも通る（Mac の SQLite の上で `runs_repo_sha` の索引を使う）。記録が D1 でなく Mac の SQLite に置かれるのは、フェーズ 3 の切り替えの後
 5. **片付け**：安定した後に Worker・D1・R2・Durable Object を消す（`destructive` の承認）
 
 ### 完了条件
@@ -439,7 +442,7 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 - 取得：`repo.auth_header` は git の子プロセスの環境変数（`GIT_CONFIG_*`）にだけ渡し、`.git/config` にも手順の環境にも残さない。手順に `checkout` が無ければ最初に取得する
 - 手順：`run` は `bash -eo pipefail`（無ければ `sh -e`）。`if` は Hub と同じ式（`runner/internal/expr`）。`${{ secrets.X }}`・`${{ env.X }}` はスクリプトの中では環境変数の参照に置き換え、値をファイルに書かない。`continue-on-error`・手順の `timeout`・`working-directory` に対応
 - 組み込みアクション：`checkout`・`setup-*`（ツールが入っていてバージョンが合うかを確かめる。ツールは Runner の端末・コンテナのイメージに入れておく。普段使いと違うバージョンが要る時は `~/.upbeater/tools/<名前>/` に置くと、`install.sh` がその bin を Runner の PATH の先頭に足す）・`cache`・`upload-artifact`・`download-artifact`。`distribute` はファイルを Hub に送る（署名・通知は開発順序6）
-- 子プロセス：手順ごとにプロセスグループを作り、ジョブの終わり・時間超過・中断でグループごと止める（TERM → 5 秒 → KILL）。setsid で抜けたものは環境変数の印（`UPBEATER_JOB_MARK`）で探して止める
+- 子プロセス：手順ごとにプロセスグループを作り、ジョブの終わり・時間超過・中断でグループごと止める（TERM → 5 秒 → KILL）。setsid で抜けたものは環境変数の印（`UPBEATER_JOB_MARK`）で探して止める。macOS は新しい版で他のプロセスの環境変数が読めない（`ps -E`・`KERN_PROCARGS2` とも出ない。2026-12-15 に確かめた）ため、手順の間 2 秒ごとと止める直前にグループの子孫（親子の関係）を控え、起動の時刻が控えた時と同じ物だけを止める（番号の使い回しで別のプロセスを止めない）
 - ログ：Runner でも伏せてから（Hub と同じ変形。書き込みの境目で分かれた値も）通番つきの断片にし、ディスクに保持して送る。Hub が連続して受け取った通番までを消す。届かなかったログと終了の報告（手順の状態を含む）は次の起動で送る
 - 手順の状態：Hub が `steps_report: "batch"` を返した時は、手順ごとに送らず、心拍と終了の報告に載せる（返さない古い Hub には従来どおり手順ごとに送る）
 - 心拍：`heartbeat_interval_ms` ごと。`continue: false` なら止める。`stale_job` なら止めて報告しない。Runner の停止（SIGTERM）では報告せず、Hub が心拍の途絶として扱う（`rerun` の指定に従う）
