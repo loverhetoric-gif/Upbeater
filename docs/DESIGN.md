@@ -290,8 +290,16 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 ### 切り替えと戻し方
 
 1. 切り替えの前は、Worker と Mac の Hub の両方を動かし、Mac の Hub は別のホスト名で試す（本物の Webhook はまだ Worker）
-2. 切り替え（WORLD ruler. で承認を取る）：Worker を一時停止（`pause`）→ ローカルの Hub を止めて設定の表を移す（`node hub/scripts/local-import.mjs`）→ ローカルの Hub を `node hub/scripts/local-service.mjs install --redeliver on` で起動し直す（以後の自己更新でも引き継ぐ） → `upbeater.loverhetoric.com` を Tunnel へ付け替え → Runner の `hub_url` を直して起動し直す → 中継の送り先を変える → 試しの実行で確かめる（Runner の受け取りが Mac の Hub の記録に出ること）
-3. 戻し方：ルートを Worker に戻す。Worker と D1 は消さずに残しておく（切り替えの後に Mac で変わった設定は、戻すと Worker 側に無い。戻す時は移し直す）
+2. 切り替え（WORLD ruler. で承認を取る）。命令は `hub/` で、wrangler のログイン（`wrangler whoami`）の上で行う。`A` はアカウント ID、`T` は `npx wrangler auth token` の値（画面・ログに出さず、命令の中で使うだけ）。前もって `deploy-hub` の push の起動を外しておく（2026-12-15。`on` は `manual` だけ）
+   1. 前の状態を控える：`npx wrangler deployments list`（今のバージョン）、`GET /accounts/A/workers/domains?service=upbeater-hub`（独自ドメインの ID。2026-12-15 に確かめた：`upbeater.loverhetoric.com` はルートではなく Worker の独自ドメイン。`wrangler.jsonc` に書いていないため `wrangler deploy` は付け直さない）
+   2. Worker の一時停止（`pause`）は 3 つ：定期処理を止める `PUT /accounts/A/workers/scripts/upbeater-hub/schedules`（本文 `[]`）／`workers.dev` を止める `POST /accounts/A/workers/scripts/upbeater-hub/subdomain`（本文 `{"enabled":false}`）／独自ドメインを外す `DELETE /accounts/A/workers/domains/<ID>`。Durable Object（`RepoCoordinator`）のアラームは外から起こされなくなるので、5 分待ち、`npx wrangler tail upbeater-hub` に何も出ないことを確かめてから次へ進む（取り込みの後に D1 へ書かれた分は移らないため）。WORLD ruler. の中継からの Service binding だけは残る（下の 7 まで、Upbeater の MCP を使わない）
+   3. ローカルの Hub を止めて設定の表を移す（`node hub/scripts/local-import.mjs`。入れる前の写しを取る）
+   4. ローカルの Hub を `node hub/scripts/local-service.mjs install --redeliver on` で起動し直す（以後の自己更新でも引き継ぐ）
+   5. `upbeater.loverhetoric.com` を Tunnel へ付け替える：`cloudflared tunnel route dns upbeater-hub upbeater.loverhetoric.com`（Tunnel の入口の決まりは、ホスト名を問わず `http://127.0.0.1:8790` へ渡す 1 行）。`curl https://upbeater.loverhetoric.com/healthz` が Mac の Hub から答えることを確かめる
+   6. Runner の `config.json` と `~/.upbeater/hub-secrets.json` の `hub_url` を `https://upbeater.loverhetoric.com` に直し、Runner を起動し直す
+   7. 中継の送り先を変える（WORLD-rulers. の別の作業の PR をマージして `deploy-relay`）：`/upbeater` を Service binding から `upbeater-local.loverhetoric.com` への `fetch`（`cf.resolveOverride`）に変え、マージの依頼先（world-rulers. の秘密情報 `UPBEATER_MERGE_URL`。2026-12-15 の HeavyWorker の保管庫では宛先が `workers.dev`）を `https://upbeater.loverhetoric.com` に直す
+   8. 試しの実行で確かめる（Runner の受け取りが Mac の Hub の記録に出ること）
+3. 戻し方（Worker と D1 は消さずに残す）：Runner の `hub_url` を `workers.dev` に戻して起動し直す → ローカルの Hub を止める（`local-service.mjs uninstall`）→ `upbeater.loverhetoric.com` の Tunnel の CNAME を消す → 独自ドメインを付け直す `PUT /accounts/A/workers/domains`（本文 `{"hostname":"upbeater.loverhetoric.com","service":"upbeater-hub","environment":"production","zone_id":"<loverhetoric.com のゾーン ID>"}`）→ `npx wrangler triggers deploy`（`wrangler.jsonc` の定期処理と `workers.dev` を当て直す）→ 中継の PR を戻して `deploy-relay`。切り替えの後に Mac で変わった設定は Worker 側に無い（戻す時は移し直す）。GitHub は失敗した配達を約 3 日しか残さないため、3 日を超えて止まった間の Webhook は戻らない（MCP `after_merge`・`register_repo` で取り直す）
 4. 安定して動いた後に、Worker・D1・R2・Durable Object を消す（取り返しがつかないため、`destructive` の承認を取る）
 
 ### Hub の更新（`deploy-hub` の代わり）
@@ -299,7 +307,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 - main の `hub/` が変わったら、Runner が新しいバージョンを組み立て、検査（型・試験）を通してから入れ替える
 - 直前のバージョンを残す（2 つ）。入れ替えた後、新しいバージョンが決めた時間の内に `/healthz` に答え、SQLite を開けなければ、自動で直前のバージョンに戻して起動し、知らせる
 - 表の作り替え（migrations）は、入れ替えの前に SQLite の写しを取ってから当てる。失敗したら写しに戻す
-- 2026-12-13 実装：`.upbeater/hub-local.yml`（main の `hub/` が変わった時と手動。型と Node.js の上の試験 → `npm run build:node` → Upbeater に登録した `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC` をキーチェーンへ → `local-service.mjs install`）。並行稼働の間は `deploy-hub`（Worker）と両方が動き、切り替えの後に `deploy-hub` を止める
+- 2026-12-13 実装：`.upbeater/hub-local.yml`（main の `hub/` が変わった時と手動。型と Node.js の上の試験 → `npm run build:node` → Upbeater に登録した `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC` をキーチェーンへ → `local-service.mjs install`）。並行稼働の間は `deploy-hub`（Worker）と両方が動いていた。2026-12-15 に `deploy-hub` の push の起動を外した（手動だけ。切り替えの前に Worker を公開し直さないため。戻す時に手動で使う）
 
 ### あらゆる局面（`docs/RESILIENCE.md`・`docs/RESILIENCE-JOBS.md` の Hub の項目への対応）
 
