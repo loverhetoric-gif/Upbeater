@@ -6,7 +6,8 @@
 //   - setsid などでグループから抜けたプロセスも、環境変数の印（Marker）で探して止める
 //     （Linux は /proc/<pid>/environ、macOS は ps -E）
 //   - macOS は新しい版で他のプロセスの環境変数が読めない（ps -E・KERN_PROCARGS2 とも出ない。2026-12-15 に確かめた）ため、
-//     手順の間 2 秒ごとと止める直前に、グループの子孫（親子の関係）を控え、止める時に控えたプロセスも止める。
+//     手順の間 0.5 秒ごとと止める直前に、グループの子孫（親子の関係）を控え、止める時に控えたプロセスも止める。
+//     控える前に親が終わって launchd に引き取られた物（0.5 秒より短い間に抜けて親が終わる物）は取りこぼす。
 //     番号の使い回しで別のプロセスを止めないよう、起動の時刻が控えた時と同じ物だけを止める
 package proc
 
@@ -52,7 +53,7 @@ func NewGroup(marker string) *Group {
 var trackTree = runtime.GOOS == "darwin"
 
 // trackInterval は手順の間に子孫を控える間隔
-const trackInterval = 2 * time.Second
+const trackInterval = 500 * time.Millisecond
 
 type procInfo struct {
 	ppid, pgid int

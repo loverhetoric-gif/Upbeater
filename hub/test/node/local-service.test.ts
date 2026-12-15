@@ -101,10 +101,10 @@ describe("切り替えの前の確かめ（check）", () => {
     expect(r.notices).toHaveLength(4);
   });
 
-  it("Tunnel 越しの /healthz が答えない・常駐していない時は準備がまだ。確かめなかった時（undefined）は問わない", () => {
+  it("Tunnel 越しの /healthz が答えない・確かめていない・常駐していない時は準備がまだ", () => {
     expect(cutoverReadiness({ ...all, has: () => true, publicOk: false }).ready).toBe(false);
     expect(cutoverReadiness({ ...all, has: () => true, tunnelLoaded: false }).ready).toBe(false);
     expect(cutoverReadiness({ ...all, has: () => true, localOk: false }).ready).toBe(false);
-    expect(cutoverReadiness({ ...all, has: () => true, publicOk: undefined }).ready).toBe(true);
+    expect(cutoverReadiness({ ...all, has: () => true, publicOk: undefined }).ready).toBe(false);
   });
 });

@@ -88,7 +88,7 @@ export function hasKeychain(name) {
 
 /**
  * 切り替えの前の確かめの判定（純粋な関数）。has：名前 → キーチェーンにあるか。
- * ready は、欠かせない名前がそろい、手元の /healthz が答え、（確かめた時は）Tunnel 越しの /healthz も答える時だけ true
+ * ready は、欠かせない名前がそろい、手元と Tunnel 越しの /healthz が答え、2 つが常駐している時だけ true（Tunnel 越しを確かめていなければ true にしない）
  */
 export function cutoverReadiness({ has, localOk, publicOk, hubLoaded, tunnelLoaded }) {
   const missing = KEYCHAIN_NAMES.filter((n) => !has(n));
@@ -98,6 +98,7 @@ export function cutoverReadiness({ has, localOk, publicOk, hubLoaded, tunnelLoad
   if (!hubLoaded) problems.push(`Hub が常駐していません（${HUB_LABEL}）`);
   if (!localOk) problems.push("手元の /healthz が答えません");
   if (!tunnelLoaded) problems.push(`Tunnel が常駐していません（${TUNNEL_LABEL}）`);
+  if (publicOk === undefined) problems.push("Tunnel 越しの /healthz を確かめていません（--public で試しのホスト名を渡す）");
   if (publicOk === false) problems.push("Tunnel 越しの /healthz が答えません");
   const notices = missing.filter((n) => !REQUIRED_FOR_CUTOVER.includes(n)).map((n) => `${n} がありません（その機能だけが止まります）`);
   return { ready: problems.length === 0, missing, problems, notices };
@@ -292,7 +293,13 @@ async function main() {
       console.log(`/healthz：${(await waitHealthy(port, 3000)) ? "答えます" : "答えません"}`);
       return;
     case "check": {
-      const publicUrl = rest.includes("--public") ? rest[rest.indexOf("--public") + 1] : undefined;
+      const at = rest.indexOf("--public");
+      const publicUrl = at >= 0 ? rest[at + 1] : undefined;
+      if (at >= 0 && !/^https?:\/\//.test(publicUrl ?? "")) {
+        console.error("--public には試しのホスト名の URL（https://…）を渡してください");
+        process.exitCode = 2;
+        return;
+      }
       let publicOk;
       if (publicUrl) {
         try {
