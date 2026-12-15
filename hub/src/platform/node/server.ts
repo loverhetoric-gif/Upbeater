@@ -56,11 +56,31 @@ export interface ServerOptions {
   redeliver?: boolean;
 }
 
+/**
+ * `security find-generic-password -w` の出力を元の値に戻す。
+ * 値に改行などの表示できない文字があると、security は値を 16 進の文字列で出す（PEM の秘密鍵・JSON の鍵・APNs の .p8 が当たる）。
+ * 16 進を戻した物が UTF-8 として読め、改行を含み、改行・タブ以外の制御文字が無い時だけ戻す。
+ * 16 進そのものが値の秘密情報（例：乱数の鍵）は、戻すと制御文字か壊れた UTF-8 になるため、そのまま返す
+ */
+export function decodeKeychainOutput(out: string): string {
+  const v = out.replace(/\n$/, "");
+  if (!/^(?:[0-9a-f]{2})+$/.test(v)) return v;
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Buffer.from(v, "hex"));
+  } catch {
+    return v;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (!text.includes("\n") || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return v;
+  return text.replace(/\n$/, "");
+}
+
 /** キーチェーンから読む。無ければ undefined（値は返すだけで、ログに出さない） */
 export function readKeychain(name: string): string | undefined {
   try {
     const v = execFileSync("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name, "-w"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
-    return v.replace(/\n$/, "") || undefined;
+    return decodeKeychainOutput(v) || undefined;
   } catch {
     return undefined;
   }

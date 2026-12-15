@@ -267,7 +267,7 @@ Hub のコードは、問い合わせ（321 か所）と表の作り替え（mig
 
 ### 秘密情報（名前だけ）
 
-`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`GITHUB_APP_PRIVATE_KEY`・`GITHUB_APP_CLIENT_SECRET`・`GCP_SERVICE_ACCOUNT_KEY`・`MANIFEST_SIGNING_KEYS`・`APNS_KEY_P8`（`APNS_KEY_ID`・`APNS_TEAM_ID`）・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC`・Tunnel のトークン。すべて HeavyWorker で受け渡し、キーチェーンに置く。リポジトリ・ログ・チャットに出さない。`SECRETS_KEY` は今の値をそのまま移す（変えると保存済みの秘密情報が読めなくなる）。
+`WEBHOOK_SECRET`・`SECRETS_KEY`・`ADMIN_TOKEN`・`GITHUB_APP_PRIVATE_KEY`・`GITHUB_APP_CLIENT_SECRET`・`GCP_SERVICE_ACCOUNT_KEY`・`MANIFEST_SIGNING_KEYS`・`APNS_KEY_P8`（`APNS_KEY_ID`・`APNS_TEAM_ID`）・`GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`HUB_KEY_LOVERHETORIC`・Tunnel のトークン。すべて HeavyWorker で受け渡し、キーチェーンに置く。リポジトリ・ログ・チャットに出さない。`SECRETS_KEY` は今の値をそのまま移す（変えると保存済みの秘密情報が読めなくなる）。改行を含む値（`GITHUB_APP_PRIVATE_KEY`・`GCP_SERVICE_ACCOUNT_KEY`・`APNS_KEY_P8`）は、`security find-generic-password -w` が 16 進で出すため、Hub が読む時に元の文字列へ戻す（`hub/src/platform/node/server.ts` の `decodeKeychainOutput`。16 進そのものが値の秘密情報は戻さない）。
 
 ### 外からの入口と、届かなかった Webhook
 

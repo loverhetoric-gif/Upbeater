@@ -10,7 +10,7 @@ import { inject } from "vitest";
 import { applyMigrationFiles, expandNumbered, LocalD1Database } from "../../src/platform/node/d1";
 import { DurableObject, LocalDurableNamespace, type LocalDurableState } from "../../src/platform/node/durable";
 import { LocalR2Bucket } from "../../src/platform/node/r2";
-import { openHub, startServer } from "../../src/platform/node/server";
+import { decodeKeychainOutput, openHub, startServer } from "../../src/platform/node/server";
 import { stripJsonc } from "../../src/platform/node/wrangler-vars";
 
 const HUB = join(import.meta.dirname, "..", "..");
@@ -206,5 +206,29 @@ describe("Mac のローカルの Hub の起動", () => {
     const dataDir = tmp();
     writeFileSync(join(dataDir, "upbeater.sqlite"), "これは SQLite のファイルではありません".repeat(200));
     expect(() => openHub({ dataDir, assetsDir: HUB, port: 0, readSecret })).toThrow();
+  });
+});
+
+describe("キーチェーンの出力を元の値に戻す", () => {
+  const hex = (s: string) => Buffer.from(s, "utf8").toString("hex");
+  it("1 行の値は末尾の改行を落とすだけ", () => {
+    expect(decodeKeychainOutput("abc-token\n")).toBe("abc-token");
+  });
+  it("改行を含む値（PEM・JSON）は security が 16 進で出すので戻す", () => {
+    const pem = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\nBBBB\n-----END RSA PRIVATE KEY-----\n";
+    expect(decodeKeychainOutput(`${hex(pem)}\n`)).toBe(pem.replace(/\n$/, ""));
+    const json = '{\n  "type": "service_account",\n  "private_key": "x"\n}';
+    expect(decodeKeychainOutput(hex(json))).toBe(json);
+  });
+  it("16 進そのものが値の秘密情報は戻さない", () => {
+    const key = "9f3a0c1d7e2b4a6f8c0d1e2f3a4b5c6d7e8f90112233445566778899aabbccdd";
+    expect(decodeKeychainOutput(`${key}\n`)).toBe(key);
+    // 戻すと改行を含むが、ほかの制御文字も混じる乱数
+    expect(decodeKeychainOutput("0a01ff")).toBe("0a01ff");
+    expect(decodeKeychainOutput("0a0102")).toBe("0a0102");
+  });
+  it("大文字を含む・奇数桁の文字列は 16 進と見なさない", () => {
+    expect(decodeKeychainOutput("0A0B")).toBe("0A0B");
+    expect(decodeKeychainOutput("abc")).toBe("abc");
   });
 });
