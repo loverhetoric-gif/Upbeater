@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readlinkSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { hubPlist, KEEP_VERSIONS, paths, revert, stage, tunnelPlist, waitHealthy } from "../../scripts/local-service.mjs";
+import { cutoverReadiness, hubPlist, KEEP_VERSIONS, KEYCHAIN_NAMES, paths, REQUIRED_FOR_CUTOVER, revert, stage, tunnelPlist, waitHealthy } from "../../scripts/local-service.mjs";
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -71,5 +71,40 @@ describe("Hub の版の入れ替えと戻し", () => {
   it("決めた時間の内に /healthz に答えなければ false", async () => {
     expect(await waitHealthy(1, 1500, async () => new Response("", { status: 503 }))).toBe(false);
     expect(await waitHealthy(1, 1500, async () => new Response("{}", { status: 200 }))).toBe(true);
+  });
+});
+
+describe("切り替えの前の確かめ（check）", () => {
+  const all = { localOk: true, publicOk: true, hubLoaded: true, tunnelLoaded: true };
+
+  it("Hub が読む秘密情報の名前は server.ts の SECRET_NAMES と同じ（と Tunnel のトークン）", async () => {
+    const { SECRET_NAMES } = await import("../../src/platform/node/server");
+    expect(KEYCHAIN_NAMES).toEqual([...SECRET_NAMES, "TUNNEL_TOKEN"]);
+    for (const n of REQUIRED_FOR_CUTOVER) expect(KEYCHAIN_NAMES).toContain(n);
+  });
+
+  it("すべてそろえば準備ができている", () => {
+    const r = cutoverReadiness({ ...all, has: () => true });
+    expect(r).toMatchObject({ ready: true, missing: [], problems: [], notices: [] });
+  });
+
+  it("GitHub App の秘密鍵が無ければ準備がまだ（名前だけを出す）", () => {
+    const r = cutoverReadiness({ ...all, has: (n: string) => n !== "GITHUB_APP_PRIVATE_KEY" });
+    expect(r.ready).toBe(false);
+    expect(r.problems.join("")).toContain("GITHUB_APP_PRIVATE_KEY");
+  });
+
+  it("APNs・GCP が無いだけなら準備はできていて、注意として知らせる", () => {
+    const optional = new Set(["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "GCP_SERVICE_ACCOUNT_KEY"]);
+    const r = cutoverReadiness({ ...all, has: (n: string) => !optional.has(n) });
+    expect(r.ready).toBe(true);
+    expect(r.notices).toHaveLength(4);
+  });
+
+  it("Tunnel 越しの /healthz が答えない・確かめていない・常駐していない時は準備がまだ", () => {
+    expect(cutoverReadiness({ ...all, has: () => true, publicOk: false }).ready).toBe(false);
+    expect(cutoverReadiness({ ...all, has: () => true, tunnelLoaded: false }).ready).toBe(false);
+    expect(cutoverReadiness({ ...all, has: () => true, localOk: false }).ready).toBe(false);
+    expect(cutoverReadiness({ ...all, has: () => true, publicOk: undefined }).ready).toBe(false);
   });
 });

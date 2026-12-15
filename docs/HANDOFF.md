@@ -52,7 +52,7 @@ Upbeater は GitHub Actions の代替（`docs/DESIGN.md`）。開発順序は DE
 | 作業場所 | `internal/workspace`：Linux はコンテナ（uid を合わせ、同じパスで入れる）、macOS は一時ディレクトリ。起動時に残骸を片付ける |
 | 取得 | `internal/job/builtins.go`：`repo.auth_header` は git の環境変数だけに渡す。コミットを直接取れなければブランチから |
 | 手順 | `internal/job`：`run`・`if`（`internal/expr`、Hub と同じ式）・`${{ }}` の置き換え・`continue-on-error`・手順の `timeout`・組み込みアクション・`distribute` |
-| 子プロセス | `internal/proc`：プロセスグループ＋環境変数の印で、setsid で抜けたものまで止める |
+| 子プロセス | `internal/proc`：プロセスグループ＋環境変数の印（macOS は控えた子孫）で、setsid で抜けたものまで止める |
 | ログ | `internal/mask`（Hub と同じ変形・境目で分かれた値）→ `internal/logship`（ディスクに保持・`missing` の再送・次の起動で送る） |
 | 常駐 | `internal/agent`（取りに行く間隔・Hub の停止中は間隔を広げて待つ・二重起動の防止）、`internal/service`（launchd・systemd） |
 | Hub | `hub/src/routes/blobs.ts`：成果物・キャッシュの保存と取り出し（R2 が SHA-256 を照合、フォークはキャッシュを保存できない）。`test/blobs.test.ts` |

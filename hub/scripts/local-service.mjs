@@ -8,6 +8,9 @@
  *   node hub/scripts/local-service.mjs tunnel
  *       cloudflared を launchd で常駐させる。トークンはキーチェーン（サービス upbeater-hub・名前 TUNNEL_TOKEN）から起動の時に読み、ファイルに書かない
  *   node hub/scripts/local-service.mjs status | rollback | uninstall
+ *   node hub/scripts/local-service.mjs check [--public https://<試しのホスト名>]
+ *       切り替え（設計書のフェーズ 3）の前の確かめ。キーチェーンにある秘密情報の名前（値は読まない）・手元と Tunnel 越しの /healthz・常駐を並べ、
+ *       切り替えに欠かせない物が欠けていれば失敗で終わる
  *   --redeliver on|off：起動時に届かなかった Webhook の再配達を頼むか（切り替えの後に on。設定は hub-app/settings.json に残り、自己更新でも引き継ぐ）
  *
  * 置き場所：~/Library/Application Support/Upbeater/hub-app/versions/<版>、current・previous はその版への別名（直前の版を 2 つまで残す）
@@ -40,6 +43,65 @@ export function paths(home = homedir()) {
     logs: join(support, "hub-logs"),
     agents: join(home, "Library", "LaunchAgents"),
   };
+}
+
+/** Hub が読む秘密情報の名前（src/platform/node/server.ts の SECRET_NAMES と同じ並び）と Tunnel のトークン */
+export const KEYCHAIN_NAMES = [
+  "WEBHOOK_SECRET",
+  "SECRETS_KEY",
+  "ADMIN_TOKEN",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GCP_SERVICE_ACCOUNT_KEY",
+  "MANIFEST_SIGNING_KEYS",
+  "APNS_KEY_P8",
+  "APNS_KEY_ID",
+  "APNS_TEAM_ID",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "HUB_KEY_LOVERHETORIC",
+  "TUNNEL_TOKEN",
+];
+/**
+ * 切り替えに欠かせない名前。無いと Webhook の確かめ・秘密情報の復号・GitHub への結果表示と定義の読み込み・ログイン・外からの入口が動かない。
+ * ほか（GCP・APNs・配布の署名・Google・LOVE connect HUB）は、無い間その機能だけが止まる（ほかの処理は動く）ため、欠けても知らせるだけにする
+ */
+export const REQUIRED_FOR_CUTOVER = [
+  "WEBHOOK_SECRET",
+  "SECRETS_KEY",
+  "ADMIN_TOKEN",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_CLIENT_SECRET",
+  "TUNNEL_TOKEN",
+];
+export const KEYCHAIN_SERVICE = "upbeater-hub";
+
+/** キーチェーンにその名前があるか（値は読まない：-w を付けない） */
+export function hasKeychain(name) {
+  try {
+    execFileSync("/usr/bin/security", ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", name], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 切り替えの前の確かめの判定（純粋な関数）。has：名前 → キーチェーンにあるか。
+ * ready は、欠かせない名前がそろい、手元と Tunnel 越しの /healthz が答え、2 つが常駐している時だけ true（Tunnel 越しを確かめていなければ true にしない）
+ */
+export function cutoverReadiness({ has, localOk, publicOk, hubLoaded, tunnelLoaded }) {
+  const missing = KEYCHAIN_NAMES.filter((n) => !has(n));
+  const blocking = missing.filter((n) => REQUIRED_FOR_CUTOVER.includes(n));
+  const problems = [];
+  if (blocking.length) problems.push(`切り替えに欠かせない秘密情報がキーチェーンにありません：${blocking.join("・")}`);
+  if (!hubLoaded) problems.push(`Hub が常駐していません（${HUB_LABEL}）`);
+  if (!localOk) problems.push("手元の /healthz が答えません");
+  if (!tunnelLoaded) problems.push(`Tunnel が常駐していません（${TUNNEL_LABEL}）`);
+  if (publicOk === undefined) problems.push("Tunnel 越しの /healthz を確かめていません（--public で試しのホスト名を渡す）");
+  if (publicOk === false) problems.push("Tunnel 越しの /healthz が答えません");
+  const notices = missing.filter((n) => !REQUIRED_FOR_CUTOVER.includes(n)).map((n) => `${n} がありません（その機能だけが止まります）`);
+  return { ready: problems.length === 0, missing, problems, notices };
 }
 
 const xmlEscape = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -230,6 +292,45 @@ async function main() {
       console.log(`今の版：${target(p.current) ?? "なし"}／直前の版：${target(p.previous) ?? "なし"}`);
       console.log(`/healthz：${(await waitHealthy(port, 3000)) ? "答えます" : "答えません"}`);
       return;
+    case "check": {
+      const at = rest.indexOf("--public");
+      const publicUrl = at >= 0 ? rest[at + 1] : undefined;
+      if (at >= 0 && !/^https?:\/\//.test(publicUrl ?? "")) {
+        console.error("--public には試しのホスト名の URL（https://…）を渡してください");
+        process.exitCode = 2;
+        return;
+      }
+      let publicOk;
+      if (publicUrl) {
+        try {
+          const r = await fetch(new URL("/healthz", publicUrl), { signal: AbortSignal.timeout(10_000) });
+          publicOk = r.ok;
+        } catch {
+          publicOk = false;
+        }
+      }
+      const loaded = (label) => {
+        try {
+          launchctl("print", `${domain()}/${label}`);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const r = cutoverReadiness({
+        has: hasKeychain,
+        localOk: await waitHealthy(port, 3000),
+        publicOk,
+        hubLoaded: loaded(HUB_LABEL),
+        tunnelLoaded: loaded(TUNNEL_LABEL),
+      });
+      console.log(`キーチェーン：${KEYCHAIN_NAMES.length - r.missing.length} / ${KEYCHAIN_NAMES.length} 件`);
+      for (const n of r.notices) console.log(`注意：${n}`);
+      for (const pr of r.problems) console.error(`不足：${pr}`);
+      console.log(r.ready ? "切り替えの準備ができています" : "切り替えの準備がまだです");
+      process.exitCode = r.ready ? 0 : 1;
+      return;
+    }
     case "uninstall":
       for (const label of [HUB_LABEL, TUNNEL_LABEL]) {
         try {
@@ -242,7 +343,7 @@ async function main() {
       console.log("常駐を外しました（データと版は残しています）");
       return;
     default:
-      console.error("使い方：node hub/scripts/local-service.mjs install|tunnel|status|rollback|uninstall [--dist <dir>] [--port 8790]");
+      console.error("使い方：node hub/scripts/local-service.mjs install|tunnel|status|check|rollback|uninstall [--dist <dir>] [--port 8790]");
       process.exitCode = 2;
   }
 }
