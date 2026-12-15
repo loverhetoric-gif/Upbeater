@@ -29,6 +29,7 @@ describe("LOVE connect HUB の受け口（api.upbeater.run.request）", () => {
     expect(allowedRun("worldrulers", { ...b, inputs: { mode: "update", extra: "x" } }, ALLOW)).toBeNull();
     expect(allowedRun("worldrulers", { ...b, workflow: ".upbeater/deploy.yml" }, ALLOW)).toBeNull();
     expect(allowedRun("worldrulers", { ...b, repo: "other/widget" }, ALLOW)).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { mode: "update", constructor: "x" } }, ALLOW)).toBeNull();
   });
 
   it("本番の許可リストは WORLD ruler. の部品の入れ替え（mode: update）だけ", () => {

@@ -45,7 +45,7 @@ export function allowedRun(by: string, b: Json, allow: RunAllow[] = RUN_ALLOW): 
         a.by === by &&
         (a.repo === repo || a.repo.split("/")[1] === repo) &&
         a.workflow === workflow &&
-        entries.every(([k, v]) => typeof v === "string" && (a.inputs[k] ?? []).includes(v)),
+        entries.every(([k, v]) => typeof v === "string" && Object.hasOwn(a.inputs, k) && a.inputs[k]!.includes(v)),
     ) ?? null
   );
 }
@@ -61,7 +61,7 @@ function d1Dedupe(env: Env) {
   };
 }
 
-const STATUS: Record<string, number> = { BAD_JSON: 400, BAD_FIELD: 400, FUTURE_TIME: 400, SIGNATURE_REQUIRED: 401, NO_KEY: 401, BAD_SIGNATURE: 401, FORMAT_NOT_ALLOWED: 403, NOT_ALLOWED: 403, DUPLICATE: 409, EXPIRED: 410, TOO_LARGE: 413 };
+const STATUS: Record<string, number> = { INTERNAL: 500, BAD_JSON: 400, BAD_FIELD: 400, FUTURE_TIME: 400, SIGNATURE_REQUIRED: 401, NO_KEY: 401, BAD_SIGNATURE: 401, FORMAT_NOT_ALLOWED: 403, NOT_ALLOWED: 403, DUPLICATE: 409, EXPIRED: 410, TOO_LARGE: 413 };
 const HEADERS = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 const refuse = (code: string, field = "", message = "") => new Response(JSON.stringify({ ok: false, code, field, message }), { status: STATUS[code] ?? 400, headers: HEADERS });
 
@@ -75,7 +75,7 @@ async function reply(env: Env, b: Json, now: number): Promise<Response> {
 
 /** 許可された実行を起こす（既定ブランチの最新のコミットで。run_workflow と同じ coordinator の /event） */
 async function startRun(env: Env, a: RunAllow, inputs: Record<string, string>): Promise<Json> {
-  const repo = await env.DB.prepare("SELECT * FROM repos WHERE full_name = ? ORDER BY created_at LIMIT 1").bind(a.repo).first<RepoRow>();
+  const repo = await env.DB.prepare("SELECT * FROM repos WHERE lower(full_name) = ? ORDER BY created_at LIMIT 1").bind(a.repo).first<RepoRow>();
   if (!repo) return { code: "skipped", reason: "repo_not_found" };
   const r = await coordinatorCall<EventOutcome>(env, repo.id, "/event", {
     event: { kind: "manual", ref: `refs/heads/${repo.default_branch}`, branch: repo.default_branch, sha: null, actor: "hub:worldrulers", isFork: false, workflowFile: a.workflow, inputs },
@@ -121,7 +121,14 @@ export async function handleHubIn(req: Request, env: Env, allow: RunAllow[] = RU
     console.log(JSON.stringify({ ev: "hub-run-refused", by: String(e.by).slice(0, 40) }));
     return refuse("NOT_ALLOWED", "b");
   }
-  const out = await startRun(env, a, (b.inputs ?? {}) as Record<string, string>);
+  let out: Json;
+  try {
+    out = await startRun(env, a, (b.inputs ?? {}) as Record<string, string>);
+  } catch {
+    // 実行を起こせなかった時は重複止めの番号を消し、同じ封筒の送り直しを受けられるようにする（500 は送り直す決まり。HUB. 規格書 第16章）
+    await env.DB.prepare("DELETE FROM hub_inbox WHERE k = ?").bind(`${String(e.co)}\u0000${String(e.id)}`).run().catch(() => undefined);
+    return refuse("INTERNAL", "", "実行を起こせませんでした");
+  }
   console.log(JSON.stringify({ ev: "hub-run", by: a.by, repo: a.repo, workflow: a.workflow, code: out.code }));
   return reply(env, out, now());
 }
