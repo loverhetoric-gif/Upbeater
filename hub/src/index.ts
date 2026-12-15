@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { errorResponse, HttpError, json } from "./http";
 import { parseRevoked, parseSigningKeys, publicKeys } from "./manifest";
 import { handleAdmin } from "./routes/admin";
+import { handleHubIn } from "./hubin";
 import { handleBlob } from "./routes/blobs";
 import { handleClaim, handleComplete, handleHeartbeat, handleLogs, handleRegisterRunner, handleStep } from "./routes/runner";
 import { handleReleaseMerge } from "./routes/release-merge";
@@ -27,6 +28,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   const origin = url.origin;
   // 新アドレス（https://mcp.loverhetoric.com/upbeater。中継が頭を外して渡す）：MCP と OAuth の道だけ。ほかの道（Runner・Webhook など）は旧アドレスのまま
   if (isMounted(req.url)) return routeMounted(req, env, p, m, publicBase(req.url));
+  // LOVE connect HUB の受け口（Service binding の内部の住所だけ。hubin.ts）
+  if (p === "/hub") return handleHubIn(req, env);
   if (p === "/webhook/github" && m === "POST") return handleGitHubWebhook(req, env);
   // MCP（claude.ai のコネクタ）と OAuth
   if (p === "/mcp") return handleMcp(req, env, origin);
