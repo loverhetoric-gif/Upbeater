@@ -63,15 +63,15 @@ export const KEYCHAIN_NAMES = [
   "TUNNEL_TOKEN",
 ];
 /**
- * 切り替えに欠かせない名前。無いと Webhook の確かめ・秘密情報の復号・GitHub への結果表示と定義の読み込み・ログイン・外からの入口が動かない。
- * ほか（GCP・APNs・配布の署名・Google・LOVE connect HUB）は、無い間その機能だけが止まる（ほかの処理は動く）ため、欠けても知らせるだけにする
+ * 切り替えに欠かせない名前。無いと Webhook の確かめ・秘密情報の復号・GitHub への結果表示と定義の読み込み・外からの入口が動かない。
+ * ほか（GitHub でのログイン・GCP・APNs・配布の署名・Google・LOVE connect HUB）は、無い間その機能だけが止まる（ほかの処理は動く）ため、欠けても知らせるだけにする。
+ * GITHUB_APP_CLIENT_SECRET は GitHub でのログイン（GITHUB_APP_CLIENT_ID と組）にだけ使い、2026-12-15 の Worker には入っていない（ログインは Google と管理者の許可で行う）
  */
 export const REQUIRED_FOR_CUTOVER = [
   "WEBHOOK_SECRET",
   "SECRETS_KEY",
   "ADMIN_TOKEN",
   "GITHUB_APP_PRIVATE_KEY",
-  "GITHUB_APP_CLIENT_SECRET",
   "TUNNEL_TOKEN",
 ];
 export const KEYCHAIN_SERVICE = "upbeater-hub";
