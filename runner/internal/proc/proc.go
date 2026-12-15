@@ -39,11 +39,13 @@ type Group struct {
 	pgids  map[int]struct{}
 	// seen は控えた子孫のプロセス（番号 → 起動の時刻）。macOS だけで使う
 	seen map[int]string
+	// active は実行中の手順のグループ。子孫を控えるのは実行中の物だけ（終わったグループの番号は使い回されうる）
+	active map[int]struct{}
 }
 
 // NewGroup は印 marker のプロセスを管理する Group を作る。
 func NewGroup(marker string) *Group {
-	return &Group{Marker: marker, pgids: map[int]struct{}{}, seen: map[int]string{}}
+	return &Group{Marker: marker, pgids: map[int]struct{}{}, seen: map[int]string{}, active: map[int]struct{}{}}
 }
 
 // trackTree は子孫を控えるか（環境変数の印で探せない macOS）
@@ -127,7 +129,7 @@ func (g *Group) track() {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for pid, start := range descendants(snap, g.pgids, g.seen, os.Getpid()) {
+	for pid, start := range descendants(snap, g.active, g.seen, os.Getpid()) {
 		g.seen[pid] = start
 	}
 }
@@ -168,7 +170,13 @@ func (g *Group) Run(ctx context.Context, cmd *exec.Cmd) (int, error) {
 	pgid := cmd.Process.Pid
 	g.mu.Lock()
 	g.pgids[pgid] = struct{}{}
+	g.active[pgid] = struct{}{}
 	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		delete(g.active, pgid)
+		g.mu.Unlock()
+	}()
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	go func() {
