@@ -64,7 +64,7 @@ export interface ServerOptions {
  */
 export function decodeKeychainOutput(out: string): string {
   const v = out.replace(/\n$/, "");
-  if (!/^(?:[0-9a-f]{2})+$/.test(v)) return v;
+  if (!/^(?:[0-9a-f]{2})+$/i.test(v)) return v;
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Buffer.from(v, "hex"));

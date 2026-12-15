@@ -227,8 +227,8 @@ describe("キーチェーンの出力を元の値に戻す", () => {
     expect(decodeKeychainOutput("0a01ff")).toBe("0a01ff");
     expect(decodeKeychainOutput("0a0102")).toBe("0a0102");
   });
-  it("大文字を含む・奇数桁の文字列は 16 進と見なさない", () => {
-    expect(decodeKeychainOutput("0A0B")).toBe("0A0B");
+  it("大文字の 16 進も戻し、奇数桁の文字列は 16 進と見なさない", () => {
+    expect(decodeKeychainOutput(hex("a\nb").toUpperCase())).toBe("a\nb");
     expect(decodeKeychainOutput("abc")).toBe("abc");
   });
 });
