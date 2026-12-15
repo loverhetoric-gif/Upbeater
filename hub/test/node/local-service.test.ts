@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readlinkSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cutoverReadiness, hubPlist, KEEP_VERSIONS, KEYCHAIN_NAMES, paths, REQUIRED_FOR_CUTOVER, revert, stage, tunnelPlist, waitHealthy } from "../../scripts/local-service.mjs";
+import { cutoverReadiness, hubPlist, KEEP_VERSIONS, KEYCHAIN_NAMES, paths, REQUIRED_FOR_CUTOVER, restart, revert, stage, tunnelPlist, waitHealthy } from "../../scripts/local-service.mjs";
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -106,5 +106,26 @@ describe("切り替えの前の確かめ（check）", () => {
     expect(cutoverReadiness({ ...all, has: () => true, tunnelLoaded: false }).ready).toBe(false);
     expect(cutoverReadiness({ ...all, has: () => true, localOk: false }).ready).toBe(false);
     expect(cutoverReadiness({ ...all, has: () => true, publicOk: undefined }).ready).toBe(false);
+  });
+});
+
+describe("常駐の起動し直し", () => {
+  it("plist を変えた時は外して登録し直す（kickstart では環境変数が読み直されない）", () => {
+    const calls: string[] = [];
+    restart("com.upbeater.hub", "/x.plist", true, (...a: string[]) => (calls.push(a[0] ?? ""), ""));
+    expect(calls).toEqual(["bootout", "bootstrap"]);
+  });
+
+  it("plist が同じ時は kickstart で起動し直し、未登録なら登録する", () => {
+    const calls: string[] = [];
+    restart("com.upbeater.hub", "/x.plist", false, (...a: string[]) => (calls.push(a[0] ?? ""), ""));
+    expect(calls).toEqual(["kickstart"]);
+    const calls2: string[] = [];
+    restart("com.upbeater.hub", "/x.plist", false, (...a: string[]) => {
+      calls2.push(a[0] ?? "");
+      if (a[0] === "kickstart") throw new Error("未登録");
+      return "";
+    });
+    expect(calls2).toEqual(["kickstart", "bootstrap"]);
   });
 });

@@ -130,7 +130,8 @@ async function deletePrefix(blobs: LocalR2Bucket, prefix: string): Promise<void>
 }
 
 export interface Delivery {
-  id: number;
+  /** 配達の ID。2^53 を超えるため、数として読むと丸まり、再配達を頼んでも 404 になる（appApi が文字列で渡す） */
+  id: number | string;
   guid: string;
   status_code: number;
   delivered_at?: string;
@@ -147,9 +148,9 @@ export function pickRedeliveries(deliveries: Delivery[], received: (guid: string
   for (const [guid, ds] of byGuid) {
     if (ds.some((d) => d.status_code >= 200 && d.status_code < 300)) continue;
     if (received(guid)) continue;
-    out.push(ds.reduce((a, b) => (a.id > b.id ? a : b)));
+    out.push(ds.reduce((a, b) => (BigInt(a.id) > BigInt(b.id) ? a : b)));
   }
-  return out.sort((a, b) => a.id - b.id).slice(0, REDELIVER_MAX);
+  return out.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : BigInt(a.id) > BigInt(b.id) ? 1 : 0)).slice(0, REDELIVER_MAX);
 }
 
 /**

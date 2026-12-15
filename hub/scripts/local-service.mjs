@@ -206,12 +206,38 @@ function domain() {
   return `gui/${process.getuid()}`;
 }
 
-/** 常駐を読み直して起動する（無ければ登録） */
-export function restart(label, plistPath) {
+/**
+ * 常駐を起動し直す（無ければ登録）。
+ * reload の時は、外してから登録し直す。kickstart は launchd が読み込み済みの定義で起動するため、
+ * plist の環境変数（再配達の UPBEATER_HUB_REDELIVER など）を書き換えても反映されない
+ */
+export function restart(label, plistPath, reload = false, run = launchctl) {
+  if (reload) {
+    try {
+      run("bootout", `${domain()}/${label}`);
+    } catch {
+      /* まだ登録していない */
+    }
+    bootstrapWithRetry(plistPath, run);
+    return;
+  }
   try {
-    launchctl("kickstart", "-k", `${domain()}/${label}`);
+    run("kickstart", "-k", `${domain()}/${label}`);
   } catch {
-    launchctl("bootstrap", domain(), plistPath);
+    run("bootstrap", domain(), plistPath);
+  }
+}
+
+/** 外した直後の登録は、launchd が外し終える前だと失敗するため、1 秒おきに 5 回まで試す */
+function bootstrapWithRetry(plistPath, run) {
+  for (let i = 0; ; i++) {
+    try {
+      run("bootstrap", domain(), plistPath);
+      return;
+    } catch (e) {
+      if (i >= 4) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    }
   }
 }
 
@@ -239,8 +265,10 @@ async function install(p, dist, port, redeliver) {
   if (redeliver !== undefined) settings.redeliver = redeliver;
   mkdirSync(p.app, { recursive: true });
   writeFileSync(p.settings, JSON.stringify(settings));
-  writeFileSync(file, hubPlist(p, { port, redeliver: settings.redeliver === true }));
-  restart(HUB_LABEL, file);
+  const plistText = hubPlist(p, { port, redeliver: settings.redeliver === true });
+  const changed = !existsSync(file) || readFileSync(file, "utf8") !== plistText;
+  writeFileSync(file, plistText);
+  restart(HUB_LABEL, file, changed);
   if (await waitHealthy(port)) {
     console.log(`Hub を入れ替えました（版 ${basename(dir)}）`);
     return 0;

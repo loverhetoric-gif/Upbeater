@@ -19,7 +19,7 @@ import {
   restoreIfCorrupt,
 } from "../../src/platform/node/maintenance";
 import { LocalR2Bucket } from "../../src/platform/node/r2";
-import { maintain, openHub } from "../../src/platform/node/server";
+import { maintain, openHub, parseGitHubJson } from "../../src/platform/node/server";
 
 const HUB = join(import.meta.dirname, "..", "..");
 const DAY = 86_400_000;
@@ -149,6 +149,30 @@ describe("起動時の再配達", () => {
     expect(picks.map((p) => p.id)).toEqual([5]);
     const many = Array.from({ length: 150 }, (_, i) => ({ id: i + 1, guid: `g${i}`, status_code: 500 }));
     expect(pickRedeliveries(many, () => false).length).toBe(REDELIVER_MAX);
+  });
+
+  it("2^53 を超える配達の ID を丸めずに、そのまま再配達を頼む", async () => {
+    // 2026-12-15 の切り替えで、数として読んだ ID が丸まり、再配達がすべて 404 になった
+    const list = parseGitHubJson('[{"id":3859735192115617794,"guid":"a","status_code":404},{"id":3859735192115617801,"guid":"a","status_code":404},{"id":12,"guid":"b","status_code":502}]') as {
+      id: number | string;
+      guid: string;
+      status_code: number;
+    }[];
+    expect(list.map((d) => d.id)).toEqual(["3859735192115617794", "3859735192115617801", 12]);
+    expect(pickRedeliveries(list, () => false).map((d) => d.id)).toEqual([12, "3859735192115617801"]);
+    const d = tmp();
+    const db = migrated(join(d, "upbeater.sqlite"));
+    const calls: string[] = [];
+    await redeliverMissed(
+      db,
+      async (path, method = "GET") => {
+        calls.push(`${method} ${path}`);
+        return path.startsWith("/app/hook/deliveries?") ? list : null;
+      },
+      async () => undefined,
+    );
+    expect(calls).toContain("POST /app/hook/deliveries/3859735192115617801/attempts");
+    db.close();
   });
 
   it("5 秒おきに再配達を頼み、1 回の起動で 1 度だけ一覧を読む", async () => {

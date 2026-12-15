@@ -226,8 +226,22 @@ function appApi(env: { GITHUB_APP_ID?: string; GITHUB_APP_PRIVATE_KEY?: string }
       headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "upbeater-hub", "x-github-api-version": "2022-11-28" },
     });
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
-    return r.status === 204 ? null : r.json().catch(() => null);
+    if (r.status === 204) return null;
+    return parseGitHubJson(await r.text());
   };
+}
+
+/**
+ * GitHub の JSON を読む。2^53 を超える整数（Webhook の配達の ID など）は、数にすると丸まって別の ID になるため、元の文字列のまま返す
+ */
+export function parseGitHubJson(text: string): unknown {
+  try {
+    // 第 3 引数（元の文字列）は Node 21 以降の JSON.parse にある
+    return JSON.parse(text, ((_k: string, v: unknown, ctx?: { source?: string }) =>
+      typeof v === "number" && !Number.isSafeInteger(v) && ctx?.source && /^-?\d+$/.test(ctx.source) ? ctx.source : v) as (k: string, v: unknown) => unknown);
+  } catch {
+    return null;
+  }
 }
 
 export function startServer(o: ServerOptions) {
