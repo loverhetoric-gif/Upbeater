@@ -1,4 +1,4 @@
-// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.5.20（50b21cf）の src/。
+// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.7.5（1ddc669）の src/。
 // love-connect-hub/src/lanes.ts
 var SPEC_VERSION = 2;
 var SPEC_VERSIONS = [1, 2];
@@ -406,12 +406,12 @@ function no(code, field, message) {
 function createReceiver(opts) {
   const dedupe = opts.dedupe ?? createDedupe({ windowMs: 864e5, capacity: 1e4 });
   const skew = opts.skewMs ?? 6e4;
-  const encoder4 = new TextEncoder();
+  const encoder6 = new TextEncoder();
   return {
     async receive(raw) {
       let input = raw;
       if (typeof raw === "string") {
-        if (raw.length > RAW_MAX_BYTES || encoder4.encode(raw).byteLength > RAW_MAX_BYTES) {
+        if (raw.length > RAW_MAX_BYTES || encoder6.encode(raw).byteLength > RAW_MAX_BYTES) {
           return no("TOO_LARGE", "", "\u53D7\u3051\u53D6\u308C\u308B\u5927\u304D\u3055\u3092\u8D85\u3048\u3066\u3044\u307E\u3059");
         }
         try {
@@ -872,9 +872,13 @@ function reject(code, field, message) {
   return json(HTTP_STATUS[code], { ok: false, code, field, message });
 }
 async function readLimited(req, max) {
+  const all = await readLimitedBytes(req, max);
+  return all === void 0 ? void 0 : new TextDecoder("utf-8", { fatal: false }).decode(all);
+}
+async function readLimitedBytes(req, max) {
   const declared = Number(req.headers.get("content-length") ?? "NaN");
   if (Number.isFinite(declared) && declared > max) return void 0;
-  if (!req.body) return "";
+  if (!req.body) return new Uint8Array(0);
   const reader = req.body.getReader();
   const chunks = [];
   let size = 0;
@@ -895,7 +899,7 @@ async function readLimited(req, max) {
     all.set(c, off);
     off += c.byteLength;
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(all);
+  return all;
 }
 function createHttpHandler(opts) {
   const path = opts.path ?? HTTP_PATH;
@@ -910,8 +914,8 @@ function createHttpHandler(opts) {
     const r = await opts.receiver.receive(raw);
     if (!r.ok) return reject(r.code, r.field, r.message);
     try {
-      const reply2 = await opts.onEnvelope(r.env);
-      if (reply2) return json(200, { ok: true, env: reply2 });
+      const reply3 = await opts.onEnvelope(r.env);
+      if (reply3) return json(200, { ok: true, env: reply3 });
       return json(202, { ok: true, id: r.env.id });
     } catch (error) {
       opts.onError?.({ id: r.env.id, lane: r.env.l, error });
@@ -1022,9 +1026,9 @@ function readJson(part) {
     return void 0;
   }
 }
-function bearerToken(header) {
-  if (!header) return void 0;
-  const m = /^Bearer[ ]+([A-Za-z0-9_.-]+)$/i.exec(header.trim());
+function bearerToken(header2) {
+  if (!header2) return void 0;
+  const m = /^Bearer[ ]+([A-Za-z0-9_.-]+)$/i.exec(header2.trim());
   return m?.[1];
 }
 async function importPublic(jwk, alg) {
@@ -1091,11 +1095,11 @@ function createTokenVerifier(opts) {
       if (token === void 0 || token === "") return { ok: false, code: "TOKEN_MISSING", message: "\u30ED\u30B0\u30A4\u30F3\u306E\u30C8\u30FC\u30AF\u30F3\u304C\u3042\u308A\u307E\u305B\u3093" };
       if (token.length > TOKEN_MAX_CHARS || !TOKEN_RE.test(token)) return bad("\u30C8\u30FC\u30AF\u30F3\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
       const [h64, p64, s64] = token.split(".");
-      const header = readJson(h64);
-      if (!header) return bad("\u30C8\u30FC\u30AF\u30F3\u306E\u898B\u51FA\u3057\u304C\u8AAD\u3081\u307E\u305B\u3093");
-      const alg = header.alg;
+      const header2 = readJson(h64);
+      if (!header2) return bad("\u30C8\u30FC\u30AF\u30F3\u306E\u898B\u51FA\u3057\u304C\u8AAD\u3081\u307E\u305B\u3093");
+      const alg = header2.alg;
       if (alg !== "ES256" && alg !== "RS256" && alg !== "HS256") return bad("\u53D7\u3051\u4ED8\u3051\u306A\u3044\u7F72\u540D\u65B9\u5F0F\u3067\u3059");
-      if (header.crit !== void 0) return bad("\u7406\u89E3\u3067\u304D\u306A\u3044\u5FC5\u9808\u306E\u62E1\u5F35\u304C\u3042\u308A\u307E\u3059");
+      if (header2.crit !== void 0) return bad("\u7406\u89E3\u3067\u304D\u306A\u3044\u5FC5\u9808\u306E\u62E1\u5F35\u304C\u3042\u308A\u307E\u3059");
       let sig;
       try {
         sig = fromBase64Url(s64);
@@ -1109,7 +1113,7 @@ function createTokenVerifier(opts) {
         valid = sig.byteLength === 32 && await subtle2.verify("HMAC", opts.hsKey, sig, data);
       } else {
         if (!opts.jwks) return bad("\u53D7\u3051\u4ED8\u3051\u306A\u3044\u7F72\u540D\u65B9\u5F0F\u3067\u3059");
-        const kid = header.kid;
+        const kid = header2.kid;
         if (typeof kid !== "string" || kid === "" || kid.length > 256) return bad("\u30AD\u30FC\u306E\u756A\u53F7\uFF08kid\uFF09\u304C\u3042\u308A\u307E\u305B\u3093");
         const key = await publicKey(alg, kid);
         if (!key) return bad("\u77E5\u3089\u306A\u3044\u30AD\u30FC\u3067\u7F72\u540D\u3055\u308C\u3066\u3044\u307E\u3059");
@@ -1244,6 +1248,9 @@ var REFRESH_TTL_MIN = 60;
 var REFRESH_TTL_MAX = 3456e4;
 var CODE_TTL_MIN = 10;
 var CODE_TTL_MAX = 600;
+var APP_SCOPES = Object.freeze({ INVITE_ACCEPT: "invite_accept" });
+var KNOWN_SCOPES = [APP_SCOPES.INVITE_ACCEPT];
+var SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 async function pkceChallenge(verifier) {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
@@ -1282,8 +1289,10 @@ function checkClients(a) {
     if (typeof it.app !== "string" || !APP_ID_RE.test(it.app)) return null;
     if (typeof it.aud !== "string" || it.aud.length < 1 || it.aud.length > 200) return null;
     if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS || !uris.every(validRedirectUri)) return null;
+    const scopes = it.scopes === void 0 ? [] : it.scopes;
+    if (!Array.isArray(scopes) || !scopes.every((x) => typeof x === "string" && KNOWN_SCOPES.includes(x))) return null;
     if (out.some((c) => c.id === it.client_id)) return null;
-    out.push({ id: it.client_id, app: it.app, aud: it.aud, redirectUris: [...uris] });
+    out.push({ id: it.client_id, app: it.app, aud: it.aud, redirectUris: [...uris], ...scopes.length ? { scopes: [...new Set(scopes)] } : {} });
   }
   return out;
 }
@@ -1307,7 +1316,7 @@ var APP_TOKEN_PATHS = {
 };
 function createAppTokenServer(opts) {
   if (!/^https:\/\/[^/]+$/.test(opts.issuer)) throw new AppTokenConfigError("issuer \u306F https:// \uFF0B \u30DB\u30B9\u30C8\uFF08\u672B\u5C3E\u306E / \u306A\u3057\uFF09\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
-  const clients = checkClients(opts.clients.map((c) => ({ client_id: c.id, app: c.app, aud: c.aud, redirect_uris: c.redirectUris })));
+  const clients = checkClients(opts.clients.map((c) => ({ client_id: c.id, app: c.app, aud: c.aud, redirect_uris: c.redirectUris, ...c.scopes ? { scopes: c.scopes } : {} })));
   if (!clients) throw new AppTokenConfigError("\u30A2\u30D7\u30EA\u306E\u767B\u9332\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   const access = parseTtl(opts.ttl?.access, DEFAULT_ACCESS_TTL, ACCESS_TTL_MIN, ACCESS_TTL_MAX);
   const refresh = parseTtl(opts.ttl?.refresh, DEFAULT_REFRESH_TTL, REFRESH_TTL_MIN, REFRESH_TTL_MAX);
@@ -1334,7 +1343,7 @@ function createAppTokenServer(opts) {
     if (request.method !== "GET") return oauthError(405, "invalid_request");
     const q = new URL(request.url).searchParams;
     const resume = o.resume;
-    const p = resume ? { client: resume.client, redirect: resume.redirect, challenge: resume.challenge, state: resume.state } : { client: q.get("client_id"), redirect: q.get("redirect_uri"), challenge: q.get("code_challenge"), state: q.get("state") };
+    const p = resume ? { client: resume.client, redirect: resume.redirect, challenge: resume.challenge, state: resume.state, scope: resume.scope ?? null } : { client: q.get("client_id"), redirect: q.get("redirect_uri"), challenge: q.get("code_challenge"), state: q.get("state"), scope: q.get("scope") };
     const client = clientOf(p.client);
     if (!client || p.redirect === null || !client.redirectUris.includes(p.redirect)) return oauthError(400, "invalid_request", "client_id_or_redirect_uri");
     const redirectUri = p.redirect;
@@ -1354,14 +1363,19 @@ function createAppTokenServer(opts) {
       if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" }, "denied");
       if (q.get("code_challenge_method") !== "S256" || !isCodeChallenge(p.challenge)) return back({ error: "invalid_request" }, "denied");
     }
-    const flow = { client: client.id, redirect: redirectUri, challenge: p.challenge, state: p.state };
-    const person = await hooks.person(request, { forceLogin: !resume && q.get("prompt") === "login" });
+    const scope = p.scope === "" ? null : p.scope;
+    if (scope !== null && !(client.scopes ?? []).includes(scope)) return back({ error: "invalid_scope" }, "denied");
+    const inviteAccept = scope === APP_SCOPES.INVITE_ACCEPT;
+    const flow = { client: client.id, redirect: redirectUri, challenge: p.challenge, state: p.state, ...scope !== null ? { scope } : {} };
+    const got0 = await hooks.person(request, { forceLogin: !resume && (q.get("prompt") === "login" || inviteAccept), scope });
+    const person = typeof got0 === "string" ? got0 : got0 ? got0.person : null;
+    const emailSha256 = inviteAccept && got0 && typeof got0 === "object" && typeof got0.emailSha256 === "string" && SHA256_HEX_RE.test(got0.emailSha256) ? got0.emailSha256 : void 0;
     if (!person) {
       if (resume) return back({ error: "access_denied" }, "denied");
       return hooks.startLogin(flow, { request, reason: "login" });
     }
     const code = randomToken(32);
-    const got = await store.issueCode({ person, client: client.id, redirect: redirectUri, challenge: flow.challenge, codeSha: await sha256Hex(code), ttl: codeTtl });
+    const got = await store.issueCode({ person, client: client.id, redirect: redirectUri, challenge: flow.challenge, codeSha: await sha256Hex(code), ttl: codeTtl, ...emailSha256 ? { emailSha256 } : {} });
     if (got.code === "ok") return back({ code }, "issued");
     if (got.code === "no_person") {
       if (resume) return back({ error: "access_denied" }, "denied_no_person");
@@ -1383,8 +1397,8 @@ function createAppTokenServer(opts) {
     }
     return f;
   }
-  async function mint(client, person, grant, nowSec) {
-    return signJwt(opts.signingKey, { iss: issuer, sub: person, aud: client.aud, exp: nowSec + access, iat: nowSec, jti: randomToken(12), client_id: client.id, gid: grant });
+  async function mint(client, person, grant, nowSec, emailSha256) {
+    return signJwt(opts.signingKey, { iss: issuer, sub: person, aud: client.aud, exp: nowSec + access, iat: nowSec, jti: randomToken(12), client_id: client.id, gid: grant, ...emailSha256 ? { email_sha256: emailSha256 } : {} });
   }
   async function token(request) {
     if (request.method !== "POST") return oauthError(405, "invalid_request");
@@ -1422,7 +1436,8 @@ function createAppTokenServer(opts) {
       if (got.code === "reuse") log({ at: "app_token", reuse: String(grantType) });
       return oauthError(400, got.code === "bad_input" ? "invalid_request" : "invalid_grant");
     }
-    const accessToken = await mint(client, got.person, got.grant, nowSec);
+    const emailSha256 = grantType === "authorization_code" && typeof got.emailSha256 === "string" && SHA256_HEX_RE.test(got.emailSha256) && (client.scopes ?? []).includes(APP_SCOPES.INVITE_ACCEPT) ? got.emailSha256 : void 0;
+    const accessToken = await mint(client, got.person, got.grant, nowSec, emailSha256);
     return noStore(json3(200, { access_token: accessToken, token_type: "Bearer", expires_in: access, refresh_token: refreshToken }));
   }
   async function revoke(request) {
@@ -1506,7 +1521,8 @@ function createMemoryAppTokenStore(opts = {}) {
       if (!SHA_RE.test(i.codeSha) || !i.person || !i.client || !i.redirect || !i.challenge || !(i.ttl > 0)) return { code: "bad_input" };
       if (!active(i.person)) return { code: "no_person" };
       if (codes.has(i.codeSha)) return { code: "bad_input" };
-      codes.set(i.codeSha, { person: i.person, client: i.client, redirect: i.redirect, challenge: i.challenge, expires: sec() + i.ttl, used: false });
+      if (i.emailSha256 !== void 0 && !SHA_RE.test(i.emailSha256)) return { code: "bad_input" };
+      codes.set(i.codeSha, { person: i.person, client: i.client, redirect: i.redirect, challenge: i.challenge, expires: sec() + i.ttl, used: false, emailSha256: i.emailSha256 });
       return { code: "ok" };
     },
     async redeemCode(i) {
@@ -1525,7 +1541,9 @@ function createMemoryAppTokenStore(opts = {}) {
       grants.set(grant, { person: row.person, client: row.client, app: i.app, revoked: false });
       refreshes.set(i.refreshSha, { grant, expires: sec() + i.ttl, used: false });
       row.grant = grant;
-      return { code: "ok", person: row.person, grant };
+      const emailSha256 = row.emailSha256;
+      row.emailSha256 = void 0;
+      return emailSha256 ? { code: "ok", person: row.person, grant, emailSha256 } : { code: "ok", person: row.person, grant };
     },
     async refresh(i) {
       if (!SHA_RE.test(i.refreshSha) || !SHA_RE.test(i.newSha) || !i.client || !(i.ttl > 0) || i.refreshSha === i.newSha) return { code: "bad_input" };
@@ -1636,9 +1654,9 @@ function createAppTokenClient(opts) {
     if (status === 400 && typeof body.error === "string") throw new AuthorizationError(body.error);
     throw new TemporaryFailure();
   }
-  let inflight = null;
+  let inflight2 = null;
   function refreshOnce(refreshToken) {
-    inflight ??= (async () => {
+    inflight2 ??= (async () => {
       try {
         const r = await post("/app/token", { grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken });
         if (r.status === 200) return await saveFrom(r.body);
@@ -1648,10 +1666,10 @@ function createAppTokenClient(opts) {
         }
         throw new TemporaryFailure();
       } finally {
-        inflight = null;
+        inflight2 = null;
       }
     })();
-    return inflight;
+    return inflight2;
   }
   return {
     async startAuthorization(o = {}) {
@@ -1665,6 +1683,7 @@ function createAppTokenClient(opts) {
       u.searchParams.set("code_challenge_method", "S256");
       u.searchParams.set("state", state);
       if (o.forceLogin) u.searchParams.set("prompt", "login");
+      if (o.scope) u.searchParams.set("scope", o.scope);
       return { url: u.toString(), state, verifier };
     },
     async finishAuthorization(pending, callbackUrl) {
@@ -1794,9 +1813,9 @@ function createDeviceVerifier(opts) {
   const nonces = opts.nonces ?? createDedupe({ windowMs: DEVICE_NONCE_MS, capacity: 1e5 });
   const fail4 = (code, message) => ({ ok: false, code, message });
   return {
-    async verify({ header, method, path, token, body, who }) {
-      if (!header) return fail4("DEVICE_MISSING", "\u7AEF\u672B\u306E\u8A3C\u660E\u304C\u3042\u308A\u307E\u305B\u3093");
-      const parts = header.split(".");
+    async verify({ header: header2, method, path, token, body, who }) {
+      if (!header2) return fail4("DEVICE_MISSING", "\u7AEF\u672B\u306E\u8A3C\u660E\u304C\u3042\u308A\u307E\u305B\u3093");
+      const parts = header2.split(".");
       if (parts.length !== 5 || parts[0] !== "v1") return fail4("DEVICE_BAD_PROOF", "\u7AEF\u672B\u306E\u8A3C\u660E\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
       const [, pub, tsText, nonce, sig] = parts;
       if (!PUB_RE.test(pub) || !TS_RE.test(tsText) || !NONCE_RE.test(nonce) || !SIG_RE2.test(sig)) {
@@ -2007,10 +2026,10 @@ function createUserGateway(opts) {
       return reject2("DUPLICATE", "id", "\u540C\u3058\u756A\u53F7\u306E\u30C9\u30E9\u30D5\u30C8\u3092\u53D7\u3051\u53D6\u308A\u6E08\u307F\u3067\u3059");
     }
     try {
-      const reply2 = await opts.onEnvelope(env, who);
+      const reply3 = await opts.onEnvelope(env, who);
       const body = { ok: true, id: env.id, at: env.at };
-      if (reply2 !== void 0) body.b = reply2;
-      return json2(reply2 === void 0 ? 202 : 200, body);
+      if (reply3 !== void 0) body.b = reply3;
+      return json2(reply3 === void 0 ? 202 : 200, body);
     } catch (error) {
       opts.onError?.({ id: env.id, lane: env.l, error });
       return reject2("HANDLER", "", "\u51E6\u7406\u4E2D\u306B\u554F\u984C\u304C\u8D77\u304D\u307E\u3057\u305F");
@@ -3311,6 +3330,1269 @@ function createTaskBook(opts) {
   };
 }
 
+// love-connect-hub/src/plug-auth.ts
+function createTokenCache() {
+  const m = /* @__PURE__ */ new Map();
+  return {
+    get(key, now) {
+      const hit = m.get(key);
+      if (!hit) return void 0;
+      if (hit.until <= now) {
+        m.delete(key);
+        return void 0;
+      }
+      return hit.value;
+    },
+    set(key, value, until) {
+      m.set(key, { value, until });
+    },
+    delete(key) {
+      m.delete(key);
+    },
+    clear: () => m.clear()
+  };
+}
+var AuthError = class extends Error {
+  /** BAD_SECRET＝値の形が違う／TOKEN_FAILED＝一時トークンが取れない（一時的なこともある）／LOGIN_FAILED＝ログインを断られた（繰り返さない） */
+  code;
+  status;
+  constructor(code, message, status = 0) {
+    super(message);
+    this.name = "AuthError";
+    this.code = code;
+    this.status = status;
+  }
+};
+var encoder4 = new TextEncoder();
+function headerSafe(v, what) {
+  if (/[\r\n\0]/.test(v)) throw new AuthError("BAD_SECRET", `${what}\u306B\u898B\u51FA\u3057\u306B\u5165\u308C\u3089\u308C\u306A\u3044\u6587\u5B57\u304C\u3042\u308A\u307E\u3059`);
+  return v;
+}
+function secretJson(secret, what) {
+  let o;
+  try {
+    o = JSON.parse(secret);
+  } catch {
+    throw new AuthError("BAD_SECRET", `${what}\u304C JSON \u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093`);
+  }
+  if (typeof o !== "object" || o === null || Array.isArray(o)) throw new AuthError("BAD_SECRET", `${what}\u304C JSON \u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093`);
+  return o;
+}
+function str(o, k) {
+  const v = o[k];
+  return typeof v === "string" && v !== "" ? v : void 0;
+}
+function pemToDer(pem, what) {
+  const body = pem.replace(/\\[nr]/g, "\n").replace(/-----(BEGIN|END)[^-]*-----/g, "").replace(/\s+/g, "");
+  try {
+    const bin = atob(body);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    if (out.length === 0) throw new Error();
+    return out;
+  } catch {
+    throw new AuthError("BAD_SECRET", `${what}\u306E\u79D8\u5BC6\u9375\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093`);
+  }
+}
+function b64urlJson(o) {
+  return toBase64Url(encoder4.encode(JSON.stringify(o)));
+}
+var subtle5 = globalThis.crypto.subtle;
+async function importKeyOrFail(p, what) {
+  try {
+    return await p;
+  } catch {
+    throw new AuthError("BAD_SECRET", `${what}\u306E\u79D8\u5BC6\u9375\u3092\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093`);
+  }
+}
+async function signJwt2(header2, claims, key) {
+  const input = `${b64urlJson(header2)}.${b64urlJson(claims)}`;
+  const alg = header2.alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5" } : { name: "ECDSA", hash: "SHA-256" };
+  const sig = new Uint8Array(await subtle5.sign(alg, key, encoder4.encode(input)));
+  return `${input}.${toBase64Url(sig)}`;
+}
+async function cacheKey(type, secret, extra) {
+  return `${type}|${extra}|${await sha256Hex(`${type}|${secret}`)}`;
+}
+async function readToken(resp, what) {
+  if (resp.status < 200 || resp.status > 299) throw new AuthError("TOKEN_FAILED", `${what}\u306E\u4E00\u6642\u30C8\u30FC\u30AF\u30F3\u3092\u53D6\u308C\u307E\u305B\u3093\u3067\u3057\u305F`, resp.status);
+  let o;
+  try {
+    o = await resp.json();
+  } catch {
+    throw new AuthError("TOKEN_FAILED", `${what}\u306E\u4E00\u6642\u30C8\u30FC\u30AF\u30F3\u306E\u8FD4\u4E8B\u304C\u8AAD\u3081\u307E\u305B\u3093`, resp.status);
+  }
+  const token = typeof o.access_token === "string" ? o.access_token : "";
+  if (!token) throw new AuthError("TOKEN_FAILED", `${what}\u306E\u4E00\u6642\u30C8\u30FC\u30AF\u30F3\u306E\u8FD4\u4E8B\u304C\u8AAD\u3081\u307E\u305B\u3093`, resp.status);
+  const ei = typeof o.expires_in === "number" && o.expires_in > 0 ? o.expires_in : 3600;
+  const refresh = typeof o.refresh_token === "string" && o.refresh_token ? o.refresh_token : void 0;
+  return refresh ? { token: headerSafe(token, what), expiresIn: ei, refresh } : { token: headerSafe(token, what), expiresIn: ei };
+}
+var MARGIN_SEC = 300;
+function untilOf(now, expiresInSec) {
+  return now + Math.max(30, expiresInSec - MARGIN_SEC) * 1e3;
+}
+var HEADER_NAME_RE = /^[a-z0-9-]{1,64}$/;
+var LOGIN_ID_NAMES = ["id", "user", "username", "user_id", "userid", "login", "login_id", "loginid", "email", "mail", "mail_address", "email_address", "account", "account_id"];
+var LOGIN_PASSWORD_NAMES = ["password", "pass", "passwd", "pw", "pwd"];
+function parseLogin(secret) {
+  const o = secretJson(secret, "\u30ED\u30B0\u30A4\u30F3\u60C5\u5831");
+  const fields = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k.startsWith("__")) continue;
+    if (typeof v === "string" && v !== "") fields[k] = v;
+  }
+  const pick = (names) => names.map((n2) => fields[n2]).find((v) => v !== void 0);
+  const id = pick(LOGIN_ID_NAMES);
+  const password = pick(LOGIN_PASSWORD_NAMES);
+  if (id === void 0 || password === void 0) throw new AuthError("BAD_SECRET", "\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u306B ID \u304B\u30D1\u30B9\u30EF\u30FC\u30C9\u304C\u3042\u308A\u307E\u305B\u3093");
+  return { id, password, fields };
+}
+function loginField(l, item) {
+  if (item === "id") return l.id;
+  if (item === "password") return l.password;
+  return l.fields[item];
+}
+var none = {
+  name: "none",
+  needsKey: false,
+  headerName: () => "authorization",
+  headers: async () => ({})
+};
+var header = {
+  name: "header",
+  needsKey: true,
+  check(cfg) {
+    if (typeof cfg.name !== "string" || !HEADER_NAME_RE.test(cfg.name)) return "\u898B\u51FA\u3057\u306E\u540D\u524D\uFF08name\uFF09\u306F\u5C0F\u6587\u5B57\u306E\u82F1\u6570\u5B57\u3068 - \u3067\u3059";
+    if (cfg.prefix !== void 0 && (typeof cfg.prefix !== "string" || /[\r\n]/.test(cfg.prefix))) return "prefix \u306F\u6539\u884C\u306E\u7121\u3044\u6587\u5B57\u5217\u3067\u3059";
+    return void 0;
+  },
+  headerName: (cfg) => String(cfg.name),
+  async headers({ secret, cfg }) {
+    const prefix = typeof cfg.prefix === "string" ? cfg.prefix : "";
+    return { [String(cfg.name)]: headerSafe(prefix + secret, "API \u30AD\u30FC") };
+  }
+};
+var bearer = {
+  name: "bearer",
+  needsKey: true,
+  headerName: () => "authorization",
+  async headers({ secret }) {
+    return { authorization: `Bearer ${headerSafe(secret, "API \u30AD\u30FC")}` };
+  }
+};
+var basic = {
+  name: "basic",
+  needsKey: true,
+  keyKinds: ["apikey", "login"],
+  headerName: () => "authorization",
+  async headers({ secret, keyKind }) {
+    let pair = secret;
+    if (keyKind === "login") {
+      const l = parseLogin(secret);
+      if (l.id.includes(":")) throw new AuthError("BAD_SECRET", "basic \u306E ID \u306B : \u306F\u4F7F\u3048\u307E\u305B\u3093");
+      pair = `${l.id}:${l.password}`;
+    }
+    if (!pair.includes(":")) throw new AuthError("BAD_SECRET", "basic \u306E\u5024\u306F\u300C\u5229\u7528\u8005\u540D:\u30D1\u30B9\u30EF\u30FC\u30C9\u300D\u306E\u5F62\u3067\u3059");
+    return { authorization: `Basic ${btoa(String.fromCharCode(...encoder4.encode(headerSafe(pair, "API \u30AD\u30FC"))))}` };
+  }
+};
+var GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+var GOOGLE_SCOPE_RE = /^https:\/\/www\.googleapis\.com\/auth\/[a-z0-9._-]+(?: https:\/\/www\.googleapis\.com\/auth\/[a-z0-9._-]+)*$/;
+var googleSa = {
+  name: "google-sa",
+  needsKey: true,
+  check(cfg) {
+    if (typeof cfg.scope !== "string" || !GOOGLE_SCOPE_RE.test(cfg.scope)) return "\u7BC4\u56F2\uFF08scope\uFF09\u306F https://www.googleapis.com/auth/\u2026 \u3067\u3059\uFF08\u8907\u6570\u306F\u7A7A\u767D\u3067\u533A\u5207\u308B\uFF09";
+    return void 0;
+  },
+  headerName: () => "authorization",
+  async headers({ secret, cfg, now, fetch: fetch2, cache }) {
+    const scope = String(cfg.scope);
+    const ck = await cacheKey("google-sa", secret, scope);
+    const hit = cache.get(ck, now());
+    if (hit) return { authorization: `Bearer ${hit}` };
+    const sa = secretJson(secret, "\u30B5\u30FC\u30D3\u30B9\u30A2\u30AB\u30A6\u30F3\u30C8");
+    const email = str(sa, "client_email");
+    const pem = str(sa, "private_key");
+    if (!email || !pem) throw new AuthError("BAD_SECRET", "\u30B5\u30FC\u30D3\u30B9\u30A2\u30AB\u30A6\u30F3\u30C8\u306B client_email\u30FBprivate_key \u304C\u3042\u308A\u307E\u305B\u3093");
+    const key = await importKeyOrFail(
+      subtle5.importKey("pkcs8", pemToDer(pem, "\u30B5\u30FC\u30D3\u30B9\u30A2\u30AB\u30A6\u30F3\u30C8"), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]),
+      "\u30B5\u30FC\u30D3\u30B9\u30A2\u30AB\u30A6\u30F3\u30C8"
+    );
+    const iat = Math.floor(now() / 1e3);
+    const jwt = await signJwt2({ alg: "RS256", typ: "JWT" }, { iss: email, scope, aud: GOOGLE_TOKEN_URL, iat, exp: iat + 3600 }, key);
+    const resp = await fetch2(
+      new Request(GOOGLE_TOKEN_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: jwt }).toString(),
+        redirect: "manual"
+      })
+    );
+    const t = await readToken(resp, "Google");
+    cache.set(ck, t.token, untilOf(now(), t.expiresIn));
+    return { authorization: `Bearer ${t.token}` };
+  }
+};
+var ID_RE4 = /^[A-Za-z0-9-]{1,64}$/;
+var jwtEs256 = {
+  name: "jwt-es256",
+  needsKey: true,
+  check(cfg) {
+    for (const k of ["iss", "kid", "aud", "typ"]) {
+      if (cfg[k] !== void 0 && (typeof cfg[k] !== "string" || !/^[A-Za-z0-9._:/-]{1,128}$/.test(cfg[k]))) return `${k} \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093`;
+    }
+    if (cfg.ttlSec !== void 0 && !(Number.isInteger(cfg.ttlSec) && cfg.ttlSec >= 60 && cfg.ttlSec <= 3600)) return "ttlSec \u306F 60\u301C3600 \u306E\u6574\u6570\u3067\u3059";
+    if (cfg.scheme !== void 0 && (typeof cfg.scheme !== "string" || !/^[A-Za-z]{1,20}$/.test(cfg.scheme))) return "scheme \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    if (cfg.header !== void 0 && (typeof cfg.header !== "string" || !HEADER_NAME_RE.test(cfg.header))) return "header \u306F\u5C0F\u6587\u5B57\u306E\u82F1\u6570\u5B57\u3068 - \u3067\u3059";
+    return void 0;
+  },
+  headerName: (cfg) => typeof cfg.header === "string" ? cfg.header : "authorization",
+  async headers({ secret, cfg, now, cache }) {
+    const headerName = typeof cfg.header === "string" ? cfg.header : "authorization";
+    const scheme = typeof cfg.scheme === "string" ? cfg.scheme : "bearer";
+    const ck = await cacheKey("jwt-es256", secret, `${cfg.iss ?? ""}|${cfg.kid ?? ""}|${cfg.aud ?? ""}`);
+    const hit = cache.get(ck, now());
+    if (hit) return { [headerName]: `${scheme} ${hit}` };
+    let pem = secret;
+    let iss = typeof cfg.iss === "string" ? cfg.iss : void 0;
+    let kid = typeof cfg.kid === "string" ? cfg.kid : void 0;
+    if (secret.trimStart().startsWith("{")) {
+      const o = secretJson(secret, "\u7F72\u540D\u306E\u79D8\u5BC6\u9375");
+      pem = str(o, "key") ?? "";
+      iss ??= str(o, "teamId") ?? str(o, "issuerId");
+      kid ??= str(o, "keyId");
+    }
+    if (!pem.includes("PRIVATE KEY")) throw new AuthError("BAD_SECRET", "\u7F72\u540D\u306E\u79D8\u5BC6\u9375\uFF08.p8\uFF09\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+    if (!iss || !ID_RE4.test(iss) || !kid || !ID_RE4.test(kid)) throw new AuthError("BAD_SECRET", "\u767A\u884C\u8005\uFF08iss\uFF09\u3068\u79D8\u5BC6\u9375\u306E ID\uFF08kid\uFF09\u304C\u8981\u308A\u307E\u3059");
+    const key = await importKeyOrFail(
+      subtle5.importKey("pkcs8", pemToDer(pem, "\u7F72\u540D"), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]),
+      "\u7F72\u540D"
+    );
+    const iat = Math.floor(now() / 1e3);
+    const head = { alg: "ES256", kid };
+    if (typeof cfg.typ === "string") head.typ = cfg.typ;
+    const claims = { iss, iat };
+    let until = now() + 3e6;
+    if (typeof cfg.aud === "string") {
+      const ttl = typeof cfg.ttlSec === "number" ? cfg.ttlSec : 1200;
+      claims.exp = iat + ttl;
+      claims.aud = cfg.aud;
+      until = now() + Math.max(30, ttl - 60) * 1e3;
+    }
+    const jwt = await signJwt2(head, claims, key);
+    cache.set(ck, jwt, until);
+    return { [headerName]: `${scheme} ${jwt}` };
+  }
+};
+var vapid = {
+  name: "vapid",
+  needsKey: true,
+  headerName: () => "authorization",
+  async headers({ secret, url, now, cache }) {
+    const aud = url.origin;
+    const ck = await cacheKey("vapid", secret, aud);
+    const hit = cache.get(ck, now());
+    if (hit) return { authorization: hit };
+    const o = secretJson(secret, "VAPID \u306E\u516C\u958B\u9375\u30FB\u79D8\u5BC6\u9375");
+    const pub = str(o, "publicKey");
+    const priv = str(o, "privateKey");
+    const sub = str(o, "subject");
+    if (!pub || !priv || !sub || !/^(https:\/\/\S+|mailto:[^\s@]+@[^\s@]+)$/.test(sub)) {
+      throw new AuthError("BAD_SECRET", "VAPID \u306E\u5024\u306B publicKey\u30FBprivateKey\u30FBsubject\uFF08https: \u304B mailto:\uFF09\u304C\u8981\u308A\u307E\u3059");
+    }
+    let raw;
+    try {
+      raw = fromBase64Url(pub);
+      fromBase64Url(priv);
+    } catch {
+      throw new AuthError("BAD_SECRET", "VAPID \u306E\u516C\u958B\u9375\u30FB\u79D8\u5BC6\u9375\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF08base64url\uFF09");
+    }
+    if (raw.length !== 65 || raw[0] !== 4) throw new AuthError("BAD_SECRET", "VAPID \u306E\u516C\u958B\u9375\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+    const key = await importKeyOrFail(
+      subtle5.importKey(
+        "jwk",
+        { kty: "EC", crv: "P-256", x: toBase64Url(raw.subarray(1, 33)), y: toBase64Url(raw.subarray(33, 65)), d: priv, ext: false },
+        { name: "ECDSA", namedCurve: "P-256" },
+        false,
+        ["sign"]
+      ),
+      "VAPID"
+    );
+    const iat = Math.floor(now() / 1e3);
+    const jwt = await signJwt2({ typ: "JWT", alg: "ES256" }, { aud, exp: iat + 12 * 3600, sub }, key);
+    const value = `vapid t=${jwt}, k=${pub}`;
+    cache.set(ck, value, now() + 3e6);
+    return { authorization: value };
+  }
+};
+var oauthRefresh = {
+  name: "oauth-refresh",
+  needsKey: true,
+  check(cfg) {
+    if (typeof cfg.tokenUrl !== "string") return "tokenUrl \u304C\u8981\u308A\u307E\u3059";
+    let u;
+    try {
+      u = new URL(cfg.tokenUrl);
+    } catch {
+      return "tokenUrl \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    }
+    if (u.protocol !== "https:") return "tokenUrl \u306F https \u306B\u3057\u3066\u304F\u3060\u3055\u3044";
+    if (cfg.clientAuth !== void 0 && cfg.clientAuth !== "body" && cfg.clientAuth !== "basic") return "clientAuth \u306F body \u304B basic \u3067\u3059";
+    if (cfg.scope !== void 0 && (typeof cfg.scope !== "string" || /[\r\n]/.test(cfg.scope))) return "scope \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    return void 0;
+  },
+  headerName: () => "authorization",
+  async headers({ secret, cfg, now, fetch: fetch2, cache }) {
+    const tokenUrl = String(cfg.tokenUrl);
+    const ck = await cacheKey("oauth-refresh", secret, tokenUrl);
+    const hit = cache.get(ck, now());
+    if (hit) return { authorization: `Bearer ${hit}` };
+    let refresh = secret;
+    let clientId;
+    let clientSecret;
+    if (secret.trimStart().startsWith("{")) {
+      const o = secretJson(secret, "\u30EA\u30D5\u30EC\u30C3\u30B7\u30E5\u30C8\u30FC\u30AF\u30F3");
+      refresh = str(o, "refresh_token") ?? "";
+      clientId = str(o, "client_id");
+      clientSecret = str(o, "client_secret");
+    }
+    refresh = cache.get(`${ck}|rt`, Number.MAX_SAFE_INTEGER - 1) ?? refresh;
+    if (!refresh) throw new AuthError("BAD_SECRET", "\u30EA\u30D5\u30EC\u30C3\u30B7\u30E5\u30C8\u30FC\u30AF\u30F3\u304C\u3042\u308A\u307E\u305B\u3093");
+    const form = new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh });
+    if (typeof cfg.scope === "string") form.set("scope", cfg.scope);
+    const headers = { "content-type": "application/x-www-form-urlencoded", accept: "application/json" };
+    if (clientId) {
+      if (cfg.clientAuth === "basic") {
+        headers.authorization = `Basic ${btoa(String.fromCharCode(...encoder4.encode(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret ?? "")}`)))}`;
+      } else {
+        form.set("client_id", clientId);
+        if (clientSecret) form.set("client_secret", clientSecret);
+      }
+    }
+    const resp = await fetch2(new Request(tokenUrl, { method: "POST", headers, body: form.toString(), redirect: "manual" }));
+    const t = await readToken(resp, "OAuth");
+    if (t.refresh) cache.set(`${ck}|rt`, t.refresh, Number.MAX_SAFE_INTEGER);
+    cache.set(ck, t.token, untilOf(now(), t.expiresIn));
+    return { authorization: `Bearer ${t.token}` };
+  }
+};
+var FORM_FIELD_RE = /^[A-Za-z0-9_.\-[\]]{1,64}$/;
+var LOGIN_ITEM_RE = /^[A-Za-z][A-Za-z0-9_]{0,30}$/;
+var TOKEN_FIELD_RE = /^[A-Za-z0-9_]{1,64}(?:\.[A-Za-z0-9_]{1,64}){0,3}$/;
+var FORM_SESSION_TTL_SEC = 1800;
+var inflight = /* @__PURE__ */ new WeakMap();
+function loginCfg(cfg) {
+  const l = cfg.login;
+  return typeof l === "object" && l !== null && !Array.isArray(l) ? l : {};
+}
+function tokenAt(o, path) {
+  let v = o;
+  for (const k of path.split(".")) v = typeof v === "object" && v !== null ? v[k] : void 0;
+  return typeof v === "string" && v !== "" ? v : void 0;
+}
+var formLogin = {
+  name: "form-login",
+  needsKey: true,
+  keyKinds: ["login"],
+  onRefused: "relogin",
+  check(cfg) {
+    const l = cfg.login;
+    if (typeof l !== "object" || l === null || Array.isArray(l)) return "login\uFF08url\u30FBfields\u30FBsession\uFF09\u304C\u8981\u308A\u307E\u3059";
+    const c = l;
+    if (typeof c.url !== "string") return "login.url \u304C\u8981\u308A\u307E\u3059";
+    try {
+      if (new URL(c.url).protocol !== "https:") return "login.url \u306F https \u306B\u3057\u3066\u304F\u3060\u3055\u3044";
+    } catch {
+      return "login.url \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    }
+    const f = c.fields;
+    if (typeof f !== "object" || f === null || Array.isArray(f)) return "login.fields\uFF08\u5024\u306E\u9805\u76EE\u540D: \u753B\u9762\u306E\u6B04\u306E\u540D\u524D\uFF09\u304C\u8981\u308A\u307E\u3059";
+    const ent = Object.entries(f);
+    if (ent.length > 10) return "login.fields \u306F 10 \u500B\u307E\u3067\u3067\u3059";
+    for (const [item, name] of ent) {
+      if (!LOGIN_ITEM_RE.test(item)) return "login.fields \u306E\u9805\u76EE\u540D\u306F\u82F1\u6570\u5B57\u3068 _ \u3067\u3059";
+      if (typeof name !== "string" || !FORM_FIELD_RE.test(name)) return "login.fields \u306E\u6B04\u306E\u540D\u524D\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    }
+    if (!("id" in f) || !("password" in f)) return "login.fields \u306B\u306F id \u3068 password \u304C\u8981\u308A\u307E\u3059";
+    if (c.session !== "cookie" && c.session !== "token") return "login.session \u306F cookie \u304B token \u3067\u3059";
+    if (c.body !== void 0 && c.body !== "form" && c.body !== "json") return "login.body \u306F form \u304B json \u3067\u3059";
+    if (c.tokenField !== void 0 && (typeof c.tokenField !== "string" || !TOKEN_FIELD_RE.test(c.tokenField))) return "login.tokenField \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    if (c.sessionCookie !== void 0 && (typeof c.sessionCookie !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/.test(c.sessionCookie))) return "login.sessionCookie \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093";
+    if (c.ttlSec !== void 0 && !(Number.isInteger(c.ttlSec) && c.ttlSec >= 60 && c.ttlSec <= 86400)) return "login.ttlSec \u306F 60\u301C86400 \u306E\u6574\u6570\u3067\u3059";
+    return void 0;
+  },
+  ownUrls: (cfg) => typeof loginCfg(cfg).url === "string" ? [String(loginCfg(cfg).url)] : [],
+  headerName: (cfg) => loginCfg(cfg).session === "token" ? "authorization" : "cookie",
+  async forget({ secret, cfg, now, cache }, used) {
+    const ck = await cacheKey("form-login", secret, String(loginCfg(cfg).url));
+    const hit = cache.get(ck, now());
+    if (hit === void 0) return;
+    const cur = loginCfg(cfg).session === "token" ? `Bearer ${hit}` : hit;
+    if (used && Object.values(used)[0] !== cur) return;
+    cache.delete(ck);
+  },
+  async headers({ secret, cfg, now, fetch: fetch2, cache }) {
+    const c = loginCfg(cfg);
+    const url = String(c.url);
+    const token = c.session === "token";
+    const wrap = (v) => token ? { authorization: `Bearer ${v}` } : { cookie: v };
+    const ck = await cacheKey("form-login", secret, url);
+    const hit = cache.get(ck, now());
+    if (hit) return wrap(hit);
+    let runs = inflight.get(cache);
+    if (!runs) inflight.set(cache, runs = /* @__PURE__ */ new Map());
+    let p = runs.get(ck);
+    if (!p) {
+      p = (async () => {
+        const l = parseLogin(secret);
+        const body = {};
+        for (const [item, name] of Object.entries(c.fields)) {
+          const v2 = loginField(l, item);
+          if (v2 === void 0) throw new AuthError("BAD_SECRET", `\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u306B\u9805\u76EE ${item} \u304C\u3042\u308A\u307E\u305B\u3093`);
+          body[name] = v2;
+        }
+        const json3 = c.body === "json";
+        const resp = await fetch2(
+          new Request(url, {
+            method: "POST",
+            headers: { "content-type": json3 ? "application/json" : "application/x-www-form-urlencoded", accept: token ? "application/json" : "*/*" },
+            body: json3 ? JSON.stringify(body) : new URLSearchParams(body).toString(),
+            redirect: "manual"
+          })
+        );
+        if (resp.status === 0 || resp.status === 429 || resp.status >= 500) throw new AuthError("TOKEN_FAILED", "\u30ED\u30B0\u30A4\u30F3\u753B\u9762\u304C\u4E00\u6642\u7684\u306B\u7B54\u3048\u307E\u305B\u3093", resp.status);
+        if (resp.status >= 400 || resp.status < 200) throw new AuthError("LOGIN_FAILED", "\u30ED\u30B0\u30A4\u30F3\u3092\u65AD\u3089\u308C\u307E\u3057\u305F", resp.status);
+        if (resp.status >= 300) {
+          const loc = resp.headers.get("location");
+          let back = false;
+          try {
+            back = loc !== null && new URL(loc, url).pathname === new URL(url).pathname;
+          } catch {
+            back = false;
+          }
+          if (back) throw new AuthError("LOGIN_FAILED", "\u30ED\u30B0\u30A4\u30F3\u3092\u65AD\u3089\u308C\u307E\u3057\u305F", resp.status);
+        }
+        let v;
+        if (token) {
+          let o;
+          try {
+            o = await resp.json();
+          } catch {
+            throw new AuthError("LOGIN_FAILED", "\u30ED\u30B0\u30A4\u30F3\u306E\u8FD4\u4E8B\u304B\u3089\u30C8\u30FC\u30AF\u30F3\u3092\u8AAD\u3081\u307E\u305B\u3093", resp.status);
+          }
+          v = typeof c.tokenField === "string" ? tokenAt(o, c.tokenField) : tokenAt(o, "access_token") ?? tokenAt(o, "token");
+        } else {
+          const pairs = resp.headers.getSetCookie().map((s2) => s2.split(";")[0].trim()).filter((s2) => /^[^=\s;,]+=/.test(s2));
+          const named = typeof c.sessionCookie === "string" ? pairs.some((s2) => s2.startsWith(`${c.sessionCookie}=`) && s2.length > String(c.sessionCookie).length + 1) : true;
+          v = pairs.length > 0 && named ? pairs.join("; ") : void 0;
+        }
+        if (v === void 0) throw new AuthError("LOGIN_FAILED", "\u30ED\u30B0\u30A4\u30F3\u306E\u8FD4\u4E8B\u306B\u30BB\u30C3\u30B7\u30E7\u30F3\u304C\u3042\u308A\u307E\u305B\u3093", resp.status);
+        headerSafe(v, "\u30BB\u30C3\u30B7\u30E7\u30F3");
+        const ttl = typeof c.ttlSec === "number" ? c.ttlSec : FORM_SESSION_TTL_SEC;
+        cache.set(ck, v, now() + ttl * 1e3);
+        return v;
+      })();
+      runs.set(ck, p);
+      p.then(
+        () => runs.delete(ck),
+        () => runs.delete(ck)
+      );
+    }
+    return wrap(await p);
+  }
+};
+var DEFAULT_AUTH_TYPES = authRegistry([none, header, bearer, basic, googleSa, jwtEs256, vapid, oauthRefresh, formLogin]);
+function authRegistry(types, base) {
+  const m = new Map(base ?? []);
+  for (const t of types) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(t.name)) throw new Error(`\u8A8D\u8A3C\u306E\u578B\u306E\u540D\u524D\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF1A${t.name}`);
+    if (m.has(t.name)) throw new Error(`\u8A8D\u8A3C\u306E\u578B\u306E\u540D\u524D\u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059\uFF1A${t.name}`);
+    m.set(t.name, t);
+  }
+  return m;
+}
+function legacyAuth(s2) {
+  if (s2.startsWith("header:")) return { type: "header", name: s2.slice(7).toLowerCase() };
+  if (s2.startsWith("google:")) return { type: "google-sa", scope: s2.slice(7) };
+  if (s2 === "apns") return { type: "jwt-es256" };
+  if (/^[a-z][a-z0-9-]{0,31}$/.test(s2)) return { type: s2 };
+  return void 0;
+}
+
+// love-connect-hub/src/plug.ts
+var HOOK_PATH_PREFIX = "/lch/v1/hook/";
+var DEFAULT_VAULT_HUBS = /* @__PURE__ */ new Set(["heavyworker"]);
+var PLUG_KEY_RE = /^(env|vault):([A-Z][A-Z0-9_]{1,63})$/;
+function parsePlugKey(ref) {
+  const m = PLUG_KEY_RE.exec(ref);
+  return m ? { store: m[1], name: m[2] } : void 0;
+}
+var DEFAULT_VERIFY_NAMES = /* @__PURE__ */ new Set(["hmac-sha256", "svix"]);
+var HUB_RE2 = /^[a-z][a-z0-9]{0,31}$/;
+var NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+var FORMAT_RE3 = /^[a-z][a-z0-9]*(?:\.[a-z0-9][a-z0-9_-]*){1,7}$/;
+var HOST_RE = /^(?:\*\.)?(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+var PATH_RE = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,255}$/;
+var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+var PLUG_ID_RE = /^[a-z][a-z0-9._-]{0,63}$/;
+function hostAllowed(hosts, hostname) {
+  const h = hostname.toLowerCase();
+  return hosts.some((x) => x.startsWith("*.") ? h.length > x.length - 1 && h.endsWith(x.slice(1)) : x === h);
+}
+function pathAllowed(paths, pathname) {
+  return paths.length === 0 || paths.some((p) => pathname === p || pathname.startsWith(p) && (p.endsWith("/") || pathname[p.length] === "/"));
+}
+function toAuth(a) {
+  if (a === void 0) return { type: "none" };
+  if (typeof a === "string") return legacyAuth(a);
+  if (typeof a === "object" && a !== null && typeof a.type === "string") return a;
+  return void 0;
+}
+function readPlug(hub, name, raw, opts) {
+  const problems = [];
+  const bad3 = (code, message) => problems.push({ code, hub, plug: name, message });
+  const d = typeof raw === "string" ? { f: raw } : raw;
+  if (typeof d !== "object" || d === null) {
+    bad3("BAD_DECLARATION", "\u30D7\u30E9\u30B0\u306E\u5BA3\u8A00\u306E\u5F62\u3067\u306F\u3042\u308A\u307E\u305B\u3093");
+    return { problems };
+  }
+  if (!NAME_RE.test(name)) bad3("BAD_DECLARATION", "\u30D7\u30E9\u30B0\u306E\u540D\u524D\u306F\u5C0F\u6587\u5B57\u306E\u82F1\u6570\u5B57\u30FB_\u30FB- \u3067\u3059\uFF0832 \u6587\u5B57\u307E\u3067\uFF09");
+  if (d.id !== void 0 && (typeof d.id !== "string" || !PLUG_ID_RE.test(d.id))) bad3("BAD_DECLARATION", "id \u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
+  const f = d.f;
+  const lane = typeof f === "string" ? f.split(".")[0] : void 0;
+  if (typeof f !== "string" || !FORMAT_RE3.test(f) || lane !== "api" && lane !== "ai" || f.split(".")[1] !== hub) {
+    bad3("BAD_DECLARATION", `\u5F62\u5F0F\u306F api.${hub}.\u2026 \u304B ai.${hub}.\u2026 \u3067\u3059`);
+  }
+  const hosts = Array.from(d.hosts ?? [], (h) => String(h).toLowerCase());
+  for (const h of hosts) {
+    if (h.includes("://")) bad3("NOT_HTTPS", `\u5B9B\u5148\u306F\u30DB\u30B9\u30C8\u540D\u3060\u3051\u3092\u66F8\u304D\u307E\u3059\uFF08https \u306B\u9650\u308A\u307E\u3059\uFF09\uFF1A${h.slice(0, 80)}`);
+    else if (!HOST_RE.test(h)) bad3("BAD_DECLARATION", `\u5B9B\u5148\u306E\u30DB\u30B9\u30C8\u540D\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF1A${h.slice(0, 80)}`);
+  }
+  const paths = Array.from(d.paths ?? [], String);
+  for (const p of paths) if (!PATH_RE.test(p)) bad3("BAD_DECLARATION", `\u30D1\u30B9\u306E\u982D\u306F / \u3067\u59CB\u3081\u307E\u3059\uFF1A${p.slice(0, 80)}`);
+  const auth = toAuth(d.auth);
+  const type = auth ? opts.authTypes.get(auth.type) : void 0;
+  if (!auth || !type) {
+    bad3("UNKNOWN_AUTH", `\u8A8D\u8A3C\u306E\u578B\u304C\u4E00\u89A7\u306B\u3042\u308A\u307E\u305B\u3093\uFF1A${String(typeof d.auth === "string" ? d.auth : auth?.type ?? "").slice(0, 80)}`);
+  } else {
+    const msg = type.check?.(auth);
+    if (msg) bad3(msg.includes("https") ? "NOT_HTTPS" : "BAD_DECLARATION", `\u8A8D\u8A3C\u306E\u578B ${type.name}\uFF1A${msg}`);
+  }
+  let key = null;
+  if (d.key !== void 0) {
+    const k = typeof d.key === "string" ? parsePlugKey(d.key) : void 0;
+    if (!k) bad3("BAD_DECLARATION", "API \u30AD\u30FC\u306E\u7F6E\u304D\u5834\u6240\u306F env:\u5927\u6587\u5B57\u306E\u540D\u524D \u304B vault:\u5927\u6587\u5B57\u306E\u540D\u524D \u3067\u3059");
+    else if (k.store === "vault" && !opts.vaultHubs.has(hub)) {
+      bad3("VAULT_NOT_ALLOWED", "vault:\u540D\u524D \u306F\u4FDD\u7BA1\u5EAB\u3092\u6301\u3064\u30CF\u30D6\uFF08HeavyWorker\uFF09\u306E\u30D7\u30E9\u30B0\u3060\u3051\u304C\u4F7F\u3048\u307E\u3059\u3002\u307B\u304B\u306E\u30CF\u30D6\u306F env:\u540D\u524D \u3092\u66F8\u304D\u307E\u3059");
+    } else key = d.key;
+  }
+  if (type?.needsKey && d.key === void 0) bad3("NO_KEY_REF", `\u8A8D\u8A3C\u306E\u578B ${type.name} \u306B\u306F API \u30AD\u30FC\u306E\u7F6E\u304D\u5834\u6240\uFF08key\uFF09\u304C\u8981\u308A\u307E\u3059`);
+  if (type && !type.needsKey && d.key !== void 0) bad3("BAD_DECLARATION", "\u8A8D\u8A3C\u306E\u578B none \u306B API \u30AD\u30FC\u306E\u7F6E\u304D\u5834\u6240\u306F\u66F8\u3051\u307E\u305B\u3093");
+  const keyKind = d.keyKind ?? "apikey";
+  if (keyKind !== "apikey" && keyKind !== "login") bad3("BAD_DECLARATION", "keyKind \u306F apikey \u304B login \u3067\u3059");
+  else if (type?.needsKey && !(type.keyKinds ?? ["apikey"]).includes(keyKind)) {
+    bad3("BAD_DECLARATION", keyKind === "login" ? `\u8A8D\u8A3C\u306E\u578B ${type.name} \u306F\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\uFF08keyKind: 'login'\uFF09\u3092\u8AAD\u3081\u307E\u305B\u3093` : `\u8A8D\u8A3C\u306E\u578B ${type.name} \u306B\u306F keyKind: 'login' \u304C\u8981\u308A\u307E\u3059`);
+  }
+  if (auth && type?.ownUrls && !type.check?.(auth)) {
+    for (const s2 of type.ownUrls(auth)) {
+      let u;
+      try {
+        u = new URL(s2);
+      } catch {
+        u = void 0;
+      }
+      if (!u || u.protocol !== "https:") bad3("NOT_HTTPS", `\u8A8D\u8A3C\u306E\u578B ${type.name} \u306E\u9001\u308A\u5148\u306F https \u3067\u3059`);
+      else if (!hostAllowed(hosts, u.hostname)) bad3("BAD_DECLARATION", `\u8A8D\u8A3C\u306E\u578B ${type.name} \u306E\u9001\u308A\u5148\u306E\u30DB\u30B9\u30C8 ${u.hostname.slice(0, 80)} \u304C hosts \u306B\u3042\u308A\u307E\u305B\u3093`);
+    }
+  }
+  if (d.secretBody !== void 0 && typeof d.secretBody !== "boolean") bad3("BAD_DECLARATION", "secretBody \u306F true \u304B false \u3067\u3059");
+  const attempts = d.attempts ?? 1;
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 4) bad3("BAD_DECLARATION", "attempts \u306F 1\u301C4 \u306E\u6574\u6570\u3067\u3059");
+  if (d.expires !== void 0 && (typeof d.expires !== "string" || !DATE_RE.test(d.expires) || Number.isNaN(Date.parse(d.expires)))) {
+    bad3("BAD_DECLARATION", "expires \u306F YYYY-MM-DD \u3067\u3059");
+  }
+  let webhook;
+  if (d.webhook !== void 0) {
+    const w = d.webhook;
+    const wl = typeof w?.f === "string" ? w.f.split(".")[0] : void 0;
+    if (typeof w?.f !== "string" || !FORMAT_RE3.test(w.f) || wl !== "event" && wl !== "api" || w.f.split(".")[1] !== hub) {
+      bad3("BAD_DECLARATION", `Webhook \u306E\u5F62\u5F0F\u306F event.${hub}.\u2026 \u304B api.${hub}.\u2026 \u3067\u3059`);
+    }
+    if (w?.path !== `${HOOK_PATH_PREFIX}${name}`) bad3("BAD_HOOK_PATH", `Webhook \u306E\u53D7\u4FE1\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306E\u30D1\u30B9\u306F ${HOOK_PATH_PREFIX}${name} \u3067\u3059`);
+    const v = w?.verify;
+    if (!v || typeof v.type !== "string" || !opts.verifyTypes.has(v.type)) {
+      bad3("UNKNOWN_VERIFY", `\u7F72\u540D\u306E\u578B\u304C\u4E00\u89A7\u306B\u3042\u308A\u307E\u305B\u3093\uFF1A${String(v?.type ?? "").slice(0, 40)}`);
+    }
+    if (!v || typeof v.key !== "string") bad3("NO_KEY_REF", "Webhook \u306E\u7F72\u540D\u30B7\u30FC\u30AF\u30EC\u30C3\u30C8\u306E\u7F6E\u304D\u5834\u6240\uFF08verify.key\uFF09\u304C\u8981\u308A\u307E\u3059");
+    else {
+      try {
+        if (parseKeyRef(v.key).store !== "env") bad3("BAD_DECLARATION", "\u7F72\u540D\u30B7\u30FC\u30AF\u30EC\u30C3\u30C8\u306E\u7F6E\u304D\u5834\u6240\u306F env:\u540D\u524D \u3060\u3051\u3067\u3059");
+      } catch {
+        bad3("BAD_DECLARATION", "\u7F72\u540D\u30B7\u30FC\u30AF\u30EC\u30C3\u30C8\u306E\u7F6E\u304D\u5834\u6240\u306F env:\u5927\u6587\u5B57\u306E\u540D\u524D \u3067\u3059");
+      }
+    }
+    if (v?.toleranceSec !== void 0 && !(Number.isInteger(v.toleranceSec) && v.toleranceSec >= 1 && v.toleranceSec <= 3600)) {
+      bad3("BAD_DECLARATION", "toleranceSec \u306F 1\u301C3600 \u306E\u6574\u6570\u3067\u3059");
+    }
+    if (w && v) webhook = Object.freeze({ f: w.f, path: w.path, verify: Object.freeze({ ...v }) });
+  }
+  let relay;
+  if (d.relay !== void 0) {
+    const r = d.relay;
+    if (lane !== "api") bad3("BAD_DECLARATION", "\u4E2D\u7D99\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306E\u30D7\u30E9\u30B0\u306E\u5F62\u5F0F\u306F api \u3067\u3059");
+    if (type && type.name !== "none") bad3("BAD_DECLARATION", "\u4E2D\u7D99\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306F\u4E2D\u8EAB\u3092\u6697\u53F7\u306E\u307E\u307E\u901A\u3059\u306E\u3067\u3001\u8A8D\u8A3C\u306E\u578B\u306F none \u3067\u3059");
+    if (r?.type === "https") relay = Object.freeze({ type: "https" });
+    else if (r?.type === "tcp") {
+      const m = typeof r.to === "string" ? /^([a-z0-9.-]+):(\d{1,5})$/.exec(r.to.toLowerCase()) : null;
+      const port = m ? Number(m[2]) : 0;
+      if (!m || port < 1 || port > 65535) bad3("BAD_DECLARATION", "Web \u4EE5\u5916\u306E\u4E2D\u7D99\u306E\u5B9B\u5148\uFF08to\uFF09\u306F \u30DB\u30B9\u30C8\u540D:\u756A\u53F7 \u3067\u3059");
+      else if (m[1].startsWith("*") || !hosts.includes(m[1])) bad3("BAD_DECLARATION", "\u4E2D\u7D99\u306E\u5B9B\u5148\u306E\u30DB\u30B9\u30C8\u540D\u306F hosts \u306B\u66F8\u3044\u305F\u7269\uFF08\u5B8C\u5168\u4E00\u81F4\uFF09\u3067\u3059");
+      relay = Object.freeze({ type: "tcp", to: String(r.to).toLowerCase() });
+    } else bad3("BAD_DECLARATION", "\u4E2D\u7D99\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8\u306E\u578B\u306F https \u304B tcp \u3067\u3059");
+  }
+  if (problems.length > 0 || !auth || lane === void 0 || !isLane(lane)) return { problems };
+  const route = Object.freeze({
+    hub,
+    name,
+    ...d.id !== void 0 ? { id: d.id } : {},
+    f,
+    lane,
+    hosts: Object.freeze(hosts),
+    paths: Object.freeze(paths),
+    auth: Object.freeze({ ...auth }),
+    key,
+    keyKind,
+    secretBody: d.secretBody === true,
+    attempts,
+    ...webhook ? { webhook } : {},
+    ...relay ? { relay } : {},
+    ...d.expires !== void 0 ? { expires: d.expires } : {}
+  });
+  return { route, problems };
+}
+function resolve(opts) {
+  return { authTypes: opts.authTypes ?? DEFAULT_AUTH_TYPES, verifyTypes: opts.verifyTypes ?? DEFAULT_VERIFY_NAMES, vaultHubs: opts.vaultHubs ?? DEFAULT_VAULT_HUBS };
+}
+function build(hubs, opts) {
+  const o = resolve(opts);
+  const problems = [];
+  const routes = /* @__PURE__ */ new Map();
+  const hooks = /* @__PURE__ */ new Map();
+  const hostRoute = /* @__PURE__ */ new Map();
+  const names = /* @__PURE__ */ new Map();
+  const formats = {};
+  const seenHubs = /* @__PURE__ */ new Set();
+  const addFormat = (f) => {
+    const lane = f.split(".")[0];
+    (formats[lane] ??= /* @__PURE__ */ new Set()).add(f);
+  };
+  for (const h of hubs) {
+    if (!HUB_RE2.test(h.hub)) {
+      problems.push({ code: "BAD_DECLARATION", hub: String(h.hub).slice(0, 40), plug: "", message: "\u30CF\u30D6 ID \u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093" });
+      continue;
+    }
+    if (seenHubs.has(h.hub)) problems.push({ code: "BAD_DECLARATION", hub: h.hub, plug: "", message: "\u30CF\u30D6 ID \u304C\u91CD\u8907\u3057\u3066\u3044\u307E\u3059" });
+    seenHubs.add(h.hub);
+    const entries = [...Object.entries(h.external ?? {}), ...Object.entries(h.plugs ?? {})];
+    for (const [name, raw] of entries) {
+      const r = readPlug(h.hub, name, raw, o);
+      problems.push(...r.problems);
+      if (names.has(name)) problems.push({ code: "NAME_OVERLAP", hub: h.hub, plug: name, message: `\u30D7\u30E9\u30B0\u306E\u540D\u524D ${name} \u304C ${names.get(name)} \u306B\u3082\u3042\u308A\u307E\u3059` });
+      else names.set(name, h.hub);
+      const route = r.route;
+      if (!route) continue;
+      if (routes.has(route.f)) {
+        problems.push({ code: "FORMAT_OVERLAP", hub: h.hub, plug: name, message: `\u5F62\u5F0F ${route.f} \u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059` });
+        continue;
+      }
+      for (const host of route.hosts) {
+        const owner = hostRoute.get(host);
+        if (owner !== void 0 && routes.get(owner)?.hub !== h.hub) {
+          problems.push({ code: "HOST_OVERLAP", hub: h.hub, plug: name, message: `\u5B9B\u5148 ${host} \u306F ${owner} \u306B\u3082\u3042\u308A\u307E\u3059` });
+        }
+        if (owner === void 0 && !host.startsWith("*.")) hostRoute.set(host, route.f);
+      }
+      routes.set(route.f, route);
+      addFormat(route.f);
+      if (route.webhook) {
+        if (hooks.has(route.webhook.path)) {
+          problems.push({ code: "HOOK_PATH_OVERLAP", hub: h.hub, plug: name, message: `Webhook \u306E\u53D7\u4FE1\u30A8\u30F3\u30C9\u30DD\u30A4\u30F3\u30C8 ${route.webhook.path} \u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059` });
+        } else hooks.set(route.webhook.path, route);
+        if (routes.has(route.webhook.f) || [...hooks.values()].some((x) => x !== route && x.webhook?.f === route.webhook.f)) {
+          problems.push({ code: "FORMAT_OVERLAP", hub: h.hub, plug: name, message: `\u5F62\u5F0F ${route.webhook.f} \u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059` });
+        }
+        addFormat(route.webhook.f);
+      }
+    }
+  }
+  for (const r of hooks.values()) {
+    if (routes.has(r.webhook.f)) {
+      problems.push({ code: "FORMAT_OVERLAP", hub: r.hub, plug: r.name, message: `\u5F62\u5F0F ${r.webhook.f} \u304C\u9001\u308B\u5F62\u5F0F\u3068\u91CD\u306A\u3063\u3066\u3044\u307E\u3059` });
+    }
+  }
+  return { table: { routes, hooks, formats, hostRoute }, problems: dedupeProblems(problems) };
+}
+function dedupeProblems(ps) {
+  const seen = /* @__PURE__ */ new Set();
+  return ps.filter((p) => {
+    const k = `${p.code}|${p.hub}|${p.plug}|${p.message}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+function checkPlugs(hubs, opts = {}) {
+  return build(hubs, opts).problems;
+}
+var PlugDeclarationError = class extends Error {
+  problems;
+  constructor(problems) {
+    super(`\u30D7\u30E9\u30B0\u306E\u5BA3\u8A00\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF1A${problems.map((p) => `${p.hub}/${p.plug} ${p.code} ${p.message}`).join(" \uFF0F ")}`);
+    this.name = "PlugDeclarationError";
+    this.problems = problems;
+  }
+};
+function buildPlugTable(hubs, opts = {}) {
+  const b = build(hubs, opts);
+  if (b.problems.length > 0) throw new PlugDeclarationError(b.problems);
+  return b.table;
+}
+
+// love-connect-hub/src/outbound.ts
+var OutboundRefused = class extends Error {
+  code;
+  format;
+  constructor(code, format, detail) {
+    super(`\u5916\u3078\u306E\u9001\u4FE1\u3092\u65AD\u308A\u307E\u3057\u305F\uFF1A${code} ${format.slice(0, 80)}${detail ? `\uFF08${detail}\uFF09` : ""}`);
+    this.name = "OutboundRefused";
+    this.code = code;
+    this.format = format;
+  }
+};
+function createMemoryStops() {
+  const m = /* @__PURE__ */ new Map();
+  return {
+    async get(k) {
+      const x = m.get(k);
+      return x ? { ...x } : void 0;
+    },
+    async put(k, s2) {
+      m.set(k, { ...s2 });
+    },
+    async delete(k) {
+      m.delete(k);
+    }
+  };
+}
+function createMemoryLedger() {
+  const m = /* @__PURE__ */ new Map();
+  return {
+    async put(item) {
+      m.set(item.id, { ...item });
+    },
+    async get(id) {
+      const x = m.get(id);
+      return x ? { ...x } : void 0;
+    },
+    async list() {
+      return [...m.values()].map((x) => ({ ...x })).sort((a, b) => a.at - b.at);
+    },
+    async delete(id) {
+      m.delete(id);
+    }
+  };
+}
+var ALWAYS_DROP = ["authorization", "proxy-authorization", "cookie", "host", "content-length", "transfer-encoding", "connection"];
+function parseRetryAfter(v, now) {
+  if (v === null) return void 0;
+  const s2 = v.trim();
+  if (/^\d{1,9}$/.test(s2)) return Number(s2);
+  const t = Date.parse(s2);
+  if (Number.isNaN(t)) return void 0;
+  return Math.max(0, Math.ceil((t - now) / 1e3));
+}
+function toB64(b) {
+  let s2 = "";
+  for (let i = 0; i < b.length; i += 32768) s2 += String.fromCharCode(...b.subarray(i, i + 32768));
+  return btoa(s2);
+}
+function fromB64(s2) {
+  const bin = atob(s2);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function headerList(h) {
+  const out = [];
+  h.forEach((v, k) => out.push([k, v]));
+  return out;
+}
+var stopKey = (co, plug) => `${co}|${plug}`;
+var plugKey = (route) => `${route.hub}.${route.name}`;
+function createOutbound(opts) {
+  if (opts.ledger && !opts.ledgerKey) throw new Error("\u53F0\u5E33\u3092\u4F7F\u3046\u3068\u304D\u306F\u3001\u4E2D\u8EAB\u3092\u6697\u53F7\u5316\u3059\u308B\u30AD\u30FC\uFF08ledgerKey\uFF09\u3082\u6E21\u3057\u3066\u304F\u3060\u3055\u3044");
+  const co = /^[A-Za-z0-9_-]{1,64}$/.test(opts.co) ? opts.co : "unknown";
+  const authTypes = opts.authTypes ?? DEFAULT_AUTH_TYPES;
+  const doFetch = opts.fetch ?? ((r) => fetch(r));
+  const cache = createTokenCache();
+  const stops = opts.stops ?? createMemoryStops();
+  const off = opts.off;
+  const offSet = typeof off === "function" ? void 0 : new Set(Array.from(off ?? []).filter((x) => x !== ""));
+  const isOff = (hub) => typeof off === "function" ? off(hub) : offSet.has(hub);
+  const record = (r) => {
+    try {
+      opts.onRecord?.(r);
+    } catch {
+    }
+  };
+  function gate(f) {
+    const route = opts.table.routes.get(f);
+    if (!route) return { ok: false, code: "NOT_DECLARED" };
+    if (isOff(route.hub)) return { ok: false, code: "HUB_OFF" };
+    return { ok: true, route };
+  }
+  async function secretOf(route) {
+    if (route.key === null) return "";
+    const k = parsePlugKey(route.key);
+    if (!k) return void 0;
+    let v;
+    if (k.store === "env") v = opts.read(k.name);
+    else if (opts.vault) {
+      try {
+        v = await opts.vault(k.name);
+      } catch {
+        v = void 0;
+      }
+    }
+    const s2 = typeof v === "string" ? v.trim() : "";
+    return s2 === "" ? void 0 : s2;
+  }
+  async function isStopped(route) {
+    if (authTypes.get(route.auth.type)?.onRefused !== "relogin") return false;
+    return await stops.get(stopKey(co, plugKey(route))) !== void 0;
+  }
+  async function seal(id, s2) {
+    return sealBody({ co, id }, JSON.stringify(s2), opts.ledgerKey);
+  }
+  async function toLedger(prev, id, route, s2, at, status, last, notBefore) {
+    if (!opts.ledger) return void 0;
+    const item = {
+      id,
+      hub: route.hub,
+      f: route.f,
+      at: prev?.at ?? at,
+      tries: (prev?.tries ?? 0) + 1,
+      status,
+      last,
+      co,
+      sealed: prev?.sealed ?? await seal(id, s2),
+      ...notBefore !== void 0 ? { notBefore } : {},
+      ...prev?.bodyless ?? route.secretBody ? { bodyless: true } : {}
+    };
+    await opts.ledger.put(item);
+    return id;
+  }
+  function refuse2(f, code, route, env, extra = {}) {
+    record({ f, ok: false, code, ...route ? { hub: route.hub, plug: route.name, ...route.id ? { plugId: route.id } : {} } : {}, ...env ? { env: redact(env) } : {}, ...extra });
+    throw new OutboundRefused(code, f);
+  }
+  async function run(f, req, prev) {
+    const g = gate(f);
+    if (!g.ok) {
+      refuse2(f, g.code, void 0, void 0, prev ? { retryOf: prev.id } : {});
+    }
+    const route = g.route;
+    let u;
+    try {
+      u = new URL(req.url);
+    } catch {
+      refuse2(f, "BAD_URL", route);
+    }
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || !hostAllowed(route.hosts, u.hostname) || !pathAllowed(route.paths, u.pathname)) {
+      refuse2(f, "HOST_NOT_ALLOWED", route);
+    }
+    const method = (req.method ?? "GET").toUpperCase();
+    if (!/^[A-Z]{1,16}$/.test(method)) refuse2(f, "BAD_URL", route);
+    if (req.body !== void 0 && (method === "GET" || method === "HEAD")) refuse2(f, "BAD_URL", route);
+    let env;
+    try {
+      env = await createSender({ co, by: route.hub, now: opts.now }).make(route.lane, route.f, {
+        c: 1,
+        b: { m: method, u: u.host + u.pathname },
+        ...req.tk !== void 0 ? { tk: req.tk } : {}
+      });
+      const r = checkEnvelope(env, { formats: opts.table.formats });
+      if (!r.ok) throw new Error(r.code);
+    } catch {
+      refuse2(f, "BAD_ENVELOPE", route);
+    }
+    const ledgerId = prev?.id ?? env.id;
+    const retryOf = prev ? { retryOf: prev.id } : {};
+    const type = authTypes.get(route.auth.type);
+    if (!type) refuse2(f, "NO_KEY", route, env, retryOf);
+    const headers = new Headers(req.headers);
+    for (const h of ALWAYS_DROP) headers.delete(h);
+    headers.delete(type.headerName(route.auth));
+    const stored = route.secretBody ? {
+      url: u.toString(),
+      method,
+      headers: [],
+      ...req.tk !== void 0 ? { tk: req.tk } : {},
+      ...typeof req.secretName === "string" && req.secretName !== "" ? { secretName: req.secretName.slice(0, 256) } : {}
+    } : {
+      url: u.toString(),
+      method,
+      headers: headerList(headers),
+      ...req.body === void 0 ? {} : typeof req.body === "string" ? { body: { t: req.body } } : { body: { b64: toB64(req.body) } },
+      ...req.tk !== void 0 ? { tk: req.tk } : {}
+    };
+    const secret = await secretOf(route);
+    if (secret === void 0) {
+      const ledgered2 = await toLedger(prev, ledgerId, route, stored, env.at, 0, "NO_KEY");
+      refuse2(f, "NO_KEY", route, env, { ...retryOf, ...ledgered2 ? { ledgered: ledgered2 } : {} });
+    }
+    if (await isStopped(route)) {
+      const ledgered2 = await toLedger(prev, ledgerId, route, stored, env.at, 0, "LOGIN_STOPPED");
+      refuse2(f, "LOGIN_STOPPED", route, env, { ...retryOf, ...ledgered2 ? { ledgered: ledgered2 } : {} });
+    }
+    const dl = LANES[route.lane].deadlineMs;
+    const ctx = { secret, keyKind: route.keyKind, cfg: route.auth, url: u, now: opts.now, fetch: doFetch, cache };
+    let last = null;
+    let retryAfter;
+    let authFailed = false;
+    let loginFailed = false;
+    let used;
+    const attemptAll = () => withRetry(
+      async () => {
+        let add2;
+        try {
+          add2 = await type.headers(ctx);
+          used = add2;
+        } catch (e) {
+          authFailed = true;
+          if (e instanceof AuthError && e.code === "LOGIN_FAILED") loginFailed = true;
+          if (e instanceof AuthError && e.code === "TOKEN_FAILED") return { status: e.status === 0 ? 0 : e.status >= 500 || e.status === 429 ? e.status : 401 };
+          return { status: 401 };
+        }
+        authFailed = false;
+        const h = new Headers(headers);
+        for (const [k, v] of Object.entries(add2)) h.set(k, v);
+        const body = req.body === void 0 ? void 0 : typeof req.body === "string" ? req.body : req.body;
+        const resp = await doFetch(new Request(u, { method, headers: h, ...body !== void 0 ? { body } : {}, redirect: "manual" }));
+        last = resp;
+        retryAfter = parseRetryAfter(resp.headers.get("retry-after"), opts.now());
+        return retryAfter !== void 0 ? { status: resp.status, retryAfterSec: retryAfter, value: resp } : { status: resp.status, value: resp };
+      },
+      {
+        attempts: route.attempts,
+        now: opts.now,
+        // Retry-After を守る：締め切りまでなら言われた時間を待つ。越えるなら待たずに台帳へ
+        maxMs: dl > 0 ? dl : 5e3,
+        ...dl > 0 ? { deadlineAt: env.at + dl } : {},
+        ...opts.sleep ? { sleep: opts.sleep } : {},
+        ...opts.random ? { random: opts.random } : {}
+      }
+    );
+    let res = await attemptAll();
+    let attempts = res.attempts;
+    const refusedByApi = () => !res.ok && !authFailed && (res.status === 401 || res.status === 403);
+    const relogin = type.onRefused === "relogin";
+    let relogged = false;
+    if (relogin && refusedByApi()) {
+      relogged = true;
+      await type.forget?.(ctx, used);
+      res = await attemptAll();
+      attempts += res.attempts;
+    }
+    if (res.ok) {
+      if (prev && opts.ledger) await opts.ledger.delete(prev.id);
+      record({ hub: route.hub, plug: route.name, ...route.id ? { plugId: route.id } : {}, f, env: redact(env), ok: true, status: res.value.status, attempts, ...retryOf });
+      return { ok: true, status: res.value.status, response: res.value, id: env.id, attempts };
+    }
+    const stop = relogin && (loginFailed || relogged && !res.ok && !authFailed && res.status === 401);
+    if (stop) {
+      const at = opts.now();
+      await stops.put(stopKey(co, plugKey(route)), { at, code: "LOGIN_FAILED", f: route.f });
+      try {
+        opts.onNotice?.({
+          hub: route.hub,
+          plug: route.name,
+          ...route.id ? { plugId: route.id } : {},
+          f: route.f,
+          code: "LOGIN_FAILED",
+          at,
+          notice: { level: "error", summary: `\u30D7\u30E9\u30B0 ${route.name} \u306E\u30ED\u30B0\u30A4\u30F3\u306B\u5931\u6557\u3057\u305F\u306E\u3067\u6B62\u3081\u307E\u3057\u305F\u3002\u30ED\u30B0\u30A4\u30F3\u60C5\u5831\u3092\u78BA\u304B\u3081\u3066\u5165\u308C\u76F4\u3057\u3066\u304F\u3060\u3055\u3044` }
+        });
+      } catch {
+      }
+    }
+    const st = res.status;
+    const keep = stop || authFailed || st === 401 || st === 403 || res.reason !== "NOT_RETRYABLE";
+    const notBefore = retryAfter !== void 0 ? opts.now() + retryAfter * 1e3 : void 0;
+    const last2 = stop ? "LOGIN_FAILED" : authFailed ? "NO_KEY" : res.reason;
+    const ledgered = keep ? await toLedger(prev, ledgerId, route, stored, env.at, st, last2, notBefore) : void 0;
+    if (!keep && prev && opts.ledger) await opts.ledger.delete(prev.id);
+    record({
+      hub: route.hub,
+      plug: route.name,
+      ...route.id ? { plugId: route.id } : {},
+      f,
+      env: redact(env),
+      ok: false,
+      status: st,
+      attempts,
+      reason: stop ? "LOGIN_FAILED" : authFailed ? "AUTH" : res.reason,
+      ...ledgered ? { ledgered } : {},
+      ...retryOf
+    });
+    return { ok: false, status: st, response: last, id: env.id, attempts, reason: res.reason, ...ledgered ? { ledgered } : {} };
+  }
+  async function resendItem(item) {
+    let s2;
+    try {
+      s2 = JSON.parse(await openBodyText({ co: item.co, id: item.id, b: item.sealed }, opts.ledgerKey));
+    } catch {
+      return { ok: false, id: item.id, code: "NOT_FOUND" };
+    }
+    let req = {
+      url: s2.url,
+      method: s2.method,
+      headers: new Headers(s2.headers),
+      ...s2.body ? { body: "t" in s2.body ? s2.body.t : fromB64(s2.body.b64) } : {},
+      ...s2.tk !== void 0 ? { tk: s2.tk } : {}
+    };
+    if (item.bodyless) {
+      let again;
+      try {
+        again = await opts.refill?.({ id: item.id, hub: item.hub, f: item.f, url: s2.url, method: s2.method, ...s2.secretName !== void 0 ? { secretName: s2.secretName } : {} });
+      } catch {
+        again = void 0;
+      }
+      if (!again || again.body === void 0) return { ok: false, id: item.id, code: "NO_BODY" };
+      req = { ...req, headers: new Headers(again.headers ?? {}), body: again.body, ...s2.secretName !== void 0 ? { secretName: s2.secretName } : {} };
+    }
+    try {
+      return await run(item.f, req, item);
+    } catch (e) {
+      if (e instanceof OutboundRefused) return { ok: false, id: item.id, code: e.code };
+      throw e;
+    }
+  }
+  return {
+    send: (f, req) => run(f, req),
+    async resend(id) {
+      if (!opts.ledger) return { ok: false, id, code: "NOT_FOUND" };
+      const item = await opts.ledger.get(id);
+      if (!item) return { ok: false, id, code: "NOT_FOUND" };
+      return resendItem(item);
+    },
+    async resendAll(filter = {}) {
+      let sent = 0;
+      let failed = 0;
+      if (!opts.ledger) return { sent, failed };
+      for (const item of await opts.ledger.list()) {
+        if (filter.hub !== void 0 && item.hub !== filter.hub) continue;
+        if (filter.f !== void 0 && item.f !== filter.f) continue;
+        if (item.notBefore !== void 0 && item.notBefore > opts.now()) continue;
+        const route = opts.table.routes.get(item.f);
+        if (route && await isStopped(route)) {
+          failed++;
+          continue;
+        }
+        const r = await resendItem(item);
+        if (r.ok) sent++;
+        else failed++;
+      }
+      return { sent, failed };
+    },
+    async allowed(f) {
+      const g = gate(f);
+      if (!g.ok) return g;
+      if (await secretOf(g.route) === void 0) return { ok: false, code: "NO_KEY" };
+      if (await isStopped(g.route)) return { ok: false, code: "LOGIN_STOPPED" };
+      return g;
+    },
+    async resume(plug) {
+      await stops.delete(stopKey(co, plug));
+    }
+  };
+}
+function formatForUrl(table, url) {
+  try {
+    return table.hostRoute.get(new URL(url).hostname.toLowerCase());
+  } catch {
+    return void 0;
+  }
+}
+
+// love-connect-hub/src/webhook.ts
+var subtle6 = globalThis.crypto.subtle;
+var encoder5 = new TextEncoder();
+function hmacKey(raw) {
+  return subtle6.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+}
+function hexToBytes(s2) {
+  if (!/^(?:[0-9a-fA-F]{2})+$/.test(s2)) return void 0;
+  const out = new Uint8Array(s2.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s2.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+function b64ToBytes(s2) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s2)) return void 0;
+  try {
+    const bin = atob(s2);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return void 0;
+  }
+}
+function concat2(...parts) {
+  const out = new Uint8Array(parts.reduce((n2, p) => n2 + p.byteLength, 0));
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.byteLength;
+  }
+  return out;
+}
+var HEADER_NAME_RE2 = /^[a-z0-9-]{1,64}$/;
+var hmacSha256 = {
+  name: "hmac-sha256",
+  async verify({ secret, cfg, headers, body }) {
+    const name = typeof cfg.header === "string" && HEADER_NAME_RE2.test(cfg.header) ? cfg.header : "x-hub-signature-256";
+    const prefix = typeof cfg.prefix === "string" ? cfg.prefix : "sha256=";
+    const got = headers.get(name);
+    if (!got) return { ok: false, code: "NO_SIGNATURE" };
+    if (!got.startsWith(prefix)) return { ok: false, code: "BAD_SIGNATURE" };
+    const sig = cfg.encoding === "base64" ? b64ToBytes(got.slice(prefix.length)) : hexToBytes(got.slice(prefix.length));
+    if (!sig || sig.byteLength !== 32) return { ok: false, code: "BAD_SIGNATURE" };
+    const ok = await subtle6.verify("HMAC", await hmacKey(encoder5.encode(secret)), sig, body);
+    if (!ok) return { ok: false, code: "BAD_SIGNATURE" };
+    const idHeader = typeof cfg.idHeader === "string" && HEADER_NAME_RE2.test(cfg.idHeader) ? cfg.idHeader : void 0;
+    const id = idHeader ? headers.get(idHeader) : null;
+    return id ? { ok: true, deliveryId: id } : { ok: true };
+  }
+};
+var svix = {
+  name: "svix",
+  async verify({ secret, cfg, headers, body, now }) {
+    const id = headers.get("svix-id") ?? headers.get("webhook-id");
+    const ts = headers.get("svix-timestamp") ?? headers.get("webhook-timestamp");
+    const sigs = headers.get("svix-signature") ?? headers.get("webhook-signature");
+    if (!id || !ts || !sigs) return { ok: false, code: "NO_SIGNATURE" };
+    if (!/^\d{1,12}$/.test(ts)) return { ok: false, code: "BAD_SIGNATURE" };
+    const tol = typeof cfg.toleranceSec === "number" ? cfg.toleranceSec : 300;
+    if (Math.abs(Math.floor(now() / 1e3) - Number(ts)) > tol) return { ok: false, code: "STALE" };
+    const keyBytes = b64ToBytes(secret.startsWith("whsec_") ? secret.slice(6) : secret);
+    if (!keyBytes || keyBytes.byteLength === 0) return { ok: false, code: "BAD_SIGNATURE" };
+    const key = await hmacKey(keyBytes);
+    const signed = concat2(encoder5.encode(`${id}.${ts}.`), body);
+    for (const part of sigs.split(" ")) {
+      if (!part.startsWith("v1,")) continue;
+      const sig = b64ToBytes(part.slice(3));
+      if (!sig || sig.byteLength !== 32) continue;
+      if (await subtle6.verify("HMAC", key, sig, signed)) return { ok: true, deliveryId: id, idSigned: true };
+    }
+    return { ok: false, code: "BAD_SIGNATURE" };
+  }
+};
+var DEFAULT_VERIFY_TYPES = verifyRegistry([hmacSha256, svix]);
+function verifyRegistry(types, base) {
+  const m = new Map(base ?? []);
+  for (const t of types) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(t.name)) throw new Error(`\u7F72\u540D\u306E\u578B\u306E\u540D\u524D\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093\uFF1A${t.name}`);
+    if (m.has(t.name)) throw new Error(`\u7F72\u540D\u306E\u578B\u306E\u540D\u524D\u304C\u91CD\u306A\u3063\u3066\u3044\u307E\u3059\uFF1A${t.name}`);
+    m.set(t.name, t);
+  }
+  return m;
+}
+var STATUS = {
+  NOT_FOUND: 404,
+  METHOD: 405,
+  TOO_LARGE: 413,
+  // 自分の側の設定の誤り。相手に後で送り直してもらう
+  NO_KEY: 503,
+  NO_SIGNATURE: 401,
+  BAD_SIGNATURE: 401,
+  STALE: 401,
+  HUB_OFF: 503,
+  BAD_ENVELOPE: 500,
+  HANDLER: 500
+};
+function reply2(code, status = 202, extra = {}) {
+  const body = code ? { ok: false, code } : { ok: true, ...extra };
+  return new Response(JSON.stringify(body), { status: code ? STATUS[code] : status, headers: SECURITY_HEADERS });
+}
+function createWebhookHandler(opts) {
+  const types = opts.verifyTypes ?? DEFAULT_VERIFY_TYPES;
+  const max = opts.maxBytes ?? 1024 * 1024;
+  const off = opts.off;
+  const offSet = typeof off === "function" ? void 0 : new Set(Array.from(off ?? []));
+  const isOff = (hub) => typeof off === "function" ? off(hub) : offSet.has(hub);
+  const record = (r) => {
+    try {
+      opts.onRecord?.(r);
+    } catch {
+    }
+  };
+  return async (req) => {
+    const path = new URL(req.url).pathname;
+    const route = path.startsWith(HOOK_PATH_PREFIX) ? opts.table.hooks.get(path) : void 0;
+    const who = route ? { hub: route.hub, plug: route.name, ...route.id ? { plugId: route.id } : {} } : {};
+    const fail4 = (code, env2) => {
+      record({ ...who, path: path.slice(0, 120), ok: false, code, ...env2 ? { env: redact(env2) } : {} });
+      return reply2(code);
+    };
+    if (!route?.webhook) return fail4("NOT_FOUND");
+    if (req.method !== "POST") return fail4("METHOD");
+    if (isOff(route.hub)) return fail4("HUB_OFF");
+    const w = route.webhook;
+    const type = types.get(w.verify.type);
+    const raw = opts.read(parseKeyRef(w.verify.key).name);
+    const secret = typeof raw === "string" ? raw.trim() : "";
+    if (!type || secret === "") return fail4("NO_KEY");
+    const body = await readLimitedBytes(req, max);
+    if (body === void 0) return fail4("TOO_LARGE");
+    const v = await type.verify({ secret, cfg: w.verify, headers: req.headers, body, now: opts.now });
+    if (!v.ok) return fail4(v.code);
+    let env;
+    try {
+      const h = await sha256Hex(body);
+      const seed = v.deliveryId && v.idSigned ? `id|${v.deliveryId}` : `h|${h}`;
+      const id = (await sha256Hex(`${route.hub}.${route.name}|${seed}`)).slice(0, 32);
+      env = await createSender({ co: opts.co, by: route.hub, now: opts.now }).make(w.f.split(".")[0], w.f, {
+        c: 1,
+        len: body.byteLength,
+        h,
+        id
+      });
+      const r = checkEnvelope(env, { formats: opts.table.formats });
+      if (!r.ok) throw new Error(r.code);
+    } catch {
+      return fail4("BAD_ENVELOPE");
+    }
+    const decoder3 = new TextDecoder("utf-8", { fatal: false });
+    try {
+      const out = await opts.onWebhook({
+        route,
+        env,
+        headers: req.headers,
+        body,
+        text: () => decoder3.decode(body),
+        json: () => JSON.parse(decoder3.decode(body))
+      });
+      record({ ...who, path, ok: true, env: redact(env) });
+      return out ?? reply2(null, 202, { id: env.id });
+    } catch {
+      return fail4("HANDLER", env);
+    }
+  };
+}
+
 // love-connect-hub/src/index.ts
 function compareUrgency(a, b) {
   const p = LANES[a.l].priority - LANES[b.l].priority;
@@ -3330,8 +4612,10 @@ export {
   APPLE_APP_ATTEST_ROOT,
   APPLE_APP_ATTEST_ROOT_SPKI_SHA256,
   APPROVAL_SKEW_MS,
+  APP_SCOPES,
   APP_TOKEN_PATHS,
   AppTokenConfigError,
+  AuthError,
   AuthorizationError,
   BATCH_PART_BYTES,
   CLOSE_POLICY,
@@ -3339,8 +4623,12 @@ export {
   CODE_TTL_MIN,
   CborError,
   DEFAULT_ACCESS_TTL,
+  DEFAULT_AUTH_TYPES,
   DEFAULT_CODE_TTL,
   DEFAULT_REFRESH_TTL,
+  DEFAULT_VAULT_HUBS,
+  DEFAULT_VERIFY_NAMES,
+  DEFAULT_VERIFY_TYPES,
   DEVICE_HEADER,
   DEVICE_HTTP_STATUS,
   DEVICE_NONCE_MS,
@@ -3349,15 +4637,20 @@ export {
   DerError,
   GOOGLE_ATTESTATION_ROOTS,
   HEADER_MAX_BYTES,
+  HOOK_PATH_PREFIX,
   HTTP_PATH,
   HTTP_STATUS,
   LANES,
   LANE_NAMES,
+  LOGIN_ID_NAMES,
+  LOGIN_PASSWORD_NAMES,
   MAX_CLIENTS,
   MAX_PREVIOUS_KEYS,
   MAX_REDIRECT_URIS,
   MEDIA_CHUNK_BYTES,
+  OutboundRefused,
   PAIRING_TTL_MS,
+  PlugDeclarationError,
   RAW_MAX_BYTES,
   REFRESH_TTL_MAX,
   REFRESH_TTL_MIN,
@@ -3389,16 +4682,19 @@ export {
   approvalMessage,
   attachSocket,
   attestationChallenge,
+  authRegistry,
   bearerToken,
   bodyBytes,
   buildHubTables,
   buildJwks,
+  buildPlugTable,
   callWithKey,
   canonicalJson,
   certToBase64Url,
   checkAssistSignal,
   checkDraft,
   checkEnvelope,
+  checkPlugs,
   checkVersion,
   compareUrgency,
   createAiAssembler,
@@ -3414,7 +4710,10 @@ export {
   createHttpHandler,
   createMediaAssembler,
   createMemoryAppTokenStore,
+  createMemoryLedger,
+  createMemoryStops,
   createMemoryTokenStorage,
+  createOutbound,
   createReceiver,
   createRestartPolicy,
   createRtcRoom,
@@ -3422,10 +4721,12 @@ export {
   createSender,
   createStreamReorder,
   createTaskBook,
+  createTokenCache,
   createTokenVerifier,
   createUserClient,
   createUserGateway,
   createWebDeviceKey,
+  createWebhookHandler,
   decodeCbor,
   derBits,
   derBool,
@@ -3438,9 +4739,11 @@ export {
   deviceProofHeader,
   deviceProofMessage,
   expectTag,
+  formatForUrl,
   formatTable,
   fromBase64Url,
   generateSigningJwk,
+  hostAllowed,
   importSealKey,
   importSigningKey,
   isCodeChallenge,
@@ -3450,6 +4753,7 @@ export {
   isRetryable,
   isTaskId,
   issuePairingCode,
+  legacyAuth,
   loadSigningKey,
   matchesBody,
   mergeFields,
@@ -3467,11 +4771,15 @@ export {
   parseDer,
   parseKeyDescription,
   parseKeyRef,
+  parseLogin,
+  parsePlugKey,
   parsePreviousJwks,
+  parseRetryAfter,
   parseSeqId,
   parseTtl,
   partCount,
   partId,
+  pathAllowed,
   pkceChallenge,
   planBatch,
   preferVideoCodecs,
@@ -3479,6 +4787,7 @@ export {
   readBody,
   readDer,
   readLimited,
+  readLimitedBytes,
   redact,
   retentionOf,
   rtcBudget,
@@ -3508,6 +4817,7 @@ export {
   verifyDeviceSignature,
   verifyEnvelope,
   verifyOwnJwt,
+  verifyRegistry,
   versionFor,
   withRetry
 };
