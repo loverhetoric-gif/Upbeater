@@ -126,6 +126,8 @@ export interface JobRow {
   cancel_requested: number;
   claimed_at: number | null;
   heartbeat_at: number | null;
+  /** 手順の状態（JSON）。2026-12-04 より前のジョブは無い */
+  steps_json?: string | null;
   finished_at: number | null;
   waiting_notified: number;
   created_at: number;

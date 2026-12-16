@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { MAX_ATTEMPTS, RUNNER_ONLINE_MS, RUNNER_SEEN_INTERVAL_MS } from "../src/routes/runner";
+import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, HEARTBEAT_WRITE_INTERVAL_MS, MAX_ATTEMPTS, RUNNER_ONLINE_MS, RUNNER_SEEN_INTERVAL_MS } from "../src/routes/runner";
 import { noticeWaitingJobs, sweepJobs } from "../src/scheduled";
 import { claim, finish, jobCall, jobsOf, ORIGIN, pushAndRun, registerRepo, registerRunner } from "./helpers";
 
@@ -30,6 +30,61 @@ describe("Runner の生存確認（D1 の書き込みを減らす）", () => {
     const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${t}`, "content-type": "application/json" }, body: JSON.stringify({ labels: ["linux", "gpu"] }) });
     expect(r.status).toBe(204);
     expect(JSON.parse((await seen()).labels)).toEqual(["linux", "gpu"]);
+  });
+});
+
+describe("心拍の記録（D1 の書き込みを減らす）", () => {
+  const hbOf = async (id: string) => (await env.DB.prepare("SELECT heartbeat_at, steps_json FROM jobs WHERE id = ?").bind(id).first<{ heartbeat_at: number; steps_json: string | null }>())!;
+  const step = (status: string) => ({ steps: [{ index: 0, name: "make", status, started_at: 1000 }] });
+
+  it("記録の間隔は心拍の間隔より長く、心拍を 2 回取りこぼしても落ちたとみなさない", () => {
+    expect(HEARTBEAT_WRITE_INTERVAL_MS).toBeGreaterThan(HEARTBEAT_INTERVAL_MS);
+    // 記録が最も古くなるのは「記録の間隔＋心拍 2 回分」の取りこぼし
+    expect(HEARTBEAT_TIMEOUT_MS).toBeGreaterThan(HEARTBEAT_WRITE_INTERVAL_MS + 2 * HEARTBEAT_INTERVAL_MS);
+  });
+
+  it("手順の状態が変わらない心拍は、間隔内なら書かず、間隔を過ぎれば書く", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/ci.yml": one() });
+    const c = (await claim(t)).body;
+    const a = await hbOf(c.job.id);
+    const r = await jobCall(t, c.job.id, c.job_token, "heartbeat");
+    expect(r.body).toMatchObject({ continue: true });
+    expect((await hbOf(c.job.id)).heartbeat_at).toBe(a.heartbeat_at);
+    await env.DB.prepare("UPDATE jobs SET heartbeat_at = ? WHERE id = ?").bind(a.heartbeat_at - HEARTBEAT_WRITE_INTERVAL_MS - 1000, c.job.id).run();
+    await jobCall(t, c.job.id, c.job_token, "heartbeat");
+    expect((await hbOf(c.job.id)).heartbeat_at).toBeGreaterThanOrEqual(a.heartbeat_at);
+  });
+
+  it("手順の状態が変わった心拍は、間隔内でもすぐ書く（同じ状態なら書かない）", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/ci.yml": one() });
+    const c = (await claim(t)).body;
+    const a = await hbOf(c.job.id);
+    await env.DB.prepare("UPDATE jobs SET heartbeat_at = ? WHERE id = ?").bind(a.heartbeat_at - 1000, c.job.id).run();
+    await jobCall(t, c.job.id, c.job_token, "heartbeat", step("running"));
+    const b = await hbOf(c.job.id);
+    expect(JSON.parse(b.steps_json!)["0"].status).toBe("running");
+    expect(b.heartbeat_at).toBeGreaterThanOrEqual(a.heartbeat_at);
+    // 同じ状態をもう一度：書かない
+    await env.DB.prepare("UPDATE jobs SET heartbeat_at = ? WHERE id = ?").bind(b.heartbeat_at - 1000, c.job.id).run();
+    await jobCall(t, c.job.id, c.job_token, "heartbeat", step("running"));
+    expect((await hbOf(c.job.id)).heartbeat_at).toBe(b.heartbeat_at - 1000);
+    // 状態が変わった：書く
+    await jobCall(t, c.job.id, c.job_token, "heartbeat", { steps: [{ index: 0, name: "make", status: "success", exit_code: 0, started_at: 1000, finished_at: 2000 }] });
+    expect(JSON.parse((await hbOf(c.job.id)).steps_json!)["0"].status).toBe("success");
+  });
+
+  it("書かない心拍でも、中断の指示は届く", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/ci.yml": one() });
+    const c = (await claim(t)).body;
+    await env.DB.prepare("UPDATE jobs SET cancel_requested = 1 WHERE id = ?").bind(c.job.id).run();
+    const r = await jobCall(t, c.job.id, c.job_token, "heartbeat");
+    expect(r.body).toMatchObject({ continue: false, cancel: true });
   });
 });
 
@@ -84,7 +139,7 @@ describe("心拍の途絶と時間超過", () => {
     await pushAndRun("a", { ".upbeater/ci.yml": one() });
     const first = (await claim(t)).body;
     expect(first.job.attempt).toBe(1);
-    // Runner が落ちた：心拍が 2 分以上来ない
+    // Runner が落ちた：心拍が 2 分半以上来ない
     expect(await sweepJobs(env, Date.now() + 3 * 60_000)).toEqual({ lost: 1, timedOut: 0 });
     expect((await jobsOf())[0]).toMatchObject({ status: "queued" });
     const second = (await claim(t)).body;
