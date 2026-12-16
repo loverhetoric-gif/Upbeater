@@ -438,3 +438,12 @@ func TestExitSkipEndsJobAsSkipped(t *testing.T) {
 	}
 	e.noLeftovers()
 }
+
+// すでに失敗しているジョブでは、後の手順が 78 で終わっても「見送り」にしない（失敗を隠さない）
+func TestExitSkipDoesNotHideFailure(t *testing.T) {
+	e := setup(t)
+	res := e.exec(e.job("job-skip-fail", sh("exit 1"), hub.Step{Kind: "run", Run: "exit 78", If: "always()"}))
+	if res.Conclusion != "failure" {
+		t.Fatalf("失敗のままになるべき：%+v", res)
+	}
+}

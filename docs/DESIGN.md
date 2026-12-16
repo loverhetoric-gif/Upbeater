@@ -566,7 +566,7 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 
 利用者の決定：「TestFlight をマージの都度ではなく、ある程度まとまってから送る」「Xcode Cloud の使用は月 25 時間の内側に収める」。
 
-- **送り判定は Upbeater に 1 つだけ**：`runner/scripts/upbeater-testflight.mjs`（`runner/install.sh` が Runner の Mac の `~/.upbeater/tools/testflight/bin/upbeater-testflight` に入れる）。各アプリの `.upbeater/testflight.yml` は判定を書き写さず、これを呼ぶだけにする。install.yml（Mac 入れ）は毎回のまま触らない
+- **送り判定は Upbeater に 1 つだけ**：`runner/scripts/upbeater-testflight.mjs`（`runner/install.sh` が Runner の Mac の `~/.upbeater/tools/testflight/bin/upbeater-testflight` に、`.mjs` を呼ぶ入口として入れる）。各アプリの `.upbeater/testflight.yml` は判定を書き写さず、これを呼ぶだけにする。install.yml（Mac 入れ）は毎回のまま触らない
 - **定義の形**（全アプリ共通）：`on` は `schedule: ["*/30 * * * *"]` と `manual`（push は聞かない。マージごとの起こしも `3b` で止める）。ジョブは 2 つ
   1. `gate`（軽いジョブ。`heavy: false`）：`upbeater-testflight decide`。終了コード 0 ＝ この Mac で組み立てて送る、78 ＝ 今回は送らない
   2. 組み立てて送るジョブ（重いジョブ）：`needs: gate` と `if: needs.gate.result == 'success'`。最後の手順で `upbeater-testflight mark-sent`（送れた版の記録）

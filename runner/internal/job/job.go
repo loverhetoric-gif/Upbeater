@@ -352,7 +352,7 @@ func (r *runner) execute(ctx context.Context) (string, string) {
 			r.step(context.Background(), i, name, "cancelled", nil)
 			break
 		}
-		if err == nil && code == ExitSkip {
+		if err == nil && code == ExitSkip && !failed {
 			// 「今回は何もしない」の合図：残りの手順を動かさず、ジョブを「見送り」で終える（失敗にしない）
 			zero := 0
 			r.setOutcome(st.ID, "success", false)

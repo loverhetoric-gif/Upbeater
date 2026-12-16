@@ -281,8 +281,8 @@ async function startXcodeCloud(dir, app, sha, cfg) {
   const hook = join(dir, "xcode-cloud-start.sh");
   if (!existsSync(hook)) return "apple-failure";
   return new Promise((resolve) => {
-    const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit" });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); resolve("timeout"); }, cfg.xcc_timeout_minutes * MIN);
+    const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit", detached: true });
+    const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } resolve("timeout"); }, cfg.xcc_timeout_minutes * MIN);
     child.on("exit", (code) => { clearTimeout(timer); resolve(code === 0 ? "ok" : "apple-failure"); });
     child.on("error", () => { clearTimeout(timer); resolve("apple-failure"); });
   });
