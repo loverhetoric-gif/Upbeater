@@ -19,8 +19,16 @@ import { Masker, resolveSecrets } from "../secrets";
 
 export const RUNNER_TOKEN_PREFIX = "upb_r_";
 export const HEARTBEAT_INTERVAL_MS = 30_000;
-/** 心拍がこの時間途絶えたら、Runner が落ちたとみなす */
-export const HEARTBEAT_TIMEOUT_MS = 2 * 60_000;
+/**
+ * jobs.heartbeat_at を書き直す最短の間隔。手順の状態が変わらない心拍は、前回の記録からこの時間がたつまで書かない
+ * （30 秒ごとの心拍の書き込みを 1 分ごとに減らす。D1 の書き込み行数を減らす）
+ */
+export const HEARTBEAT_WRITE_INTERVAL_MS = 45_000;
+/**
+ * 記録された心拍がこの時間より古ければ、Runner が落ちたとみなす。
+ * 心拍の記録は最大で約 1 分古くなるため、心拍を 2 回続けて取りこぼしても落ちたとみなさない幅を持たせる
+ */
+export const HEARTBEAT_TIMEOUT_MS = 150_000;
 export const MAX_ATTEMPTS = 3;
 /** Runner が「オンライン」とみなされる、最後の生存確認からの時間（受け取り判定・一覧の表示で共通） */
 export const RUNNER_ONLINE_MS = 2 * 60_000;
@@ -182,17 +190,24 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   });
 }
 
+export const HEARTBEAT_SQL = "UPDATE jobs SET heartbeat_at = ?, updated_at = ?, steps_json = COALESCE(?, steps_json) WHERE id = ? AND status = 'claimed'";
+
 export async function handleHeartbeat(req: Request, env: Env, id: string): Promise<Response> {
   const runner = await authRunner(req, env);
   const job = await authJob(req, env, runner, id, true);
   if (job.status !== "claimed") return json({ continue: false, status: job.status, reason: job.reason });
   const now = Date.now();
   const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
-  await env.DB.batch([
+  const steps = stepsJson(b.steps);
+  // 手順の状態が変わった時はすぐ書く（表示を遅らせない）。変わらない時は、前回の記録から間隔がたった時だけ書く
+  const stepsChanged = steps !== null && steps !== job.steps_json;
+  const due = (job.heartbeat_at ?? 0) <= now - HEARTBEAT_WRITE_INTERVAL_MS;
+  const writes = [touchRunner(env, runner.id, now)];
+  if (stepsChanged || due) {
     // 実行中の手順の表示：心拍に載った手順の状態を同じ更新で書く（書き込み行は増えない）
-    env.DB.prepare("UPDATE jobs SET heartbeat_at = ?, updated_at = ?, steps_json = COALESCE(?, steps_json) WHERE id = ? AND status = 'claimed'").bind(now, now, stepsJson(b.steps), id),
-    touchRunner(env, runner.id, now),
-  ]);
+    writes.unshift(env.DB.prepare(HEARTBEAT_SQL).bind(now, now, steps, id));
+  }
+  await env.DB.batch(writes);
   return json({ continue: job.cancel_requested === 0, cancel: job.cancel_requested === 1 });
 }
 
