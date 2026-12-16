@@ -28,6 +28,8 @@ export interface RunAllow {
 /** 固定の許可リスト（HUB. 規格書 第19章 api.upbeater.run.request・WORLD ruler. 設計書 5.131） */
 export const RUN_ALLOW: RunAllow[] = [
   { by: "worldrulers", repo: "loverhetoric-gif/world-rulers.", workflow: ".upbeater/commons-component-update.yml", inputs: { mode: ["update"] } },
+  // 常駐の再起動の道 B（LOVE connect Commons. 0.3.19 §4-6・HUB. 規格書 第19章 版 2.5.22）。対象は WORLD ruler. 本体だけ
+  { by: "worldrulers", repo: "loverhetoric-gif/world-rulers.", workflow: ".upbeater/resident-restart.yml", inputs: { target: ["worldrulers"], force: ["true", "false"] } },
 ];
 
 type Json = Record<string, unknown>;
