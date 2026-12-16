@@ -7,6 +7,7 @@
  *   upbeater-testflight mark-sent   送れた版を記録する（送るジョブの最後に呼ぶ）
  *   upbeater-testflight xcc-outcome <ok|timeout|apple-failure>   Xcode Cloud の結果を記録する（呼び口。起動の本体は別の作業）
  *   upbeater-testflight usage       Xcode Cloud の使用時間（直近 31 日・今日）を表示する
+ *   upbeater-testflight build-number  Mac で組み立てる時のビルド番号を表示する（日時の番号と、App Store Connect の最新＋1 の大きい方）
  *   upbeater-testflight status      このアプリの記録を表示する
  *
  * 送る条件（手動実行は判定なしで送る）：
@@ -37,7 +38,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   max_wait_hours: 4, // 一番古い未送信がこれだけたったら送る
   retry_hold_minutes: 60, // 送ろうとして失敗した後、繰り返さない時間
   xcode_cloud_apps: [], // Xcode Cloud で組み立てる対象（リポジトリ名。最初は空）
-  xcc_estimate_minutes: 10, // 今回の見積もり
+  xcc_estimate_minutes: 8, // 今回の見積もり（実測 8 分。終わった実行が xcc_estimate_samples 回たまったら、その平均の切り上げに置き換える）
+  xcc_estimate_samples: 3,
+  xcode_cloud_targets: {}, // リポジトリ名 → { bundle_id, workflow（既定 Default）, repo_dir（既定 ~/Developer/<リポジトリ名>） }。起動の呼び口が使う
   xcc_month_limit_hours: 20, // 直近 31 日の上限（無料枠 25 時間の内側に収める）
   xcc_day_limit_minutes: 40, // 1 日の上限（今日の合計がこれ未満の時だけ）
   xcc_timeout_minutes: 45, // これで終わらなければ Mac で作り直す
@@ -108,18 +111,41 @@ export function sumUsage(runs, now) {
  * かつ「止めている期間でない」時だけ。それ以外は Mac。
  * @returns {{xcc:boolean, reason:string}}
  */
-export function routeBuild({ now, app, cfg, usage, hold_until }) {
+export function routeBuild({ now, app, cfg, usage, hold_until, estimate }) {
+  const est = estimate ?? cfg.xcc_estimate_minutes;
   if (!cfg.xcode_cloud_apps.includes(app)) return { xcc: false, reason: "Xcode Cloud の対象ではありません。Mac で組み立てます" };
   if (hold_until && now < hold_until) return { xcc: false, reason: "Xcode Cloud を続けて失敗したため、しばらく使いません。Mac で組み立てます" };
   if (!usage) return { xcc: false, reason: "Xcode Cloud の使用時間を確かめられません。Mac で組み立てます" };
   const limit = cfg.xcc_month_limit_hours * 60;
-  if (usage.month_minutes + cfg.xcc_estimate_minutes > limit) {
+  if (usage.month_minutes + est > limit) {
     return { xcc: false, reason: `Xcode Cloud の直近 31 日の使用が ${usage.month_minutes} 分で、見積もりを足すと ${cfg.xcc_month_limit_hours} 時間を超えます。Mac で組み立てます` };
   }
-  if (usage.today_minutes >= cfg.xcc_day_limit_minutes) {
-    return { xcc: false, reason: `Xcode Cloud の今日の使用が ${usage.today_minutes} 分で、1 日の上限（${cfg.xcc_day_limit_minutes} 分）に達しています。Mac で組み立てます` };
+  if (usage.today_minutes + est > cfg.xcc_day_limit_minutes) {
+    return { xcc: false, reason: `Xcode Cloud の今日の使用が ${usage.today_minutes} 分で、見積もりを足すと 1 日の上限（${cfg.xcc_day_limit_minutes} 分）を超えます。Mac で組み立てます` };
   }
   return { xcc: true, reason: `Xcode Cloud で組み立てます（直近 31 日 ${usage.month_minutes} 分・今日 ${usage.today_minutes} 分）` };
+}
+
+/**
+ * 1 回の見積もり（分）。終わった実行が xcc_estimate_samples 回以上たまったら、直近 10 回の平均の切り上げ。足りなければ設定の値
+ * @param {{minutes:number, finished?:boolean}[]} runs
+ */
+export function estimateMinutes(runs, cfg) {
+  const done = (runs || []).filter((r) => r.finished && r.minutes > 0).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10);
+  if (done.length < cfg.xcc_estimate_samples) return cfg.xcc_estimate_minutes;
+  return Math.ceil(done.reduce((t, r) => t + r.minutes, 0) / done.length);
+}
+
+/** Mac で組み立てる時のビルド番号：日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方 */
+export function nextBuildNumber(now, latest) {
+  const d = new Date(now).toISOString().replace(/\D/g, "").slice(0, 12);
+  const l = Number.isFinite(latest) ? latest + 1 : 0;
+  return String(Math.max(Number(d), l));
+}
+
+/** 起動の呼び口へ渡す環境（無料枠の確認は Upbeater が済ませたこと・打ち切りの分数を伝える） */
+export function hookEnv(base, cfg) {
+  return Object.assign({}, base, { XCC_QUOTA_CHECKED: "1", XCC_TIMEOUT_MINUTES: String(cfg.xcc_timeout_minutes) });
 }
 
 /** Xcode Cloud の結果を記録に反映する。ok 以外が続けて回数に達したら、止める期間を付ける */
@@ -168,7 +194,8 @@ export function loadConfig(dir) {
   const cfg = { ...DEFAULT_CONFIG };
   for (const k of Object.keys(DEFAULT_CONFIG)) {
     if (c[k] === undefined) continue;
-    if (Array.isArray(DEFAULT_CONFIG[k])) cfg[k] = Array.isArray(c[k]) ? c[k].filter((x) => typeof x === "string") : DEFAULT_CONFIG[k];
+    if (k === "xcode_cloud_targets") cfg[k] = c[k] && typeof c[k] === "object" && !Array.isArray(c[k]) ? c[k] : {};
+    else if (Array.isArray(DEFAULT_CONFIG[k])) cfg[k] = Array.isArray(c[k]) ? c[k].filter((x) => typeof x === "string") : DEFAULT_CONFIG[k];
     else if (typeof c[k] === "number" && Number.isFinite(c[k]) && c[k] >= 0) cfg[k] = c[k];
   }
   return cfg;
@@ -211,7 +238,7 @@ export async function fetchXccRuns(now = Date.now(), token = ascToken()) {
           const started = a.startedDate || a.createdDate;
           if (!started) continue;
           if (Date.parse(started) < since) { more = false; continue; }
-          out.push({ id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now) });
+          out.push({ id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now), finished: a.executionProgress === "COMPLETE" });
         }
         if (!more || !page.links?.next) break;
         page = await ascGet(page.links.next, token);
@@ -247,14 +274,15 @@ async function cmdDecide(env, now) {
   // 振り分け：Xcode Cloud の対象なら、使用時間を確かめてから呼ぶ。どこかで失敗したら Mac で作る
   if (cfg.xcode_cloud_apps.includes(app)) {
     let usage = null;
+    let runs = [];
     try {
-      const runs = await fetchXccRuns(now);
+      runs = await fetchXccRuns(now);
       writeJson(join(dir, "xcode-cloud-usage.json"), { updated_at: now, runs });
       usage = sumUsage(runs, now);
     } catch (e) {
       log(`Xcode Cloud の使用時間を読めません（${e.message}）`);
     }
-    const r = routeBuild({ now, app, cfg, usage, hold_until: d.state.xcc_hold_until });
+    const r = routeBuild({ now, app, cfg, usage, hold_until: d.state.xcc_hold_until, estimate: estimateMinutes(runs, cfg) });
     log(`振り分け：${r.reason}`);
     if (r.xcc) {
       const outcome = await startXcodeCloud(dir, app, head, cfg);
@@ -281,7 +309,7 @@ async function startXcodeCloud(dir, app, sha, cfg) {
   const hook = join(dir, "xcode-cloud-start.sh");
   if (!existsSync(hook)) return "apple-failure";
   return new Promise((resolve) => {
-    const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit", detached: true });
+    const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit", detached: true, env: hookEnv(process.env, cfg) });
     const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } resolve("timeout"); }, cfg.xcc_timeout_minutes * MIN);
     child.on("exit", (code) => { clearTimeout(timer); resolve(code === 0 ? "ok" : "apple-failure"); });
     child.on("error", () => { clearTimeout(timer); resolve("apple-failure"); });
@@ -323,16 +351,39 @@ async function cmdUsage(env, now) {
   log(`Xcode Cloud：直近 31 日 ${u.month_minutes} 分（${(u.month_minutes / 60).toFixed(1)} 時間）・今日 ${u.today_minutes} 分・実行 ${runs.length} 件`);
 }
 
+/** App Store Connect にある、このアプリの最新のビルド番号（無ければ null）。Xcode Cloud が使った番号も含む */
+export async function fetchLatestBuild(bundleId, token = ascToken()) {
+  const app = await ascGet(`/v1/apps?filter%5BbundleId%5D=${encodeURIComponent(bundleId)}&limit=2`, token);
+  const id = app.data?.[0]?.id;
+  if (!id) return null;
+  const b = await ascGet(`/v1/builds?filter%5Bapp%5D=${id}&sort=-uploadedDate&limit=20`, token);
+  const nums = (b.data || []).map((x) => Number(x.attributes?.version)).filter(Number.isFinite);
+  return nums.length ? Math.max(...nums) : null;
+}
+
+async function cmdBuildNumber(env, now) {
+  const cfg = loadConfig(baseDir(env));
+  let latest = null;
+  try {
+    const bid = cfg.xcode_cloud_targets[repoName(env)]?.bundle_id || env.UPBEATER_BUNDLE_ID;
+    if (bid) latest = await fetchLatestBuild(bid);
+  } catch (e) {
+    console.error(`最新のビルド番号を読めません（${e.message}）。日時の番号にします`); // 読めない時は日時の番号（今までどおり）
+  }
+  console.log(nextBuildNumber(now, latest));
+}
+
 export async function main(argv, env = process.env, now = Date.now()) {
   const [cmd, arg] = argv;
   switch (cmd) {
     case "decide": return cmdDecide(env, now);
     case "mark-sent": cmdMarkSent(env, now); return 0;
     case "xcc-outcome": cmdXccOutcome(env, now, arg); return 0;
+    case "build-number": await cmdBuildNumber(env, now); return 0;
     case "usage": await cmdUsage(env, now); return 0;
     case "status": log(JSON.stringify(readJson(join(baseDir(env), `${repoName(env)}.json`), {}), null, 2)); return 0;
     default:
-      console.error("使い方：upbeater-testflight decide | mark-sent | xcc-outcome <ok|timeout|apple-failure> | usage | status");
+      console.error("使い方：upbeater-testflight decide | mark-sent | xcc-outcome <ok|timeout|apple-failure> | usage | build-number | status");
       return 2;
   }
 }

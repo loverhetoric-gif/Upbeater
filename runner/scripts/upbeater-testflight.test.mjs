@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decideSend, routeBuild, sumUsage, ceilMinutes, applyXccOutcome, DEFAULT_CONFIG, loadConfig, main, EXIT_SKIP } from "./upbeater-testflight.mjs";
+import { decideSend, routeBuild, sumUsage, ceilMinutes, applyXccOutcome, estimateMinutes, nextBuildNumber, hookEnv, DEFAULT_CONFIG, loadConfig, main, EXIT_SKIP } from "./upbeater-testflight.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const cfg = DEFAULT_CONFIG;
@@ -73,10 +73,10 @@ test("振り分け：対象が空なら常に Mac", () => {
 test("振り分け：対象で枠に余裕があれば Xcode Cloud、境目の確認", () => {
   const c = { ...cfg, xcode_cloud_apps: ["X"] };
   assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(0, 0) }).xcc, true);
-  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(1190, 0) }).xcc, true); // 1190+10=1200（20 時間ちょうど）
-  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(1191, 0) }).xcc, false);
-  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(0, 39) }).xcc, true);
-  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(0, 40) }).xcc, false);
+  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(1192, 0) }).xcc, true); // 1192+8=1200（20 時間ちょうど）
+  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(1193, 0) }).xcc, false);
+  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(0, 32) }).xcc, true); // 32+8=40
+  assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: usage(0, 33) }).xcc, false);
   assert.equal(routeBuild({ now: T, app: "X", cfg: c, usage: null }).xcc, false);
   assert.equal(routeBuild({ now: T, app: "Y", cfg: c, usage: usage(0, 0) }).xcc, false);
 });
@@ -121,4 +121,24 @@ test("設定：対象が空の既定・不正な値は無視", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("見積もり：既定 8 分。終わった実行が 3 回たまったら平均の切り上げ", () => {
+  const r = (m, d, f = true) => ({ minutes: m, started_at: `2026-12-${d}T00:00:00Z`, finished: f });
+  assert.equal(estimateMinutes([], cfg), 8);
+  assert.equal(estimateMinutes([r(8, 10), r(9, 11)], cfg), 8);
+  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(9, 12)], cfg), 9); // 26/3=8.67→9
+  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(30, 12, false)], cfg), 8); // 終わっていない実行は数えない
+});
+test("ビルド番号：日時の番号と最新＋1 の大きい方", () => {
+  const now = Date.UTC(2026, 11, 17, 3, 4);
+  assert.equal(nextBuildNumber(now, null), "202612170304");
+  assert.equal(nextBuildNumber(now, 202612170000), "202612170304");
+  assert.equal(nextBuildNumber(now, 202612170500), "202612170501"); // Xcode Cloud が先の番号を使った後
+});
+test("起動の呼び口へ、枠の確認済みと打ち切りの分数を渡す", () => {
+  const e = hookEnv({ A: "1" }, cfg);
+  assert.equal(e.XCC_QUOTA_CHECKED, "1");
+  assert.equal(e.XCC_TIMEOUT_MINUTES, "45");
+  assert.equal(e.A, "1");
 });
