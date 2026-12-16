@@ -124,11 +124,12 @@ test("設定：対象が空の既定・不正な値は無視", () => {
 });
 
 test("見積もり：既定 8 分。終わった実行が 3 回たまったら平均の切り上げ", () => {
-  const r = (m, d, f = true) => ({ minutes: m, started_at: `2026-12-${d}T00:00:00Z`, finished: f });
+  const r = (m, d, f = true) => ({ minutes: m, started_at: `2026-12-${d}T00:00:00Z`, succeeded: f });
   assert.equal(estimateMinutes([], cfg), 8);
   assert.equal(estimateMinutes([r(8, 10), r(9, 11)], cfg), 8);
   assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(9, 12)], cfg), 9); // 26/3=8.67→9
-  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(30, 12, false)], cfg), 8); // 終わっていない実行は数えない
+  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(30, 12, false)], cfg), 8);
+  assert.equal(estimateMinutes([], { ...cfg, xcc_estimate_samples: 0 }), 8); // 0 でも NaN にならない // 成功していない実行は数えない
 });
 test("ビルド番号：日時の番号と最新＋1 の大きい方", () => {
   const now = Date.UTC(2026, 11, 17, 3, 4);

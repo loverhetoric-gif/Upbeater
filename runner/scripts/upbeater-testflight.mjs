@@ -128,12 +128,13 @@ export function routeBuild({ now, app, cfg, usage, hold_until, estimate }) {
 
 /**
  * 1 回の見積もり（分）。終わった実行が xcc_estimate_samples 回以上たまったら、直近 10 回の平均の切り上げ。足りなければ設定の値
- * @param {{minutes:number, finished?:boolean}[]} runs
+ * @param {{minutes:number, succeeded?:boolean}[]} runs
  */
 export function estimateMinutes(runs, cfg) {
-  const done = (runs || []).filter((r) => r.finished && r.minutes > 0).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10);
-  if (done.length < cfg.xcc_estimate_samples) return cfg.xcc_estimate_minutes;
-  return Math.ceil(done.reduce((t, r) => t + r.minutes, 0) / done.length);
+  const done = (runs || []).filter((r) => r.succeeded && r.minutes > 0).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10);
+  if (done.length < Math.max(1, cfg.xcc_estimate_samples)) return cfg.xcc_estimate_minutes;
+  const m = Math.ceil(done.reduce((t, r) => t + r.minutes, 0) / done.length);
+  return Number.isFinite(m) && m > 0 ? m : cfg.xcc_estimate_minutes;
 }
 
 /** Mac で組み立てる時のビルド番号：日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方 */
@@ -238,7 +239,7 @@ export async function fetchXccRuns(now = Date.now(), token = ascToken()) {
           const started = a.startedDate || a.createdDate;
           if (!started) continue;
           if (Date.parse(started) < since) { more = false; continue; }
-          out.push({ id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now), finished: a.executionProgress === "COMPLETE" });
+          out.push({ id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now), succeeded: a.executionProgress === "COMPLETE" && a.completionStatus === "SUCCEEDED" });
         }
         if (!more || !page.links?.next) break;
         page = await ascGet(page.links.next, token);
@@ -310,7 +311,7 @@ async function startXcodeCloud(dir, app, sha, cfg) {
   if (!existsSync(hook)) return "apple-failure";
   return new Promise((resolve) => {
     const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit", detached: true, env: hookEnv(process.env, cfg) });
-    const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } resolve("timeout"); }, cfg.xcc_timeout_minutes * MIN);
+    const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } resolve("timeout"); }, (cfg.xcc_timeout_minutes + 2) * MIN); // 呼び口の打ち切り（XCC_TIMEOUT_MINUTES）が先に働くよう 2 分の余裕を置く
     child.on("exit", (code) => { clearTimeout(timer); resolve(code === 0 ? "ok" : "apple-failure"); });
     child.on("error", () => { clearTimeout(timer); resolve("apple-failure"); });
   });
@@ -356,7 +357,7 @@ export async function fetchLatestBuild(bundleId, token = ascToken()) {
   const app = await ascGet(`/v1/apps?filter%5BbundleId%5D=${encodeURIComponent(bundleId)}&limit=2`, token);
   const id = app.data?.[0]?.id;
   if (!id) return null;
-  const b = await ascGet(`/v1/builds?filter%5Bapp%5D=${id}&sort=-uploadedDate&limit=20`, token);
+  const b = await ascGet(`/v1/builds?filter%5Bapp%5D=${id}&sort=-version&limit=20`, token);
   const nums = (b.data || []).map((x) => Number(x.attributes?.version)).filter(Number.isFinite);
   return nums.length ? Math.max(...nums) : null;
 }
