@@ -1,4 +1,4 @@
-# Upbeater アプリ（iPhone バージョン）を署名してビルド、TestFlight へ送る。手動実行の時だけ動かす。
+# Upbeater アプリ（iPhone バージョン）を署名してビルド、TestFlight へ送る。30 分ごとに送り判定を行い、まとまってから送る（手動実行は判定なしで送る）。
 # - 事前に App Store Connect でアプリ（バンドルID com.upbeater.upbeater）の枠を作っておく（API では作れない）
 # - 署名と送信には App Store Connect API のパスを使う。.p8 ファイルはこの Mac の ~/.appstoreconnect/private_keys/ にだけ置き、リポジトリには入れない
 # - バージョン番号（ビルド番号）は Upbeater の実行番号（リポジトリの中で必ず増える）。app-android.yml と同じ
@@ -7,14 +7,28 @@
 
 name: testflight
 on:
-  manual: {}
+  schedule: ["*/30 * * * *"]   # 30 分ごとに送り判定（まとまってから送る。判定は Runner の Mac の upbeater-testflight）
+  manual: {}                   # 手動実行は判定なしで送る
 env:
   FLUTTER_VERSION: 3.47.7
   HUB: https://upbeater.loverhetoric.com
 jobs:
+  gate:
+    name: 送り判定
+    runs-on: macos
+    heavy: false
+    timeout: 50
+    concurrency:
+      group: testflight-gate
+      cancel-in-progress: false
+    steps:
+      - name: 送るか決める（送らない時は終了コード 78 で見送り）
+        run: $HOME/.upbeater/tools/testflight/bin/upbeater-testflight decide
   iphone:
     name: ビルドして TestFlight へ送る
     runs-on: macos
+    needs: gate
+    if: needs.gate.result == 'success'
     timeout: 60
     concurrency:
       group: upbeater-app-testflight
@@ -99,3 +113,5 @@ jobs:
           export BUILD_NO="$GITHUB_RUN_NUMBER"
           echo "ビルド番号 $BUILD_NO の処理完了を待ちます（60 秒おき・最大 40 回）"
           python3 "$GITHUB_WORKSPACE/.upbeater/scripts/wait-testflight.py"
+      - name: 送れた版を記録する（次の送り判定に使う）
+        run: $HOME/.upbeater/tools/testflight/bin/upbeater-testflight mark-sent

@@ -260,6 +260,8 @@ export async function dispatchAfterMerge(
     const inst = { file, kind: g.kinds.join("+"), jobs: w.jobs.map((j) => j.id).filter((id) => g.jobs.includes(id)) };
     // この push で、その定義の実行を作った（二重に動かさない）
     if (already.some((c) => c.workflow === inst.file)) continue;
+    // 自分で定期実行を持つ iPhone 用の定義（TestFlight のまとめ送り）は、マージごとには起こさない（定期実行の送り判定が、まとまってから送る）
+    if (w.on.schedule?.length && g.kinds.length > 0 && g.kinds.every((k) => k === "iphone") && classifyWorkflow(w.file, w.name) === "testflight") continue;
     // 既定の枝への push を聞く定義は、その paths に従う（外れたなら動かさない）
     // （「検査は手元で行う」で動かさない、枝の指定の無い push の定義は聞いていないとみなす）
     const skippedUnnamed = localChecksEnabled(env) && isUnnamedPush(w);
@@ -473,8 +475,8 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
       env.DB.prepare("UPDATE runs SET status = 'completed', conclusion = ?, updated_at = ? WHERE id = ? AND status != 'completed'").bind(conclusion, now, run.id),
       operationStatement(env, { owner_id: run.owner_id, repo_id: repo.id, run_id: run.id, kind: "run", stage: "completed", status: conclusion === "failure" ? "failed" : "ok", detail: { conclusion } }, now),
     ]);
-    // 完了通知：公開・TestFlight のワークフローの成功（pull_request の検査は対象外）
-    if (conclusion === "success" && run.event !== "pull_request") {
+    // 完了通知：公開・TestFlight のワークフローの成功（pull_request の検査は対象外。全ジョブが見送りで終わった実行は通知しない）
+    if (conclusion === "success" && run.event !== "pull_request" && fresh.some((j) => j.status === "succeeded")) {
       const kind = classifyWorkflow(run.workflow_file, run.workflow_name);
       if (kind) await enqueueDone(env, { repo: repo.full_name, kind, key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }

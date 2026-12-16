@@ -349,12 +349,12 @@ export async function handleComplete(req: Request, env: Env, id: string): Promis
   const runner = await authRunner(req, env);
   const job = await authJob(req, env, runner, id, true);
   const b = await readJson(req);
-  const conclusion = str(b.conclusion, "conclusion", { pattern: /^(success|failure|cancelled)$/ });
+  const conclusion = str(b.conclusion, "conclusion", { pattern: /^(success|failure|cancelled|skipped)$/ });
   const reason = typeof b.reason === "string" ? (await maskerFor(env, job)).mask(b.reason).slice(0, 1000) : null;
   const lastSeq = typeof b.last_seq === "number" ? b.last_seq : 0;
   if (job.status === "claimed") {
     const now = Date.now();
-    const status = conclusion === "success" ? "succeeded" : conclusion === "cancelled" ? "cancelled" : "failed";
+    const status = conclusion === "success" ? "succeeded" : conclusion === "cancelled" ? "cancelled" : conclusion === "skipped" ? "skipped" : "failed";
     await env.DB.batch([
       env.DB.prepare("UPDATE jobs SET status = ?, reason = ?, finished_at = ?, updated_at = ?, steps_json = COALESCE(?, steps_json) WHERE id = ? AND status = 'claimed'").bind(
         status,

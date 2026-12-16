@@ -66,6 +66,14 @@ else
   say "Hub に登録しました（ラベル：$LABEL）"
 fi
 
+# 3.5 共通の道具：TestFlight の送り判定（各アプリの testflight.yml が ~/.upbeater/tools/testflight/bin/upbeater-testflight を呼ぶ）
+mkdir -p "$HOME/.upbeater/tools/testflight/bin"
+cp "$DIR/scripts/upbeater-testflight.mjs" "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight.mjs"
+# 拡張子の無いファイルでは ES モジュールとして読めない Node があるため、.mjs を呼ぶ薄い入口を置く
+printf '#!/bin/sh\nexec node "$(dirname "$0")/upbeater-testflight.mjs" "$@"\n' > "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
+chmod 755 "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
+say "TestFlight の送り判定を入れました"
+
 # 4. 常駐（ログイン時に起動し、落ちたら起動し直す）
 #    Runner 専用のツール（~/.upbeater/tools/<名前>/）があれば、その bin を Runner の PATH の先頭に足す
 #    （普段使いのツールのバージョンを変えずに、定義が求めるバージョンを Runner にだけ用意できる）
