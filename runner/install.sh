@@ -72,6 +72,10 @@ cp "$DIR/scripts/upbeater-testflight.mjs" "$HOME/.upbeater/tools/testflight/bin/
 # 拡張子の無いファイルでは ES モジュールとして読めない Node があるため、.mjs を呼ぶ薄い入口を置く
 printf '#!/bin/sh\nexec node "$(dirname "$0")/upbeater-testflight.mjs" "$@"\n' > "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
 chmod 755 "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
+# Xcode Cloud の起動の呼び口（upbeater-testflight decide が呼ぶ。対象の定義は config.json の xcode_cloud_targets）
+mkdir -p "$HOME/.upbeater/testflight"
+cp "$DIR/scripts/xcode-cloud-start.sh" "$HOME/.upbeater/testflight/xcode-cloud-start.sh"
+chmod 755 "$HOME/.upbeater/testflight/xcode-cloud-start.sh"
 say "TestFlight の送り判定を入れました"
 
 # 4. 常駐（ログイン時に起動し、落ちたら起動し直す）
