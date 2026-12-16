@@ -425,3 +425,16 @@ func TestLogsCarryAcked(t *testing.T) {
 		t.Fatalf("2 回目以降の送信に確かめ済みの通番が載っていない：断片 %d・acked %d", len(st.Logs), st.Acked)
 	}
 }
+
+// 手順が終了コード 78（ExitSkip）で終わると、残りを動かさず、失敗にせずジョブを「見送り」で終える
+func TestExitSkipEndsJobAsSkipped(t *testing.T) {
+	e := setup(t)
+	res := e.exec(e.job("job-skip", sh("exit 78"), sh("echo 走らない > ran.txt")))
+	if res.Conclusion != "skipped" {
+		t.Fatalf("見送りになるべき：%+v", res)
+	}
+	if e.hub.State("job-skip").Conclusion != "skipped" {
+		t.Fatalf("Hub へ見送りを報告するべき：%+v", e.hub.State("job-skip"))
+	}
+	e.noLeftovers()
+}

@@ -107,7 +107,7 @@ export async function jobCall(token: string, jobId: string, jobToken: string, wh
 }
 
 /** 受け取ったジョブを終える */
-export async function finish(token: string, claimed: any, conclusion: "success" | "failure" | "cancelled" = "success") {
+export async function finish(token: string, claimed: any, conclusion: "success" | "failure" | "cancelled" | "skipped" = "success") {
   return jobCall(token, claimed.job.id, claimed.job_token, "complete", { conclusion, last_seq: 0 });
 }
 

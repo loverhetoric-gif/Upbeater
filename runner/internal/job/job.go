@@ -40,7 +40,7 @@ type Options struct {
 
 // Result はジョブの結果。
 type Result struct {
-	Conclusion string // success・failure・cancelled（Stale なら空）
+	Conclusion string // success・failure・cancelled・skipped（Stale なら空）
 	Reason     string
 	Stale      bool // 別の実行に移ったため報告しなかった
 	Reported   bool // Hub に終了を報告できた
@@ -137,7 +137,7 @@ func Run(parent context.Context, opt Options, j *hub.Job) Result {
 		if conclusion == "success" {
 			r.line("■ 結果：成功")
 		} else if reason != "" {
-			r.line("■ 結果：" + map[string]string{"failure": "失敗", "cancelled": "取り消し", "": "中断"}[conclusion] + "（" + reason + "）")
+			r.line("■ 結果：" + map[string]string{"failure": "失敗", "cancelled": "取り消し", "skipped": "見送り", "": "中断"}[conclusion] + "（" + reason + "）")
 		}
 	}
 	// 作業場所を消す（ジョブのプロセスをすべて止めてから）
@@ -268,6 +268,9 @@ func authValues(h string) []string {
 
 func (r *runner) line(s string) { r.out.Line(s) }
 
+// ExitSkip は、手順の終了コードがこの値の時にジョブを失敗にせず「見送り」で終える合図（sysexits の EX_CONFIG と同じ 78）。
+const ExitSkip = 78
+
 // execute は作業場所を作り、手順を実行して結論を返す。
 func (r *runner) execute(ctx context.Context) (string, string) {
 	j := r.j
@@ -348,6 +351,14 @@ func (r *runner) execute(ctx context.Context) (string, string) {
 		if ctx.Err() != nil {
 			r.step(context.Background(), i, name, "cancelled", nil)
 			break
+		}
+		if err == nil && code == ExitSkip {
+			// 「今回は何もしない」の合図：残りの手順を動かさず、ジョブを「見送り」で終える（失敗にしない）
+			zero := 0
+			r.setOutcome(st.ID, "success", false)
+			r.step(ctx, i, name, "success", &zero)
+			r.line("◇ 見送り（このジョブは今回は動かしません）")
+			return "skipped", "見送り（今回は動かす必要がありません）"
 		}
 		if err != nil || code != 0 {
 			msg := ""

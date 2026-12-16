@@ -205,6 +205,23 @@ describe("完了通知（APNs）", () => {
     expect(await events()).toHaveLength(0);
   });
 
+  it("見送りで終わった公開の実行（送り判定が「送らない」）は完了通知にしない。送った実行は通知する", async () => {
+    const TF = `name: testflight\non: { push: { branches: [main] } }\njobs:\n  gate:\n    runs-on: linux\n    steps: [{ run: make }]\n  send:\n    needs: gate\n    if: needs.gate.result == 'success'\n    runs-on: linux\n    steps: [{ run: make }]\n`;
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await webhook("push", push(await commit("c", { ".upbeater/testflight.yml": TF })));
+    await finish(t, (await claim(t)).body, "skipped");
+    await runCronAt();
+    expect(await events()).toHaveLength(0);
+    const runs = (await env.DB.prepare("SELECT status, conclusion FROM runs").all<{ status: string; conclusion: string }>()).results;
+    expect(runs).toEqual([{ status: "completed", conclusion: "success" }]);
+    await webhook("push", push(await commit("d", { ".upbeater/testflight.yml": TF })));
+    await finish(t, (await claim(t)).body, "success");
+    await finish(t, (await claim(t)).body, "success");
+    await runCronAt();
+    expect((await events()).map((e) => e.kind)).toEqual(["testflight"]);
+  });
+
   it("sendApns：400 BadDeviceToken は無効、429・通信の失敗は送り直し", async () => {
     const d = { token: TOKEN, bundle_id: "com.upbeater.upbeater", environment: "production" };
     const m = { title: "t", body: "b", collapseId: "c", data: { kind: "merge", repo: "a/b" } };
