@@ -38,6 +38,17 @@ describe("LOVE connect HUB の受け口（api.upbeater.run.request）", () => {
     expect(allowedRun("worldrulers", { ...b, inputs: { mode: "rollback" } })).toBeNull();
   });
 
+  it("本番の許可リストの常駐の再起動は、WORLD ruler. 本体（target: worldrulers）と force の true／false だけ", () => {
+    const b = { repo: "WORLD-rulers.", workflow: ".upbeater/resident-restart.yml", inputs: { target: "worldrulers", force: "false" } };
+    expect(allowedRun("worldrulers", b)).not.toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "worldrulers", force: "true" } })).not.toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "jp.heavyworker.agent", force: "false" } })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "com.upbeater.runner", force: "true" } })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "worldrulers", force: "yes" } })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "worldrulers", force: "false", mode: "update" } })).toBeNull();
+    expect(allowedRun("heavyworker", b)).toBeNull();
+  });
+
   it("内部の住所以外では受けない（公開のアドレスからは届かない）", async () => {
     const r = await handleHubIn(post(await envelope({}), "mcp.loverhetoric.com"), wired(), ALLOW);
     expect(r.status).toBe(404);
