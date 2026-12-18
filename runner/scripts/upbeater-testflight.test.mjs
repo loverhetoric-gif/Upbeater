@@ -1,10 +1,10 @@
 // node --test runner/scripts/upbeater-testflight.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decideSend, routeBuild, sumUsage, ceilMinutes, applyXccOutcome, estimateMinutes, nextBuildNumber, hookEnv, DEFAULT_CONFIG, loadConfig, main, EXIT_SKIP } from "./upbeater-testflight.mjs";
+import { decideSend, routeBuild, sumUsage, ceilMinutes, applyXccOutcome, estimateMinutes, xccEstimate, macEstimate, quantile, parseRunnerLog, macQueue, urgency, chooseRoute, pendingMacBuilds, readRunnerLog, nextBuildNumber, hookEnv, DEFAULT_CONFIG, loadConfig, main, EXIT_SKIP } from "./upbeater-testflight.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const cfg = DEFAULT_CONFIG;
@@ -123,14 +123,38 @@ test("設定：対象が空の既定・不正な値は無視", () => {
   }
 });
 
-test("見積もり：既定 8 分。終わった実行が 3 回たまったら平均の切り上げ", () => {
-  const r = (m, d, f = true) => ({ minutes: m, started_at: `2026-12-${d}T00:00:00Z`, succeeded: f });
+test("見積もり：5 件未満は既定と実測の最大の大きい方、5 件からは直近 10 件の上位 80% 点（成功だけ）", () => {
+  const r = (m, d, f = true) => ({ minutes: m, started_at: `2026-12-${String(d).padStart(2, "0")}T00:00:00Z`, succeeded: f });
   assert.equal(estimateMinutes([], cfg), 8);
-  assert.equal(estimateMinutes([r(8, 10), r(9, 11)], cfg), 8);
-  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(9, 12)], cfg), 9); // 26/3=8.67→9
-  assert.equal(estimateMinutes([r(8, 10), r(9, 11), r(30, 12, false)], cfg), 8);
-  assert.equal(estimateMinutes([], { ...cfg, xcc_estimate_samples: 0 }), 8); // 0 でも NaN にならない // 成功していない実行は数えない
+  assert.equal(estimateMinutes([r(5, 10), r(6, 11)], cfg), 8); // 既定 8 の方が大きい
+  assert.equal(estimateMinutes([r(5, 10), r(24, 11)], cfg), 24); // 少ない間は最大に倒す
+  assert.equal(estimateMinutes([r(4, 10), r(5, 11), r(9, 12), r(10, 13), r(90, 14, false)], cfg), 10); // 失敗は数えない。4 件→最大 10
+  // 2026-12-18 時点の実測 7 件（Runner の Mac の xcode-cloud-usage.json）：4,5,8,9,10,19,24 → 上位 80% 点 19・中央 9・幅 10
+  const real = [19, 5, 9, 24, 4, 10, 8].map((m, i) => r(m, 18 - i));
+  const e = xccEstimate(real, cfg);
+  assert.deepEqual([e.minutes, e.median, e.spread, e.samples], [19, 9, 10, 7]);
+  // 直近 10 件だけを見る（古い 30 分の実行は外れる）
+  const many = [r(30, 1), r(30, 2), ...Array.from({ length: 10 }, (_, i) => r(5, 10 + i))];
+  assert.equal(estimateMinutes(many, cfg), 5);
 });
+test("見積もり：届くまでの時間（wall_minutes＝依頼から終了）があればそれを使う", () => {
+  const runs = [3, 4, 5, 6, 7].map((m, i) => ({ minutes: m, wall_minutes: m + 10, started_at: `2026-12-1${i}T00:00:00Z`, succeeded: true }));
+  assert.equal(xccEstimate(runs, cfg).minutes, 16); // 13..17 の上位 80% 点（4 番目）
+});
+test("分位点は最近順位法（補間しない）", () => {
+  assert.equal(quantile([], 0.8), null);
+  assert.equal(quantile([7], 0.8), 7);
+  assert.equal(quantile([1, 2, 3, 4, 5], 0.8), 4);
+  assert.equal(quantile([5, 1, 4, 2, 3], 0.5), 3);
+  assert.equal(quantile([1, 2, 3, 4], 0.8), 4); // 4 件では最大と同じ（最小 5 件の根拠）
+});
+test("Mac の見積もり：実測が無い間は既定 11 分（仮）、5 件からは上位 80% 点", () => {
+  assert.equal(macEstimate([], cfg).minutes, 11);
+  assert.equal(macEstimate(undefined, cfg).minutes, 11);
+  const runs = [3, 4, 4, 5, 9].map((m, i) => ({ at: T - i * HOUR, minutes: m }));
+  assert.equal(macEstimate(runs, cfg).minutes, 5);
+});
+
 test("ビルド番号：日時の番号と最新＋1 の大きい方", () => {
   const now = Date.UTC(2026, 11, 17, 3, 4);
   assert.equal(nextBuildNumber(now, null), "202612170304");
@@ -142,4 +166,194 @@ test("起動の呼び口へ、枠の確認済みと打ち切りの分数を渡�
   assert.equal(e.XCC_QUOTA_CHECKED, "1");
   assert.equal(e.XCC_TIMEOUT_MINUTES, "45");
   assert.equal(e.A, "1");
+});
+
+// ---------------------------------------------------------------- 到着時刻の比較（2026-12-19）
+
+const fmt = (t) => {
+  const d = new Date(t);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+const J = (n) => `${String(n).padStart(8, "0")}-0000-0000-0000-000000000000`;
+const startLine = (t, id, key, heavy) => `${fmt(t)} ジョブ ${id}（${key}・試行 1${heavy ? "・重いジョブ" : ""}）を始めます`;
+const endLine = (t, id, st = "success") => `${fmt(t)} ジョブ ${id}：${st} `;
+
+test("Runner の記録：始まってまだ終わっていないジョブと、重いジョブの印", () => {
+  const text = [
+    startLine(T - 30 * MIN, J(1), "iphone", true),
+    endLine(T - 25 * MIN, J(1)),
+    startLine(T - 10 * MIN, J(2), "mac", true),
+    startLine(T - 5 * MIN, J(3), "gate", false),
+    "関係の無い行",
+    startLine(T - 4 * MIN, J(4), "iphone", true),
+    endLine(T - 3 * MIN, J(4), "failure"),
+  ].join("\n");
+  const l = parseRunnerLog(text);
+  assert.deepEqual(l.open.map((j) => [j.id, j.heavy]), [[J(2), true], [J(3), false]]);
+  assert.equal(l.starts.get(J(1)).at, T - 30 * MIN);
+  assert.equal(parseRunnerLog("").open.length, 0);
+});
+
+test("Mac の待ち：動いている重いジョブの残り＋決めて送れていない物、枠の数で割る・古い跡は数えない", () => {
+  const c = cfg;
+  const log = parseRunnerLog([
+    startLine(T - 3 * MIN, J(1), "iphone", true), // 残り 11-3=8
+    startLine(T - 20 * MIN, J(2), "mac", true), // 見積もりを過ぎた→残り 0
+    startLine(T - 200 * MIN, J(3), "iphone", true), // 120 分より古い→止まった跡
+    startLine(T - 1 * MIN, J(4), "gate", false), // 軽いジョブは数えない
+  ].join("\n"));
+  assert.equal(macQueue({ log: null, now: T, mac_minutes: 11, pending: [], slots: 1, cfg: c }), null);
+  const q = macQueue({ log, now: T, mac_minutes: 11, pending: [], slots: 1, cfg: c });
+  assert.equal(q.minutes, 8);
+  assert.equal(q.running, 2);
+  // ほかのアプリで 10 分前に Mac と決めた物：その後に始まった重いジョブ（J1）がある→重ねない
+  assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [T - 10 * MIN], slots: 1, cfg: c }).minutes, 8);
+  // 1 分前に決めた物：まだ始まっていない→11 分足す。古い決定（130 分前）は数えない
+  assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [T - MIN, T - 130 * MIN], slots: 1, cfg: c }).minutes, 19);
+  // 枠 2 つなら半分（切り上げ）
+  assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [T - MIN], slots: 2, cfg: c }).minutes, 10);
+  // 空いている Mac は待ち 0
+  assert.equal(macQueue({ log: parseRunnerLog(""), now: T, mac_minutes: 11, pending: [], slots: 1, cfg: c }).minutes, 0);
+});
+
+test("急ぎ：手動実行・環境・印（期限切れは急がない）", () => {
+  assert.equal(urgency({ manual: true, env: {}, state: {}, now: T }).urgent, true);
+  assert.equal(urgency({ manual: false, env: { UPBEATER_TESTFLIGHT_URGENT: "1" }, state: {}, now: T }).urgent, true);
+  assert.equal(urgency({ manual: false, env: { UPBEATER_TESTFLIGHT_URGENT: "0" }, state: {}, now: T }).urgent, false);
+  assert.equal(urgency({ manual: false, env: {}, state: { urgent_until: T + MIN }, now: T }).urgent, true);
+  assert.equal(urgency({ manual: false, env: {}, state: { urgent_until: T - MIN }, now: T }).urgent, false);
+  assert.equal(urgency({ manual: false, env: {}, state: undefined, now: T }).urgent, false);
+});
+
+test("選び方：空いた Mac は Mac、混んだ Mac はクラウド、急がない互角はクラウド", () => {
+  const xcc = { minutes: 19, spread: 10 };
+  const mac = { minutes: 11 };
+  const q = (m) => ({ minutes: m });
+  assert.equal(chooseRoute({ queue: q(0), mac, xcc, urgent: false, cfg }).xcc, false); // 11 < 19
+  assert.equal(chooseRoute({ queue: q(7), mac, xcc, urgent: false, cfg }).xcc, false); // 18 < 19
+  assert.equal(chooseRoute({ queue: q(8), mac, xcc, urgent: false, cfg }).xcc, true); // 19 ＝ 19（互角）→ Mac を空ける
+  assert.equal(chooseRoute({ queue: q(30), mac, xcc, urgent: false, cfg }).xcc, true);
+});
+
+test("選び方：急ぎは互角の幅（実測の幅、下限 2 分、足りなければ既定 10 分）の内なら Mac", () => {
+  const mac = { minutes: 11 };
+  const q = (m) => ({ minutes: m });
+  const xcc = { minutes: 19, spread: 10 };
+  const a = chooseRoute({ queue: q(18), mac, xcc, urgent: true, cfg }); // 29 ≦ 19+10
+  assert.equal(a.xcc, false);
+  assert.equal(a.margin, 10);
+  assert.equal(chooseRoute({ queue: q(19), mac, xcc, urgent: true, cfg }).xcc, true); // 30 > 29
+  // 幅が下限より狭い時は 2 分
+  assert.equal(chooseRoute({ queue: q(10), mac, xcc: { minutes: 19, spread: 0 }, urgent: true, cfg }).margin, 2);
+  assert.equal(chooseRoute({ queue: q(10), mac, xcc: { minutes: 19, spread: 0 }, urgent: true, cfg }).xcc, false); // 21 ≦ 21
+  assert.equal(chooseRoute({ queue: q(11), mac, xcc: { minutes: 19, spread: 0 }, urgent: true, cfg }).xcc, true); // 22 > 21
+  // 実測が足りない（spread が null）時は既定 10 分
+  assert.equal(chooseRoute({ queue: q(0), mac, xcc: { minutes: 8, spread: null }, urgent: true, cfg }).margin, 10);
+  // 同じ数字でも、急がない物はクラウド・急ぐ物は Mac
+  assert.equal(chooseRoute({ queue: q(12), mac, xcc, urgent: false, cfg }).xcc, true);
+  assert.equal(chooseRoute({ queue: q(12), mac, xcc, urgent: true, cfg }).xcc, false);
+});
+
+test("ほかのアプリの「Mac と決めてまだ送れていない」物を読む（自分・設定・古い物・クラウドの物は外す）", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    writeFileSync(join(dir, "A.json"), JSON.stringify({ route: "mac", attempt_at: T - 5 * MIN }));
+    writeFileSync(join(dir, "B.json"), JSON.stringify({ route: "xcc", attempt_at: T - 5 * MIN }));
+    writeFileSync(join(dir, "C.json"), JSON.stringify({ route: "mac", attempt_at: T - 300 * MIN }));
+    writeFileSync(join(dir, "D.json"), JSON.stringify({ route: "mac", attempt_at: null }));
+    writeFileSync(join(dir, "Self.json"), JSON.stringify({ route: "mac", attempt_at: T - MIN }));
+    writeFileSync(join(dir, "E.json"), "{壊れた");
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ route: "mac", attempt_at: T }));
+    assert.deepEqual(pendingMacBuilds(dir, "Self", T, cfg), [T - 5 * MIN]);
+    assert.deepEqual(pendingMacBuilds(join(dir, "無い"), "Self", T, cfg), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Runner の記録が無い時は null、末尾だけ読む", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    assert.equal(readRunnerLog({ UPBEATER_RUNNER_LOG: join(dir, "無い.log") }), null);
+    const big = "x".repeat(600 * 1024) + "\n" + startLine(T, J(9), "iphone", true) + "\n";
+    writeFileSync(join(dir, "r.log"), big);
+    const t = readRunnerLog({ UPBEATER_RUNNER_LOG: join(dir, "r.log") });
+    assert.ok(t.length <= 512 * 1024);
+    assert.equal(parseRunnerLog(t).open[0].id, J(9));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("設定：分位点の不正な値は既定に戻す", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ estimate_quantile: 1.5, mac_estimate_minutes: 6 }));
+    const c = loadConfig(dir);
+    assert.equal(c.estimate_quantile, 0.8);
+    assert.equal(c.mac_estimate_minutes, 6);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("通し：使用量が読めないクラウドの対象は Mac にし、判定の理由を route-log.jsonl に残す", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ xcode_cloud_apps: ["App"] }));
+    const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/App", GITHUB_SHA: H1, GITHUB_EVENT_NAME: "schedule", ASC_KEY_PATH: join(dir, "無い.p8"), UPBEATER_RUNNER_LOG: join(dir, "無い.log") };
+    assert.equal(await main(["decide"], env, T), 0);
+    const line = JSON.parse(readFileSync(join(dir, "route-log.jsonl"), "utf8").trim());
+    assert.equal(line.route, "mac");
+    assert.equal(line.app, "App");
+    assert.equal(line.urgent, false);
+    assert.equal(line.xcc.minutes, 8);
+    assert.equal(line.mac.minutes, 11);
+    assert.match(line.reason, /使用時間を確かめられません/);
+    const s = JSON.parse(readFileSync(join(dir, "App.json"), "utf8"));
+    assert.equal(s.route, "mac");
+    assert.equal(s.attempt_at, T);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("通し：対象でないアプリは記録を残さず Mac（今までどおり）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/Other", GITHUB_SHA: H1, GITHUB_EVENT_NAME: "schedule" };
+    assert.equal(await main(["decide"], env, T), 0);
+    assert.equal(existsSync(join(dir, "route-log.jsonl")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("通し：mark-sent が Mac の組み立て時間を記録し、急ぎの印と振り分けを消す", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  try {
+    const now = Date.now() - (Date.now() % 1000);
+    writeFileSync(join(dir, "r.log"), [startLine(now - 7 * MIN, J(5), "iphone", true), startLine(now - 2 * MIN, J(6), "gate", false)].join("\n") + "\n");
+    const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/App", GITHUB_SHA: H1, UPBEATER_JOB_ID: J(5), UPBEATER_RUNNER_LOG: join(dir, "r.log") };
+    assert.equal(await main(["urgent", "App", "30"], env, now), 0);
+    let s = JSON.parse(readFileSync(join(dir, "App.json"), "utf8"));
+    assert.equal(s.urgent_until, now + 30 * MIN);
+    process.chdir(dir); // git の外：GITHUB_SHA を使う
+    assert.equal(await main(["mark-sent"], env, now), 0);
+    s = JSON.parse(readFileSync(join(dir, "App.json"), "utf8"));
+    assert.deepEqual(s.mac_runs, [{ at: now, minutes: 7 }]);
+    assert.equal(s.urgent_until, null);
+    assert.equal(s.route, null);
+    // 印の不正な指定は断る・off で消す
+    await assert.rejects(() => main(["urgent", "../x"], env, now));
+    await assert.rejects(() => main(["urgent", "App", "-1"], env, now));
+    await main(["urgent", "App"], env, now);
+    assert.equal(JSON.parse(readFileSync(join(dir, "App.json"), "utf8")).urgent_until, now + 360 * MIN);
+    await main(["urgent", "App", "off"], env, now);
+    assert.equal(JSON.parse(readFileSync(join(dir, "App.json"), "utf8")).urgent_until, null);
+  } finally {
+    process.chdir(tmpdir()); // 消すフォルダの外へ出てから消す
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -8,7 +8,12 @@
  *   upbeater-testflight xcc-outcome <ok|timeout|apple-failure>   Xcode Cloud の結果を記録する（呼び口。起動の本体は別の作業）
  *   upbeater-testflight usage       Xcode Cloud の使用時間（直近 31 日・今日）を表示する
  *   upbeater-testflight build-number  Mac で組み立てる時のビルド番号を表示する（日時の番号と、App Store Connect の最新＋1 の大きい方）
+ *   upbeater-testflight urgent <リポジトリ名> [分|off]  急ぎの印（次の作業がこの公開を待っている）。既定 360 分で切れ、送れたら消える
  *   upbeater-testflight status      このアプリの記録を表示する
+ *
+ * 振り分け（xcode_cloud_apps の物だけ）：枠（月 20 時間・1 日 40 分）・続けて失敗した時の止め・使用量が読めない時の Mac を先に確かめ、
+ * その上で「Mac の待ち＋組み立て」と「Xcode Cloud の見積もり（上位 80% 点）」を比べて早く届く方へ送る。急ぐ物は互角の幅の内なら Mac。
+ * 判定の材料と結果は ~/.upbeater/testflight/route-log.jsonl に残す（DESIGN.md「到着時刻の比較」）
  *
  * 送る条件（手動実行は判定なしで送る）：
  *   - main の最新 ＝ 前回送った版 → 送らない
@@ -22,7 +27,7 @@
  * 環境変数：UPBEATER_TESTFLIGHT_DIR（記録と設定の場所）・GITHUB_REPOSITORY・GITHUB_SHA・GITHUB_EVENT_NAME（Runner が入れる）
  */
 import { createPrivateKey, sign as cryptoSign } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawnSync, spawn } from "node:child_process";
@@ -38,8 +43,15 @@ export const DEFAULT_CONFIG = Object.freeze({
   max_wait_hours: 4, // 一番古い未送信がこれだけたったら送る
   retry_hold_minutes: 60, // 送ろうとして失敗した後、繰り返さない時間
   xcode_cloud_apps: [], // Xcode Cloud で組み立てる対象（リポジトリ名。最初は空）
-  xcc_estimate_minutes: 8, // 今回の見積もり（実測 8 分。終わった実行が xcc_estimate_samples 回たまったら、その平均の切り上げに置き換える）
-  xcc_estimate_samples: 3,
+  xcc_estimate_minutes: 8, // Xcode Cloud の実測が少ない間の既定（試しの組み立ての実測 8 分）。実測が estimate_min_samples 件たまれば上位の分位点に置き換わる
+  mac_estimate_minutes: 11, // 仮：Mac の組み立ての実測が少ない間の既定（runner.log 2026-12-05〜18 の TestFlight 用ジョブ成功 100 件の最大。中央 4 分・上位 80% 点 5 分）
+  estimate_quantile: 0.8, // 見積もりは平均でなく上位 80% 点（悪い方寄り。Xcode Cloud の実測が 4〜24 分とばらつくため）
+  estimate_min_samples: 5, // 5 件未満では上位 80% 点が最大と同じになるため、それまでは既定と実測の最大の大きい方
+  estimate_window: 10, // 直近 10 件で見積もる
+  xcc_urgent_margin_minutes: 10, // 互角の幅の既定（実測 7 件の上位 80% 点 19 分−中央 9 分）。実測が足りれば実測の幅に置き換わる
+  xcc_margin_floor_minutes: 2, // 互角の幅の下限（xcode-cloud-run.sh が 2 分おきに終わりを確かめるため）
+  urgent_default_minutes: 360, // upbeater-testflight urgent の既定の長さ（まとめ送りの最長 4 時間に余裕を足した長さ）
+  stale_job_minutes: 120, // これより古い「始まって終わっていない」重いジョブ・送れていない Mac の組み立ては、止まった跡として待ちに数えない（ジョブの打ち切り 60 分の 2 倍）
   xcode_cloud_targets: {}, // リポジトリ名 → { bundle_id, workflow（既定 Default）, repo_dir（既定 ~/Developer/<リポジトリ名>） }。起動の呼び口が使う
   xcc_month_limit_hours: 20, // 直近 31 日の上限（無料枠 25 時間の内側に収める）
   xcc_day_limit_minutes: 40, // 1 日の上限（今日の合計がこれ未満の時だけ）
@@ -126,15 +138,132 @@ export function routeBuild({ now, app, cfg, usage, hold_until, estimate }) {
   return { xcc: true, reason: `Xcode Cloud で組み立てます（直近 31 日 ${usage.month_minutes} 分・今日 ${usage.today_minutes} 分）` };
 }
 
+/** 並べた数の p 分位点（最近順位法：小さい方から ceil(p×件数) 番目。補間しないので、必ず実測のどれかの値になる） */
+export function quantile(values, p) {
+  const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const k = Math.min(v.length, Math.max(1, Math.ceil(p * v.length)));
+  return v[k - 1];
+}
+
 /**
- * 1 回の見積もり（分）。終わった実行が xcc_estimate_samples 回以上たまったら、直近 10 回の平均の切り上げ。足りなければ設定の値
- * @param {{minutes:number, succeeded?:boolean}[]} runs
+ * 実測の並びから見積もりを作る（Xcode Cloud と Mac の両方で同じ作り方）。
+ * 直近 window 件の上位 quantile の分位点（悪い方寄り）と中央値、その差（ばらつきの幅）。
+ * 件数が min_samples に足りない時は「既定値と実測の最大の大きい方」（少ない実測では分位点が最大と同じになるため、最大を使って悪い方に倒す）。
+ * @param {number[]} recent 新しい順の所要時間（分）
+ * @returns {{minutes:number, median:number|null, spread:number|null, samples:number, basis:string}}
  */
+export function estimateFrom(recent, { fallback, quantile: q, min_samples, window }) {
+  const xs = recent.filter((m) => Number.isFinite(m) && m > 0).slice(0, Math.max(1, window));
+  if (xs.length < Math.max(1, min_samples)) {
+    const mx = xs.length ? Math.max(...xs) : 0;
+    return { minutes: Math.max(fallback, mx), median: null, spread: null, samples: xs.length, basis: xs.length ? `実測 ${xs.length} 件（${min_samples} 件未満）のため、既定 ${fallback} 分と実測の最大 ${mx} 分の大きい方` : `実測が無いため既定の ${fallback} 分` };
+  }
+  const hi = quantile(xs, q);
+  const med = quantile(xs, 0.5);
+  return { minutes: hi, median: med, spread: hi - med, samples: xs.length, basis: `直近 ${xs.length} 件の上位 ${Math.round(q * 100)}% 点（中央 ${med} 分）` };
+}
+
+/**
+ * Xcode Cloud の 1 回の見積もり（分）。成功した実行の所要時間（届くまで＝依頼から終了。無い記録は開始から終了）から作る。
+ * @param {{minutes:number, wall_minutes?:number, succeeded?:boolean, started_at:string}[]} runs
+ */
+export function xccEstimate(runs, cfg) {
+  const recent = (runs || [])
+    .filter((r) => r.succeeded)
+    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))
+    .map((r) => (r.wall_minutes > 0 ? r.wall_minutes : r.minutes));
+  return estimateFrom(recent, { fallback: cfg.xcc_estimate_minutes, quantile: cfg.estimate_quantile, min_samples: cfg.estimate_min_samples, window: cfg.estimate_window });
+}
+
+/** Mac の組み立ての見積もり（このアプリの mac_runs [{at, minutes}] から。作り方は Xcode Cloud と同じ） */
+export function macEstimate(macRuns, cfg) {
+  const recent = (macRuns || []).slice().sort((a, b) => b.at - a.at).map((r) => r.minutes);
+  return estimateFrom(recent, { fallback: cfg.mac_estimate_minutes, quantile: cfg.estimate_quantile, min_samples: cfg.estimate_min_samples, window: cfg.estimate_window });
+}
+
+const LOG_START = /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2}) ジョブ ([0-9a-f-]{36})（[^）]*?(・重いジョブ)?）を始めます/;
+const LOG_END = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} ジョブ ([0-9a-f-]{36})：/;
+
+/**
+ * Runner の記録（runner.log。時刻は Mac の暦）から、ジョブの始まりと、始まってまだ終わっていないジョブを読む
+ * @returns {{starts: Map<string,{at:number, heavy:boolean}>, open: {id:string, at:number, heavy:boolean}[]}}
+ */
+export function parseRunnerLog(text) {
+  const starts = new Map();
+  const ended = new Set();
+  for (const line of String(text || "").split("\n")) {
+    const m = LOG_START.exec(line);
+    if (m) {
+      const at = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+      starts.set(m[7], { at, heavy: !!m[8] });
+      ended.delete(m[7]); // 試行し直し
+      continue;
+    }
+    const e = LOG_END.exec(line);
+    if (e) ended.add(e[1]);
+  }
+  const open = [];
+  for (const [id, s] of starts) if (!ended.has(id)) open.push({ id, ...s });
+  return { starts, open };
+}
+
+/**
+ * Mac の待ち（分）。①動いている重いジョブの残り（見積もり−経過）②ほかのアプリで Mac と決めてまだ送れていない物 1 件ごとに見積もり。
+ * ②のうち、決めた後に始まった重いジョブがある物は①で数えたとみなして重ねない。合計を重いジョブの枠の数で割って切り上げ。
+ * log が null（読めない）なら null。
+ * @param {{log:{open:{at:number,heavy:boolean}[]}|null, now:number, mac_minutes:number, pending:number[], slots:number, cfg:object}} p
+ */
+export function macQueue({ log, now, mac_minutes, pending, slots, cfg }) {
+  if (!log) return null;
+  const stale = cfg.stale_job_minutes * MIN;
+  const running = log.open.filter((j) => j.heavy && now - j.at >= 0 && now - j.at < stale).sort((a, b) => a.at - b.at);
+  const left = running.map((j) => Math.max(0, mac_minutes - Math.floor((now - j.at) / MIN)));
+  const used = new Set();
+  let waiting = 0;
+  for (const t of (pending || []).filter((t) => Number.isFinite(t) && now - t >= 0 && now - t < stale).sort((a, b) => a - b)) {
+    const i = running.findIndex((j, k) => !used.has(k) && j.at >= t);
+    if (i >= 0) used.add(i); // 決めた後に始まった重いジョブ＝これの組み立てとみなす
+    else waiting += 1;
+  }
+  const n = Math.max(1, Math.floor(slots) || 1);
+  const total = left.reduce((a, b) => a + b, 0) + waiting * mac_minutes;
+  return { minutes: Math.ceil(total / n), running: running.length, running_left: left, waiting, slots: n };
+}
+
+/**
+ * 急ぎかどうか（次の作業がこの公開を待っているか）。手動実行・環境 UPBEATER_TESTFLIGHT_URGENT・upbeater-testflight urgent の印のどれか
+ * @returns {{urgent:boolean, source:string}}
+ */
+export function urgency({ manual, env, state, now }) {
+  if (manual) return { urgent: true, source: "手動実行（人が待っている）" };
+  const v = String(env?.UPBEATER_TESTFLIGHT_URGENT || "").trim().toLowerCase();
+  if (v === "1" || v === "true") return { urgent: true, source: "環境 UPBEATER_TESTFLIGHT_URGENT" };
+  if (state?.urgent_until && now < state.urgent_until) return { urgent: true, source: `upbeater-testflight urgent の印（${new Date(state.urgent_until).toISOString()} まで）` };
+  return { urgent: false, source: "急ぎの印なし（まとめ送り）" };
+}
+
+/**
+ * 早く届く方を選ぶ（枠の確認 routeBuild を通った後だけ呼ぶ）。
+ * 急がない物：Xcode Cloud ≦ Mac なら Xcode Cloud（互角なら Mac を空ける）。急ぐ物：Mac ≦ Xcode Cloud＋互角の幅 なら Mac（予測の立つ方）
+ * @returns {{xcc:boolean, mac_eta:number, xcc_eta:number, margin:number, reason:string}}
+ */
+export function chooseRoute({ queue, mac, xcc, urgent, cfg }) {
+  const macEta = queue.minutes + mac.minutes;
+  const xccEta = xcc.minutes;
+  const margin = Math.max(cfg.xcc_margin_floor_minutes, xcc.spread ?? cfg.xcc_urgent_margin_minutes);
+  const nums = `Mac は待ち ${queue.minutes} 分＋組み立て ${mac.minutes} 分＝${macEta} 分、Xcode Cloud は ${xccEta} 分`;
+  if (urgent) {
+    if (macEta <= xccEta + margin) return { xcc: false, mac_eta: macEta, xcc_eta: xccEta, margin, reason: `急ぎ：${nums}。互角の幅 ${margin} 分の内側なので、予測の立つ Mac で組み立てます` };
+    return { xcc: true, mac_eta: macEta, xcc_eta: xccEta, margin, reason: `急ぎ：${nums}。互角の幅 ${margin} 分を超えて Xcode Cloud が早いので、Xcode Cloud で組み立てます` };
+  }
+  if (xccEta <= macEta) return { xcc: true, mac_eta: macEta, xcc_eta: xccEta, margin, reason: `${nums}。Xcode Cloud が早いか同じなので、Xcode Cloud で組み立てます（Mac を空ける）` };
+  return { xcc: false, mac_eta: macEta, xcc_eta: xccEta, margin, reason: `${nums}。Mac が早いので、Mac で組み立てます` };
+}
+
+/** 互換：Xcode Cloud の見積もりの分だけを返す */
 export function estimateMinutes(runs, cfg) {
-  const done = (runs || []).filter((r) => r.succeeded && r.minutes > 0).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10);
-  if (done.length < Math.max(1, cfg.xcc_estimate_samples)) return cfg.xcc_estimate_minutes;
-  const m = Math.ceil(done.reduce((t, r) => t + r.minutes, 0) / done.length);
-  return Number.isFinite(m) && m > 0 ? m : cfg.xcc_estimate_minutes;
+  return xccEstimate(runs, cfg).minutes;
 }
 
 /** Mac で組み立てる時のビルド番号：日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方 */
@@ -199,6 +328,7 @@ export function loadConfig(dir) {
     else if (Array.isArray(DEFAULT_CONFIG[k])) cfg[k] = Array.isArray(c[k]) ? c[k].filter((x) => typeof x === "string") : DEFAULT_CONFIG[k];
     else if (typeof c[k] === "number" && Number.isFinite(c[k]) && c[k] >= 0) cfg[k] = c[k];
   }
+  if (!(cfg.estimate_quantile > 0 && cfg.estimate_quantile <= 1)) cfg.estimate_quantile = DEFAULT_CONFIG.estimate_quantile;
   return cfg;
 }
 
@@ -239,7 +369,10 @@ export async function fetchXccRuns(now = Date.now(), token = ascToken()) {
           const started = a.startedDate || a.createdDate;
           if (!started) continue;
           if (Date.parse(started) < since) { more = false; continue; }
-          out.push({ id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now), succeeded: a.executionProgress === "COMPLETE" && a.completionStatus === "SUCCEEDED" });
+          const run = { id: r.id, started_at: started, minutes: ceilMinutes(started, a.finishedDate, now), succeeded: a.executionProgress === "COMPLETE" && a.completionStatus === "SUCCEEDED" };
+          // 届くまでの時間（依頼から終了。Apple 側の待ちを含む）。使用量の数え方（minutes＝開始から終了）は変えない
+          if (a.createdDate && a.finishedDate) run.wall_minutes = ceilMinutes(a.createdDate, a.finishedDate, now);
+          out.push(run);
         }
         if (!more || !page.links?.next) break;
         page = await ascGet(page.links.next, token);
@@ -272,20 +405,48 @@ async function cmdDecide(env, now) {
   d.state.attempt_at = now;
   writeJson(file, d.state);
 
-  // 振り分け：Xcode Cloud の対象なら、使用時間を確かめてから呼ぶ。どこかで失敗したら Mac で作る
+  d.state.route = "mac"; // 既定は Mac（ほかのアプリの判定が、Mac の待ちとして数える）
+  writeJson(file, d.state);
+
+  // 振り分け：Xcode Cloud の対象なら、枠を確かめ、届く時刻を比べてから呼ぶ。どこかで失敗したら Mac で作る
   if (cfg.xcode_cloud_apps.includes(app)) {
     let usage = null;
     let runs = [];
     try {
-      runs = await fetchXccRuns(now);
+      runs = await fetchXccRuns(now, ascToken(env)); // 鍵の場所は渡された環境から読む（試験が本物に問い合わせない）
       writeJson(join(dir, "xcode-cloud-usage.json"), { updated_at: now, runs });
       usage = sumUsage(runs, now);
     } catch (e) {
       log(`Xcode Cloud の使用時間を読めません（${e.message}）`);
     }
-    const r = routeBuild({ now, app, cfg, usage, hold_until: d.state.xcc_hold_until, estimate: estimateMinutes(runs, cfg) });
-    log(`振り分け：${r.reason}`);
+    const xcc = xccEstimate(runs, cfg);
+    const mac = macEstimate(d.state.mac_runs, cfg);
+    const urg = urgency({ manual, env, state: d.state, now });
+    const entry = { at: new Date(now).toISOString(), app, sha: head, urgent: urg.urgent, urgent_source: urg.source, usage, xcc, mac };
+    const r = routeBuild({ now, app, cfg, usage, hold_until: d.state.xcc_hold_until, estimate: xcc.minutes });
+    let useXcc = r.xcc;
+    let reason = r.reason;
     if (r.xcc) {
+      const runnerLog = readRunnerLog(env);
+      const queue = macQueue({ log: runnerLog ? parseRunnerLog(runnerLog) : null, now, mac_minutes: mac.minutes, pending: pendingMacBuilds(dir, app, now, cfg), slots: Number(env.UPBEATER_RUNNER_MAX_HEAVY_JOBS) || 1, cfg });
+      entry.queue = queue;
+      if (!queue) {
+        useXcc = false;
+        reason = "Mac の待ち行列（Runner の記録）を読めません。Mac で組み立てます";
+      } else {
+        const c = chooseRoute({ queue, mac, xcc, urgent: urg.urgent, cfg });
+        Object.assign(entry, { mac_eta: c.mac_eta, xcc_eta: c.xcc_eta, margin: c.margin });
+        useXcc = c.xcc;
+        reason = c.reason;
+      }
+    }
+    entry.route = useXcc ? "xcc" : "mac";
+    entry.reason = reason;
+    appendRouteLog(dir, entry);
+    log(`振り分け：${reason}`);
+    log(`  見積もりの根拠：Xcode Cloud ${xcc.minutes} 分（${xcc.basis}）・Mac ${mac.minutes} 分（${mac.basis}）・${urg.source}`);
+    if (useXcc) {
+      writeJson(file, { ...readJson(file, {}), route: "xcc" });
       const outcome = await startXcodeCloud(dir, app, head, cfg);
       const st = applyXccOutcome(readJson(file, {}), outcome, Date.now(), cfg);
       if (outcome === "ok") {
@@ -293,6 +454,11 @@ async function cmdDecide(env, now) {
         st.sent_at = Date.now();
         st.pending_since = null;
         st.attempt_at = null;
+        st.urgent_until = null;
+        st.route = null;
+      } else {
+        st.route = "mac"; // Mac で作り直す
+        st.attempt_at = Date.now();
       }
       writeJson(file, st);
       if (outcome === "ok") {
@@ -303,6 +469,60 @@ async function cmdDecide(env, now) {
     }
   }
   return 0;
+}
+
+/** Runner の記録（runner.log）の末尾 512 KB。無い・読めない時は null */
+export function readRunnerLog(env = process.env) {
+  const path = env.UPBEATER_RUNNER_LOG || join(homedir(), "Library", "Application Support", "upbeater-runner", "logs", "runner.log");
+  let fd;
+  try {
+    fd = openSync(path, "r");
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, 512 * 1024);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, size - len);
+    const text = buf.toString("utf8");
+    return len < size ? text.slice(text.indexOf("\n") + 1) : text; // 途中から読んだ最初の 1 行は捨てる
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** ほかのアプリで、この道具が Mac と決めてまだ送れていない物の「決めた時刻」 */
+export function pendingMacBuilds(dir, self, now, cfg) {
+  const out = [];
+  let names = [];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return out;
+  }
+  const skip = new Set(["config.json", "xcode-cloud-usage.json", `${self}.json`]);
+  for (const n of names) {
+    if (!n.endsWith(".json") || skip.has(n)) continue;
+    const s = readJson(join(dir, n), null);
+    if (s && s.route === "mac" && Number.isFinite(s.attempt_at) && now - s.attempt_at < cfg.stale_job_minutes * MIN) out.push(s.attempt_at);
+  }
+  return out;
+}
+
+/** 判定の記録を 1 行足す（~/.upbeater/testflight/route-log.jsonl）。1 MB を超えたら古い半分を捨てる。記録の失敗で判定は止めない */
+export function appendRouteLog(dir, entry) {
+  const path = join(dir, "route-log.jsonl");
+  try {
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(path, JSON.stringify(entry) + "\n", { mode: 0o600 });
+    if (statSync(path).size > 1024 * 1024) {
+      const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+      const tmp = `${path}.tmp-${process.pid}`;
+      writeFileSync(tmp, lines.slice(Math.floor(lines.length / 2)).join("\n") + "\n", { mode: 0o600 });
+      renameSync(tmp, path);
+    }
+  } catch (e) {
+    console.error(`判定の記録を書けません（${e.message}）`);
+  }
 }
 
 /** Xcode Cloud の起動の呼び口。本体（~/.upbeater/testflight/xcode-cloud-start.sh）は別の作業が置く。無ければ失敗として Mac へ戻す */
@@ -329,12 +549,42 @@ function cmdMarkSent(env, now) {
   const sha = headSha(env);
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("送った版を特定できません");
   const s = readJson(file, {});
+  // Mac の組み立て時間の実測：このジョブ（UPBEATER_JOB_ID）の始まりから今まで。見つからなければ残さない
+  const job = String(env.UPBEATER_JOB_ID || "");
+  const text = job ? readRunnerLog(env) : null;
+  const start = text ? parseRunnerLog(text).starts.get(job) : null;
+  if (start && now > start.at) {
+    const minutes = Math.ceil((now - start.at) / MIN);
+    s.mac_runs = [{ at: now, minutes }, ...(Array.isArray(s.mac_runs) ? s.mac_runs : [])].slice(0, 10);
+    log(`Mac の組み立て時間を記録しました：${minutes} 分`);
+  }
   s.sent_sha = sha;
   s.sent_at = now;
   s.attempt_at = null;
+  s.urgent_until = null;
+  s.route = null;
   if (s.seen_sha === sha) s.pending_since = null;
   writeJson(file, s);
   log(`送った版を記録しました：${sha.slice(0, 7)}`);
+}
+
+/** 急ぎの印を付ける（次の作業がこの公開を待っている）。upbeater-testflight urgent <リポジトリ名> [分] ／ off で消す */
+function cmdUrgent(env, now, repo, arg) {
+  if (!repo || !/^[A-Za-z0-9._-]+$/.test(repo)) throw new Error("使い方：upbeater-testflight urgent <リポジトリ名> [分|off]");
+  const dir = baseDir(env);
+  const file = join(dir, `${repo}.json`);
+  const s = readJson(file, {});
+  if (arg === "off") {
+    s.urgent_until = null;
+    writeJson(file, s);
+    log(`急ぎの印を消しました：${repo}`);
+    return;
+  }
+  const minutes = arg === undefined ? loadConfig(dir).urgent_default_minutes : Number(arg);
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 7 * 24 * 60) throw new Error("分は 1〜10080 の数で指定してください");
+  s.urgent_until = now + minutes * MIN;
+  writeJson(file, s);
+  log(`急ぎの印を付けました：${repo}（${new Date(s.urgent_until).toISOString()} まで。送れたら消えます）`);
 }
 
 function cmdXccOutcome(env, now, outcome) {
@@ -346,7 +596,7 @@ function cmdXccOutcome(env, now, outcome) {
 }
 
 async function cmdUsage(env, now) {
-  const runs = await fetchXccRuns(now);
+  const runs = await fetchXccRuns(now, ascToken(env));
   writeJson(join(baseDir(env), "xcode-cloud-usage.json"), { updated_at: now, runs });
   const u = sumUsage(runs, now);
   log(`Xcode Cloud：直近 31 日 ${u.month_minutes} 分（${(u.month_minutes / 60).toFixed(1)} 時間）・今日 ${u.today_minutes} 分・実行 ${runs.length} 件`);
@@ -367,7 +617,7 @@ async function cmdBuildNumber(env, now) {
   let latest = null;
   try {
     const bid = cfg.xcode_cloud_targets[repoName(env)]?.bundle_id || env.UPBEATER_BUNDLE_ID;
-    if (bid) latest = await fetchLatestBuild(bid);
+    if (bid) latest = await fetchLatestBuild(bid, ascToken(env));
   } catch (e) {
     console.error(`最新のビルド番号を読めません（${e.message}）。日時の番号にします`); // 読めない時は日時の番号（今までどおり）
   }
@@ -375,16 +625,17 @@ async function cmdBuildNumber(env, now) {
 }
 
 export async function main(argv, env = process.env, now = Date.now()) {
-  const [cmd, arg] = argv;
+  const [cmd, arg, arg2] = argv;
   switch (cmd) {
     case "decide": return cmdDecide(env, now);
     case "mark-sent": cmdMarkSent(env, now); return 0;
     case "xcc-outcome": cmdXccOutcome(env, now, arg); return 0;
+    case "urgent": cmdUrgent(env, now, arg, arg2); return 0;
     case "build-number": await cmdBuildNumber(env, now); return 0;
     case "usage": await cmdUsage(env, now); return 0;
     case "status": log(JSON.stringify(readJson(join(baseDir(env), `${repoName(env)}.json`), {}), null, 2)); return 0;
     default:
-      console.error("使い方：upbeater-testflight decide | mark-sent | xcc-outcome <ok|timeout|apple-failure> | usage | build-number | status");
+      console.error("使い方：upbeater-testflight decide | mark-sent | xcc-outcome <ok|timeout|apple-failure> | urgent <リポジトリ名> [分|off] | usage | build-number | status");
       return 2;
   }
 }
