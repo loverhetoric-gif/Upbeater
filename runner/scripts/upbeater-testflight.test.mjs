@@ -213,6 +213,8 @@ test("Mac の待ち：動いている重いジョブの残り＋決めて送れ�
   assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [T - MIN, T - 130 * MIN], slots: 1, cfg: c }).minutes, 19);
   // 枠 2 つなら半分（切り上げ）
   assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [T - MIN], slots: 2, cfg: c }).minutes, 10);
+  // 判定しているジョブ自身（重いジョブだった場合）は数えない
+  assert.equal(macQueue({ log, now: T, mac_minutes: 11, pending: [], slots: 1, cfg: c, self: J(1) }).minutes, 0);
   // 空いている Mac は待ち 0
   assert.equal(macQueue({ log: parseRunnerLog(""), now: T, mac_minutes: 11, pending: [], slots: 1, cfg: c }).minutes, 0);
 });

@@ -214,10 +214,11 @@ export function parseRunnerLog(text) {
  * log が null（読めない）なら null。
  * @param {{log:{open:{at:number,heavy:boolean}[]}|null, now:number, mac_minutes:number, pending:number[], slots:number, cfg:object}} p
  */
-export function macQueue({ log, now, mac_minutes, pending, slots, cfg }) {
+export function macQueue({ log, now, mac_minutes, pending, slots, cfg, self }) {
   if (!log) return null;
   const stale = cfg.stale_job_minutes * MIN;
-  const running = log.open.filter((j) => j.heavy && now - j.at >= 0 && now - j.at < stale).sort((a, b) => a.at - b.at);
+  // 判定しているジョブ自身（self＝UPBEATER_JOB_ID）は待ちに数えない
+  const running = log.open.filter((j) => j.heavy && j.id !== self && now - j.at >= 0 && now - j.at < stale).sort((a, b) => a.at - b.at);
   const left = running.map((j) => Math.max(0, mac_minutes - Math.floor((now - j.at) / MIN)));
   const used = new Set();
   let waiting = 0;
@@ -428,7 +429,7 @@ async function cmdDecide(env, now) {
     let reason = r.reason;
     if (r.xcc) {
       const runnerLog = readRunnerLog(env);
-      const queue = macQueue({ log: runnerLog ? parseRunnerLog(runnerLog) : null, now, mac_minutes: mac.minutes, pending: pendingMacBuilds(dir, app, now, cfg), slots: Number(env.UPBEATER_RUNNER_MAX_HEAVY_JOBS) || 1, cfg });
+      const queue = macQueue({ log: runnerLog ? parseRunnerLog(runnerLog) : null, now, mac_minutes: mac.minutes, pending: pendingMacBuilds(dir, app, now, cfg), slots: Number(env.UPBEATER_RUNNER_MAX_HEAVY_JOBS) || 1, cfg, self: String(env.UPBEATER_JOB_ID || "") });
       entry.queue = queue;
       if (!queue) {
         useXcc = false;
