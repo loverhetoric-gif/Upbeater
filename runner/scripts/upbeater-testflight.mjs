@@ -517,8 +517,8 @@ async function cmdDecide(env, now) {
   const cfg = loadConfig(dir);
   const file = join(dir, `${app}.json`);
   const prev = readJson(file, {});
-  // コミットの時刻は、最新が変わった時（と前回読めなかった時）だけ GitHub に 1 回聞く（定期の判定ごとには聞かない）
-  const times = prev.seen_sha !== head || !Number.isFinite(prev.head_time) ? await fetchCommitTimes(env, prev.sent_sha, head) : {};
+  // コミットの時刻は、最新が変わった時だけ GitHub に 1 回聞く（定期の判定ごとには聞かない。読めなければ気づいた時刻で数える）
+  const times = prev.seen_sha !== head ? await fetchCommitTimes(env, prev.sent_sha, head) : {};
   const d = decideSend({ now, head, head_time: times.head_time ?? null, oldest_time: times.oldest_time ?? null, manual, state: prev, cfg, app });
   log(`送り判定：${d.reason}`);
   if (!d.send) {
