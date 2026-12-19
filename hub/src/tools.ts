@@ -1071,7 +1071,9 @@ export const TOOLS: Tool[] = [
       const run = r.status === "created" ? r.runs[0]!.number : null;
       const next = { ...plan.next, updated_at: Date.now(), applied_run: run };
       await saveWaitSettings(ctx.env, ctx.owner_id, next);
-      return { ok: true, ...next, limits: WAIT_LIMITS, note: "次の送り判定から新しい値で計算します（待ちを最初からやり直しません）" };
+      // GitHub に届かず後で起こす時（queued_retry）は、実行の番号がまだ無いので反映の結果を追えない。その旨を返す
+      const note = run === null ? "Mac へは少し後に反映します（GitHub に届かないため）。反映を確かめるには、Mac で upbeater-testflight settings get を見てください" : "次の送り判定から新しい値で計算します（待ちを最初からやり直しません）";
+      return { ok: true, ...next, limits: WAIT_LIMITS, pending: run === null, note };
     },
   },
   {
