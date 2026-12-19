@@ -49,6 +49,17 @@ describe("LOVE connect HUB の受け口（api.upbeater.run.request）", () => {
     expect(allowedRun("heavyworker", b)).toBeNull();
   });
 
+  it("本番の許可リストの Mac アプリの入れ直しは、install の target: mac だけ（target を省いた・iPhone を含む頼みは断る）", () => {
+    const b = { repo: "WORLD-rulers.", workflow: ".upbeater/install.yml", inputs: { target: "mac" } };
+    expect(allowedRun("worldrulers", b)).not.toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: {} })).toBeNull();
+    expect(allowedRun("worldrulers", { repo: b.repo, workflow: b.workflow })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "iphone" } })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "" } })).toBeNull();
+    expect(allowedRun("worldrulers", { ...b, inputs: { target: "mac", mode: "update" } })).toBeNull();
+    expect(allowedRun("heavyworker", b)).toBeNull();
+  });
+
   it("内部の住所以外では受けない（公開のアドレスからは届かない）", async () => {
     const r = await handleHubIn(post(await envelope({}), "mcp.loverhetoric.com"), wired(), ALLOW);
     expect(r.status).toBe(404);
