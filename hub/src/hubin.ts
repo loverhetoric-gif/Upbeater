@@ -23,6 +23,8 @@ export interface RunAllow {
   workflow: string;
   /** inputs の名前ごとの受ける値。ここに無い名前は断る */
   inputs: Record<string, string[]>;
+  /** 必ず付いていなければならない inputs の名前（省くと既定の動き（install なら Mac と iPhone の両方）になる物） */
+  required?: string[];
 }
 
 /** 固定の許可リスト（HUB. 規格書 第19章 api.upbeater.run.request・WORLD ruler. 設計書 5.131） */
@@ -30,6 +32,8 @@ export const RUN_ALLOW: RunAllow[] = [
   { by: "worldrulers", repo: "loverhetoric-gif/world-rulers.", workflow: ".upbeater/commons-component-update.yml", inputs: { mode: ["update"] } },
   // 常駐の再起動の道 B（LOVE connect Commons. 0.3.19 §4-6・HUB. 規格書 第19章 版 2.5.22）。対象は WORLD ruler. 本体だけ
   { by: "worldrulers", repo: "loverhetoric-gif/world-rulers.", workflow: ".upbeater/resident-restart.yml", inputs: { target: ["worldrulers"], force: ["true", "false"] } },
+  // Mac アプリ自身の入れ替え漏れの入れ直し（WORLD ruler. 設計書 5.131 の 4-3）。install の Mac のジョブだけ（target は mac だけ。iPhone のジョブは if で外れる）
+  { by: "worldrulers", repo: "loverhetoric-gif/world-rulers.", workflow: ".upbeater/install.yml", inputs: { target: ["mac"] }, required: ["target"] },
 ];
 
 type Json = Record<string, unknown>;
@@ -47,7 +51,8 @@ export function allowedRun(by: string, b: Json, allow: RunAllow[] = RUN_ALLOW): 
         a.by === by &&
         (a.repo === repo || a.repo.split("/")[1] === repo) &&
         a.workflow === workflow &&
-        entries.every(([k, v]) => typeof v === "string" && Object.hasOwn(a.inputs, k) && a.inputs[k]!.includes(v)),
+        entries.every(([k, v]) => typeof v === "string" && Object.hasOwn(a.inputs, k) && a.inputs[k]!.includes(v)) &&
+        (a.required ?? []).every((k) => entries.some(([n]) => n === k)),
     ) ?? null
   );
 }
