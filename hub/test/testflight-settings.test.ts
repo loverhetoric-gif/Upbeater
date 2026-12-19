@@ -69,6 +69,7 @@ describe("TestFlight の待ち時間の設定", () => {
     const run = await env.DB.prepare("SELECT inputs FROM runs WHERE workflow_file = '.upbeater/testflight-settings.yml' ORDER BY created_at DESC LIMIT 1").first<{ inputs: string }>();
     expect(JSON.parse(JSON.parse(run!.inputs).settings)).toEqual({ apps: { "world-rulers.": { quiet_minutes: 10, max_wait_minutes: 30 } } });
     expect(await tool(c.access, "get_testflight_settings", { repo: "loverhetoric-gif/world-rulers." })).toMatchObject({ effective: { quiet_minutes: 10, max_wait_minutes: 30, source: "app" } });
+    expect(["queued", "running"]).toContain((await tool(c.access, "get_testflight_settings", {})).apply_status);
     const off = await tool(c.access, "set_testflight_settings", { remove_apps: ["World-Rulers."] });
     expect(off).toMatchObject({ ok: true, apps: {} });
   });

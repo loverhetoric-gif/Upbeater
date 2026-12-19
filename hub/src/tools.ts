@@ -1021,6 +1021,14 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const s = await loadWaitSettings(ctx.env, ctx.owner_id);
       const out: { ok: true } & Record<string, unknown> = { ok: true, ...s, limits: WAIT_LIMITS, builtin: WAIT_DEFAULTS };
+      // Mac への反映の結果（queued / running / success / failure）。failure の時、Mac は前の値のまま
+      if (s.applied_run !== null && ctx.env.TESTFLIGHT_SETTINGS_REPO) {
+        const r = await ctx.env.DB.prepare("SELECT r.status, r.conclusion FROM runs r JOIN repos p ON p.id = r.repo_id WHERE p.owner_id = ? AND lower(p.full_name) = ? AND r.number = ?")
+          .bind(ctx.owner_id, ctx.env.TESTFLIGHT_SETTINGS_REPO.toLowerCase(), s.applied_run)
+          .first<{ status: string; conclusion: string | null }>();
+        out.apply_status = r ? (r.status === "completed" ? r.conclusion : r.status) : null;
+        if (out.apply_status === "failure" || out.apply_status === "cancelled") out.note = "Mac への反映に失敗しました。Mac は前の値のままです。もう一度保存してください";
+      }
       if (typeof a.repo === "string" && a.repo) out.effective = { app: a.repo.split("/").pop()!.toLowerCase(), ...effectiveWait(s, a.repo.split("/").pop()!) };
       return out;
     },

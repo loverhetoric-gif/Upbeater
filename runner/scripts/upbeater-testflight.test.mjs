@@ -568,3 +568,16 @@ test("settings set／get：config.json に書き、ほかの項目は残す。�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("送った後に main が進んでいたら、未送信の起点は新しい版の時刻にする", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tf-"));
+  const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/App", GITHUB_SHA: H1 };
+  try {
+    writeFileSync(join(dir, "App.json"), JSON.stringify({ seen_sha: H2, head_time: T - 5 * MIN, last_change_at: T, pending_since: T - 90 * MIN }));
+    await main(["mark-sent"], env, T + MIN);
+    const s = JSON.parse(readFileSync(join(dir, "App.json"), "utf8"));
+    assert.equal(s.pending_since, T - 5 * MIN);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

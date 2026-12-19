@@ -716,7 +716,9 @@ function cmdMarkSent(env, now) {
   s.attempt_manual = false;
   s.urgent_until = null;
   s.route = null;
+  // 組み立ての間に main が進んでいた時は、まだ送っていない版の起点を、その新しい版の時刻にする（送った版の古い時刻を残さない）
   if (s.seen_sha === sha) s.pending_since = null;
+  else s.pending_since = (Number.isFinite(s.head_time) ? s.head_time : null) ?? s.last_change_at ?? now;
   writeJson(file, s);
   log(`送った版を記録しました：${sha.slice(0, 7)}`);
 }
