@@ -18,6 +18,7 @@ import { createConsoleCode } from "./console";
 import { apnsConfigured } from "./apns";
 import { getNotifySettings, NOTIFY_DEFAULTS, registerPushDevice, setNotifySettings, unregisterPushDevice, type NotifySettings } from "./notify";
 import { convertWorkflow, type ConvertResult } from "./workflow/convert";
+import { activeTestflightRun, effectiveWait, lastSentSha, loadWaitSettings, planPatch, saveWaitSettings, SETTINGS_WORKFLOW, TESTFLIGHT_WORKFLOW, WAIT_DEFAULTS, WAIT_LIMITS } from "./testflight-settings";
 
 // ───────── 入力の検証（JSON Schema の部分集合） ─────────
 
@@ -1008,6 +1009,86 @@ export const TOOLS: Tool[] = [
       for (const k of ["merge", "deploy", "testflight"] as const) if (typeof a[k] === "boolean") patch[k] = a[k] as boolean;
       const next = await setNotifySettings(ctx.env, repo.full_name, patch);
       return { ok: true, repo: repo.full_name, ...next };
+    },
+  },
+  {
+    name: "get_testflight_settings",
+    title: "TestFlight の待ち時間の確認",
+    description:
+      "TestFlight のまとめ送りの待ち時間（静けさの待ち・最長の待ち。分）を返す。全体の既定と、アプリごとの上書き（登録名。大文字小文字は同じアプリ）。repo を渡すと、そのアプリに効く値も返す。判定の間隔は各アプリの .upbeater/testflight.yml の schedule（既定 10 分）",
+    inputSchema: { type: "object", properties: { repo: { type: "string", description: "アプリのリポジトリ（owner/name か name）。省略可", maxLength: 200 } } },
+    annotations: { readOnlyHint: true },
+    async run(ctx, a) {
+      const s = await loadWaitSettings(ctx.env, ctx.owner_id);
+      const out: { ok: true } & Record<string, unknown> = { ok: true, ...s, limits: WAIT_LIMITS, builtin: WAIT_DEFAULTS };
+      if (typeof a.repo === "string" && a.repo) out.effective = { app: a.repo.split("/").pop()!.toLowerCase(), ...effectiveWait(s, a.repo.split("/").pop()!) };
+      return out;
+    },
+  },
+  {
+    name: "set_testflight_settings",
+    title: "TestFlight の待ち時間の設定",
+    description:
+      "TestFlight のまとめ送りの待ち時間を変える。default は全体の既定、apps は登録名ごとの上書き（null で上書きを外す）。範囲：静けさ 0〜240 分（0 は変更を見たら次の判定ですぐ送る）・最長 10〜1440 分・最長 ≧ 静けさ。範囲外は保存せず理由を返す。Runner の Mac の config.json へは Upbeater の定義（testflight-settings.yml）の手動実行で渡し、次の送り判定から効く",
+    inputSchema: {
+      type: "object",
+      properties: {
+        default: { type: "object", description: "全体の既定", properties: { quiet_minutes: int("静けさの待ち（分）", 0, 240), max_wait_minutes: int("最長の待ち（分）", 10, 1440) }, required: ["quiet_minutes", "max_wait_minutes"] },
+        apps: {
+          type: "object",
+          description: "登録名（例 world-rulers.）→ { quiet_minutes, max_wait_minutes }。大文字小文字は同じアプリ",
+          properties: {},
+          additionalProperties: { type: "object", properties: { quiet_minutes: int("静けさの待ち（分）", 0, 240), max_wait_minutes: int("最長の待ち（分）", 10, 1440) }, required: ["quiet_minutes", "max_wait_minutes"] },
+        },
+        remove_apps: { type: "array", description: "上書きを外す登録名（全体の既定に戻す）", maxItems: 20, items: str("登録名", 100) },
+      },
+    },
+    async run(ctx, a) {
+      const cur = await loadWaitSettings(ctx.env, ctx.owner_id);
+      const removed = Object.fromEntries(((a.remove_apps as string[] | undefined) ?? []).map((n) => [n, null]));
+      const req = { ...(a.default !== undefined ? { default: a.default } : {}), ...(a.apps !== undefined || Object.keys(removed).length ? { apps: { ...removed, ...((a.apps as object) ?? {}) } } : {}) };
+      const plan = planPatch(cur, req);
+      if (!plan.ok) throw new OpError("invalid_input", plan.error);
+      const target = ctx.env.TESTFLIGHT_SETTINGS_REPO;
+      if (!target) throw new OpError("not_configured", "設定を Mac へ渡す定義のリポジトリ（TESTFLIGHT_SETTINGS_REPO）が決まっていません", { needsHuman: true });
+      const repo = await ownedRepo(ctx, target);
+      const settings = JSON.stringify(plan.patch);
+      if (settings.length > 1000) throw new OpError("invalid_input", "一度に変える量が多すぎます。アプリを分けて設定してください");
+      const r = await coordinatorCall<EventOutcome>(ctx.env, repo.id, "/event", {
+        event: { kind: "manual", ref: `refs/heads/${repo.default_branch}`, branch: repo.default_branch, sha: null, actor: "mcp", isFork: false, workflowFile: SETTINGS_WORKFLOW, inputs: { settings } },
+        useDefaultBranch: true,
+      });
+      if (r.status === "created" && r.runs.length === 0) throw new OpError("no_run", `${SETTINGS_WORKFLOW} が ${repo.full_name} にありません`);
+      if (r.status === "skipped" || r.status === "failed") throw new OpError(r.status === "failed" ? "github_error" : "skipped", r.reason, { needsHuman: r.status === "failed" });
+      const run = r.status === "created" ? r.runs[0]!.number : null;
+      const next = { ...plan.next, updated_at: Date.now(), applied_run: run };
+      await saveWaitSettings(ctx.env, ctx.owner_id, next);
+      return { ok: true, ...next, limits: WAIT_LIMITS, note: "次の送り判定から新しい値で計算します（待ちを最初からやり直しません）" };
+    },
+  },
+  {
+    name: "send_testflight_now",
+    title: "今すぐ TestFlight へ送る",
+    description:
+      "アプリの .upbeater/testflight.yml を手動で実行し、まとめ送りの判定を待たずに TestFlight へ送る（Mac と Xcode Cloud の振り分けはそのまま）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。前回と同じ版でも送り、same_as_last で知らせる",
+    inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
+    async run(ctx, a) {
+      const repo = await ownedRepo(ctx, a.repo as string);
+      const active = await activeTestflightRun(ctx.env, repo.id);
+      if (active) return { ok: true, repo: repo.full_name, already: true, run: active.number, status: active.status, message: "送っています" };
+      const r = await coordinatorCall<EventOutcome>(ctx.env, repo.id, "/event", {
+        event: { kind: "manual", ref: `refs/heads/${repo.default_branch}`, branch: repo.default_branch, sha: null, actor: "mcp", isFork: false, workflowFile: TESTFLIGHT_WORKFLOW, inputs: {} },
+        useDefaultBranch: true,
+      });
+      if (r.status === "created") {
+        if (r.runs.length === 0) throw new OpError("no_run", `${TESTFLIGHT_WORKFLOW} は実行されませんでした（ファイルが無いか、on に manual がありません）`);
+        const head = (await ctx.env.DB.prepare("SELECT sha FROM runs WHERE repo_id = ? AND number = ?").bind(repo.id, r.runs[0]!.number).first<{ sha: string }>())?.sha ?? null;
+        const sent = await lastSentSha(ctx.env, repo.id);
+        const same = !!head && head === sent;
+        return { ok: true, repo: repo.full_name, already: false, run: r.runs[0]!.number, same_as_last: same, message: same ? "送ります。前回と同じ版です" : "送ります" };
+      }
+      if (r.status === "queued_retry") return { ok: true, repo: repo.full_name, already: false, queued: true, message: "送ります（GitHub に届かないため、少し後に始めます）" };
+      throw new OpError(r.status === "failed" ? "github_error" : "skipped", r.reason, { needsHuman: r.status === "failed" });
     },
   },
   {

@@ -8,7 +8,7 @@ import { enqueueCheck } from "./checks";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { TERMINAL } from "./env";
 import { queueMissingNotice } from "./hubout";
-import { classifyWorkflow, enqueueDone } from "./notify";
+import { classifyWorkflow, enqueueDone, enqueueFailure } from "./notify";
 import { operationStatement, recordOperation } from "./operations";
 import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Job, type Problem, type Supersede, type Workflow } from "./workflow";
 
@@ -479,6 +479,10 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
     if (conclusion === "success" && run.event !== "pull_request" && fresh.some((j) => j.status === "succeeded")) {
       const kind = classifyWorkflow(run.workflow_file, run.workflow_name);
       if (kind) await enqueueDone(env, { repo: repo.full_name, kind, key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
+    }
+    // 手動の TestFlight の送信の失敗はエラーとして知らせる（人が「今すぐ送る」を押して待っている。定期の判定の失敗は WORLD ruler. への失敗の報告だけ）
+    if (conclusion === "failure" && run.event === "manual" && classifyWorkflow(run.workflow_file, run.workflow_name) === "testflight") {
+      await enqueueFailure(env, { repo: repo.full_name, kind: "testflight_failed", key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }
     return;
   }

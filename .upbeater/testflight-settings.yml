@@ -1,0 +1,29 @@
+# TestFlight のまとめ送りの待ち時間の設定を、Runner の Mac の ~/.upbeater/testflight/config.json に反映する。
+# Hub の MCP の道具 set_testflight_settings（Upbeater の設定の画面・AI）が手動実行で起こす。手で起こしてもよい。
+# - inputs.settings は upbeater-testflight settings set に渡す JSON（{ default?: {...}, apps?: { <登録名>: {...} | null } }）
+# - 範囲外は Mac の側でも書かずに失敗する（静けさ 0〜240 分・最長 10〜1440 分・最長 ≧ 静けさ）。ほかの項目（Xcode Cloud など）は残す
+# - 次の送り判定から新しい値で計算する（待ちを最初からやり直さない）
+name: testflight-settings
+on:
+  manual:
+    inputs:
+      settings:
+        description: 待ち時間の設定（JSON）
+        required: true
+jobs:
+  apply:
+    name: 待ち時間の設定を反映する
+    runs-on: macos
+    heavy: false
+    timeout: 5
+    concurrency:
+      group: testflight-settings
+      cancel-in-progress: false
+    steps:
+      - name: config.json に反映する
+        env:
+          SETTINGS: ${{ inputs.settings }}
+        run: |
+          set -euo pipefail
+          "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight" settings set "$SETTINGS"
+          "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight" settings get
