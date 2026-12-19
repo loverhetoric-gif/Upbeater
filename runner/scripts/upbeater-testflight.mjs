@@ -409,66 +409,7 @@ async function cmdDecide(env, now) {
   d.state.route = "mac"; // 既定は Mac（ほかのアプリの判定が、Mac の待ちとして数える）
   writeJson(file, d.state);
 
-  // 振り分け：Xcode Cloud の対象なら、枠を確かめ、届く時刻を比べてから呼ぶ。どこかで失敗したら Mac で作る
-  if (cfg.xcode_cloud_apps.includes(app)) {
-    let usage = null;
-    let runs = [];
-    try {
-      runs = await fetchXccRuns(now, ascToken(env)); // 鍵の場所は渡された環境から読む（試験が本物に問い合わせない）
-      writeJson(join(dir, "xcode-cloud-usage.json"), { updated_at: now, runs });
-      usage = sumUsage(runs, now);
-    } catch (e) {
-      log(`Xcode Cloud の使用時間を読めません（${e.message}）`);
-    }
-    const xcc = xccEstimate(runs, cfg);
-    const mac = macEstimate(d.state.mac_runs, cfg);
-    const urg = urgency({ manual, env, state: d.state, now });
-    const entry = { at: new Date(now).toISOString(), app, sha: head, urgent: urg.urgent, urgent_source: urg.source, usage, xcc, mac };
-    const r = routeBuild({ now, app, cfg, usage, hold_until: d.state.xcc_hold_until, estimate: xcc.minutes });
-    let useXcc = r.xcc;
-    let reason = r.reason;
-    if (r.xcc) {
-      const runnerLog = readRunnerLog(env);
-      const queue = macQueue({ log: runnerLog ? parseRunnerLog(runnerLog) : null, now, mac_minutes: mac.minutes, pending: pendingMacBuilds(dir, app, now, cfg), slots: Number(env.UPBEATER_RUNNER_MAX_HEAVY_JOBS) || 1, cfg, self: String(env.UPBEATER_JOB_ID || "") });
-      entry.queue = queue;
-      if (!queue) {
-        useXcc = false;
-        reason = "Mac の待ち行列（Runner の記録）を読めません。Mac で組み立てます";
-      } else {
-        const c = chooseRoute({ queue, mac, xcc, urgent: urg.urgent, cfg });
-        Object.assign(entry, { mac_eta: c.mac_eta, xcc_eta: c.xcc_eta, margin: c.margin });
-        useXcc = c.xcc;
-        reason = c.reason;
-      }
-    }
-    entry.route = useXcc ? "xcc" : "mac";
-    entry.reason = reason;
-    appendRouteLog(dir, entry);
-    log(`振り分け：${reason}`);
-    log(`  見積もりの根拠：Xcode Cloud ${xcc.minutes} 分（${xcc.basis}）・Mac ${mac.minutes} 分（${mac.basis}）・${urg.source}`);
-    if (useXcc) {
-      writeJson(file, { ...readJson(file, {}), route: "xcc" });
-      const outcome = await startXcodeCloud(dir, app, head, cfg);
-      const st = applyXccOutcome(readJson(file, {}), outcome, Date.now(), cfg);
-      if (outcome === "ok") {
-        st.sent_sha = head;
-        st.sent_at = Date.now();
-        st.pending_since = null;
-        st.attempt_at = null;
-        st.urgent_until = null;
-        st.route = null;
-      } else {
-        st.route = "mac"; // Mac で作り直す
-        st.attempt_at = Date.now();
-      }
-      writeJson(file, st);
-      if (outcome === "ok") {
-        log("Xcode Cloud で送れました。Mac では組み立てません");
-        return EXIT_SKIP;
-      }
-      log(`Xcode Cloud が終わらなかった・失敗したため、Mac で作り直します（${outcome}）`);
-    }
-  }
+  // 組み立ては必ずこの Mac で行う（Xcode Cloud への振り分けは 2026-12-19 に外した）
   return 0;
 }
 
@@ -524,18 +465,6 @@ export function appendRouteLog(dir, entry) {
   } catch (e) {
     console.error(`判定の記録を書けません（${e.message}）`);
   }
-}
-
-/** Xcode Cloud の起動の呼び口。本体（~/.upbeater/testflight/xcode-cloud-start.sh）は別の作業が置く。無ければ失敗として Mac へ戻す */
-async function startXcodeCloud(dir, app, sha, cfg) {
-  const hook = join(dir, "xcode-cloud-start.sh");
-  if (!existsSync(hook)) return "apple-failure";
-  return new Promise((resolve) => {
-    const child = spawn("/bin/bash", [hook, app, sha], { stdio: "inherit", detached: true, env: hookEnv(process.env, cfg) });
-    const timer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); } resolve("timeout"); }, (cfg.xcc_timeout_minutes + 2) * MIN); // 呼び口の打ち切り（XCC_TIMEOUT_MINUTES）が先に働くよう 2 分の余裕を置く
-    child.on("exit", (code) => { clearTimeout(timer); resolve(code === 0 ? "ok" : "apple-failure"); });
-    child.on("error", () => { clearTimeout(timer); resolve("apple-failure"); });
-  });
 }
 
 function headSha(env) {
