@@ -300,19 +300,13 @@ test("設定：分位点の不正な値は既定に戻す", () => {
   }
 });
 
-test("通し：使用量が読めないクラウドの対象は Mac にし、判定の理由を route-log.jsonl に残す", async () => {
+test("通し：設定に xcode_cloud_apps が残っていても Xcode Cloud へは振り分けず、Mac で組み立てる", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tf-"));
   try {
     writeFileSync(join(dir, "config.json"), JSON.stringify({ xcode_cloud_apps: ["App"] }));
-    const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/App", GITHUB_SHA: H1, GITHUB_EVENT_NAME: "schedule", ASC_KEY_PATH: join(dir, "無い.p8"), UPBEATER_RUNNER_LOG: join(dir, "無い.log") };
+    const env = { UPBEATER_TESTFLIGHT_DIR: dir, GITHUB_REPOSITORY: "o/App", GITHUB_SHA: H1, GITHUB_EVENT_NAME: "schedule" };
     assert.equal(await main(["decide"], env, T), 0);
-    const line = JSON.parse(readFileSync(join(dir, "route-log.jsonl"), "utf8").trim());
-    assert.equal(line.route, "mac");
-    assert.equal(line.app, "App");
-    assert.equal(line.urgent, false);
-    assert.equal(line.xcc.minutes, 8);
-    assert.equal(line.mac.minutes, 11);
-    assert.match(line.reason, /使用時間を確かめられません/);
+    assert.equal(existsSync(join(dir, "route-log.jsonl")), false);
     const s = JSON.parse(readFileSync(join(dir, "App.json"), "utf8"));
     assert.equal(s.route, "mac");
     assert.equal(s.attempt_at, T);
