@@ -4,6 +4,7 @@
 /// 端末のトークンとは別キーで、同じ SecretStore（OS の安全な保管場所）に置く
 library;
 
+import 'core/testflight_settings.dart';
 import 'package:flutter/foundation.dart';
 
 import 'core/app_icon_store.dart';
@@ -100,6 +101,22 @@ class ConsoleService extends ChangeNotifier {
   Future<void> setNotifySetting(String repo, String kind, bool enabled) async {
     await client.callTool('set_notify_settings', {'repo': repo, kind: enabled});
   }
+
+  /// TestFlight のまとめ送りの待ち時間（全体の既定とアプリごとの上書き）
+  Future<TestflightSettings> fetchTestflightSettings() async => TestflightSettings.fromJson(await client.callTool('get_testflight_settings'));
+
+  /// 待ち時間を保存する。repo を渡すとそのアプリだけの上書き、省くと全体の既定。範囲外は Hub が理由を返して断る
+  Future<TestflightSettings> setTestflightWait(TestflightWait w, {String? repo}) async {
+    final args = repo == null ? {'default': w.toJson()} : {'apps': {appKey(repo): w.toJson()}};
+    return TestflightSettings.fromJson(await client.callTool('set_testflight_settings', args));
+  }
+
+  /// アプリだけの上書きを外す（全体の既定に戻す）
+  Future<TestflightSettings> clearTestflightWait(String repo) async =>
+      TestflightSettings.fromJson(await client.callTool('set_testflight_settings', {'remove_apps': [appKey(repo)]}));
+
+  /// 今すぐ TestFlight へ送る（すでに待ち・実行中なら 2 本目を起こさない）
+  Future<Map<String, dynamic>> sendTestflightNow(String repo) => client.callTool('send_testflight_now', {'repo': repo});
 
   /// この端末（iPhone・Mac）を、完了通知（APNs）を受ける端末として Hub に登録する
   Future<void> registerPushDevice({required String token, required String platform, required String environment, String bundleId = 'com.upbeater.upbeater'}) async {
