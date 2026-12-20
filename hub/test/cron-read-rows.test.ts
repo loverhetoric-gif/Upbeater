@@ -44,6 +44,7 @@ async function seed(now: number) {
 
 const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: number }> => ({
   "sweepJobs: claimed": { sql: "SELECT * FROM jobs WHERE status = 'claimed'", binds: [], limit: 3 },
+  "expireQueuedJobs: queued": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ?", binds: [now - DAY], limit: 6 },
   "noticeWaitingJobs: queued": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?", binds: [now], limit: 6 },
   "dispatchCloudRunners: queued": {
     sql: `SELECT j.* FROM jobs j WHERE j.status = 'queued' AND j.updated_at < ? AND (j.cloud_dispatched_at IS NULL OR j.cloud_dispatched_at < ?)

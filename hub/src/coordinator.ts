@@ -10,7 +10,7 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, expireQueuedJob, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -110,6 +110,11 @@ export class RepoCoordinator extends DurableObject<Env> {
         await flushChecks(this.env).catch(() => undefined);
         await autoMergeAfterRun(this.env, createGitHubClient(this.env), repo.id, { run_id: String(body.run_id) }).catch(() => undefined);
         return Response.json({ ok: true });
+      case "/expire-queued": {
+        const expired = await this.serial(() => expireQueuedJob(this.env, repo, String(body.job_id), String(body.reason), Number(body.now) || Date.now()));
+        await flushChecks(this.env).catch(() => undefined);
+        return Response.json({ ok: true, expired });
+      }
       case "/cancel":
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
