@@ -563,32 +563,36 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 - **動きを減らす設定**（第2層 10）：OS の「視差効果を減らす」「アニメーションを削除」（Flutter の `disableAnimations`）か「省」の時は、`reduceMotionOf` が true になり、画面の切り替えの動きを止める。起動演出は部品が同じ設定を読んで完成形を出す
 - Hub の画面（ログイン・承認・接続コードのページ）はアプリの画面ではなく認可の手続きなので、起動演出は入れない
 
-## TestFlight のまとめ送りと Xcode Cloud への振り分け（2026-12-16）
+## TestFlight のまとめ送り（組み立ては Mac だけ。2026-12-16、ローカル一本化は 2026-12-19）
 
-利用者の決定：「TestFlight をマージの都度ではなく、ある程度まとまってから送る」「Xcode Cloud の使用は月 25 時間の内側に収める」。
+利用者の決定：「TestFlight をマージの都度ではなく、ある程度まとまってから送る」。2026-12-19 に「クラウドを外して、ローカル一本化」（TestFlight は Mac だけで組み立てる）と決めた。
 
 - **送り判定は Upbeater に 1 つだけ**：`runner/scripts/upbeater-testflight.mjs`（`runner/install.sh` が Runner の Mac の `~/.upbeater/tools/testflight/bin/upbeater-testflight` に、`.mjs` を呼ぶ入口として入れる）。各アプリの `.upbeater/testflight.yml` は判定を書き写さず、これを呼ぶだけにする。install.yml（Mac 入れ）は毎回のまま触らない
-- **定義の形**（全アプリ共通）：`on` は `schedule: ["*/30 * * * *"]` と `manual`（push は聞かない。マージごとの起こしも `3b` で止める）。ジョブは 2 つ
+- **定義の形**（全アプリ共通）：`on` は `schedule: ["*/10 * * * *"]`（2026-12-19 に 30 分から 10 分へ。下の「待ち時間の設定」）と `manual`（push は聞かない。マージごとの起こしも `3b` で止める）。ジョブは 2 つ
   1. `gate`（軽いジョブ。`heavy: false`）：`upbeater-testflight decide`。終了コード 0 ＝ この Mac で組み立てて送る、78 ＝ 今回は送らない
   2. 組み立てて送るジョブ（重いジョブ）：`needs: gate` と `if: needs.gate.result == 'success'`。最後の手順で `upbeater-testflight mark-sent`（送れた版の記録）
 - **「見送り」**：Runner は、手順の終了コードが 78 の時、残りの手順を動かさずジョブを失敗にせず `skipped`（見送り）で終える（Hub の完了の受け口も `skipped` を受ける）。後ろのジョブは `if` で見送り、全ジョブが見送りの実行は成功で終わり、**完了通知（APNs）は出さない**（送ったジョブが 1 つでも成功した実行だけ通知する）。送らない回は重いジョブの枠を使わない
 - **送る条件**（手動実行は判定なしで必ず送る）
   - main の最新 ＝ 前回送った版 → 送らない
   - 前回送った版の記録が無い → 送る（記録が消えても「送る」側に倒れるだけ）
-  - 最後に最新が変わってから 60 分静か → 送る
-  - 送っていない版のうち一番古いものから 4 時間 → 送る
-  - 送ろうとして済んでいない時は 60 分あける（失敗を 30 分ごとに繰り返さない）
+  - main の最新のコミットの時刻（committer＝squash マージの時刻）から「静けさの待ち」（既定 20 分）静か → 送る
+  - 送っていない一番古いコミットの時刻から「最長の待ち」（既定 60 分）→ 送る
+  - コミットの時刻が読めない時だけ、判定が変更に気づいた時刻（`last_change_at`）から数える
+  - 定期の判定が起こした送信が済んでいない時は 60 分あける（失敗を判定ごとに繰り返さない）。手動の送信の失敗にはかけない
   - 判定そのものが壊れた時は送る側に倒す
 - **記録**：Runner の Mac の `~/.upbeater/testflight/<リポジトリ名>.json`（アプリごとの小さなファイル。最新を見た版・変わった時刻・未送信の一番古い時刻・送った版）。設定は同じ場所の `config.json`
-- **Xcode Cloud への振り分け**：設定 `xcode_cloud_apps`（リポジトリ名の並び。**最初は空**＝今までどおり Mac だけ）に入っているアプリで、**直近 31 日の Xcode Cloud 使用合計＋今回の見積もり ≦ 20 時間**、かつ **今日の合計＋今回の見積もり ≦ 40 分**の時だけ Xcode Cloud を候補にし（その上で下の「到着時刻の比較」で決める）、それ以外は Mac。使用時間は App Store Connect API の `ciBuildRuns` の開始・終了時刻から**分単位切り上げ**で数え（`~/.upbeater/testflight/xcode-cloud-usage.json` に写す）、読めない時は Mac に倒す。20 時間は無料枠 25 時間の内側に収める余裕
-- **到着時刻の比較**（2026-12-19 決定。上の枠の確認を通った時だけ行う）：「Mac の待ち＋Mac の組み立て時間」と「Xcode Cloud の見積もり」を比べ、**早く届く方**へ送る。枠（月 20 時間・1 日 40 分）・続けて失敗した時の 24 時間止め・使用量が読めない時の Mac は、この比較より先に効く
-  - **Xcode Cloud の見積もり**：成功した実行の**届くまでの時間**（`ciBuildRuns` の `createdDate`→`finishedDate`＝Apple 側の待ちを含む。記録に無い古い実行は `startedDate`→`finishedDate`）の、直近 10 件の**上位 80% 点**（最近順位法：小さい方から ceil(0.8×件数) 番目。補間せず必ず実測のどれかになる）。平均ではなく悪い方寄りにするのは、実測が 4〜24 分とばらつき、平均（11.3 分）では 3 回に 1 回ほど遅れを読み違えるため。**最小 5 件**：5 件未満では上位 80% 点が最大と同じになり分位点の意味が無いので、それまでは「既定 `xcc_estimate_minutes`（8 分）と実測の最大の大きい方」で悪い方に倒す。2026-12-18 時点の実測 7 件（4・5・8・9・10・19・24 分）では **19 分**（中央 9 分）
-  - **Mac の組み立て時間**：アプリごとに、`mark-sent` の時に Runner の記録（`~/Library/Application Support/upbeater-runner/logs/runner.log`）からこのジョブ（`UPBEATER_JOB_ID`）の始まりを探し、終わりまでの分を `<リポジトリ名>.json` の `mac_runs` に残す（直近 10 件）。見積もりは Xcode Cloud と同じ作り方（上位 80% 点・最小 5 件）。足りない間の既定 `mac_estimate_minutes` は **11 分（仮）**：runner.log の 2026-12-05〜18 の TestFlight 用ジョブ（ジョブ名 `testflight`）成功 100 件の最大（中央 4 分・上位 80% 点 5 分）。ジョブ名 `iphone` は install.yml と testflight.yml の両方で使われ入れの組み立てが混ざるため使わない。アプリごとの実測が 5 件たまれば置き換わる
-  - **Mac の待ち**：Hub には Runner から待ち行列を読む受け口が無い（Runner の鍵もジョブの手順には渡らない）ため、Runner の Mac の手元だけで読む。①runner.log の末尾から、「重いジョブ」として始まりまだ終わっていないジョブ（始まりから 120 分以内。ジョブの打ち切り 60 分の 2 倍より古い物は止まった跡として数えない）の残り時間（Mac の見積もり−経過。0 未満は 0）②ほかのアプリで、この道具が Mac と決めてまだ送れていない物（`<リポジトリ名>.json` の `route: "mac"` で `attempt_at` が 120 分以内）1 件ごとに Mac の見積もり。①②の合計を重いジョブの枠の数（環境 `UPBEATER_RUNNER_MAX_HEAVY_JOBS`、無ければ 1）で割って切り上げた分。**読めない時**（runner.log が無い・読めない）は**待ち 0 として Mac**（今までの「読めない時は Mac」と同じ側に倒す）。Hub にまだ取られていない重いジョブ（入れの組み立てなど）は見えないので、待ちは少なめに出ることがある
-  - **急ぎかどうか**（次の作業がこの公開を待っているか）：①手動実行（人が待っている）②環境 `UPBEATER_TESTFLIGHT_URGENT=1`（各アプリの定義が `env:` や `inputs` から渡せる）③`upbeater-testflight urgent <リポジトリ名> [分]`（Mac の上の誰でも呼べる。既定 360 分で切れる＝まとめ送りの最長 4 時間に余裕を足した長さ。送れたら消える）のどれか。特定のアプリに依存しない
-  - **選び方**：急がない物は **Xcode Cloud の見積もり ≦ Mac の待ち＋組み立て** なら Xcode Cloud（互角なら Mac を空ける。夜間のまとめ送りはクラウドでよい）。急ぐ物は **Mac の待ち＋組み立て ≦ Xcode Cloud の見積もり＋互角の幅** なら Mac。**互角の幅**＝Xcode Cloud の上位 80% 点−中央（ばらつきの幅。今の実測で 10 分）、下限 2 分（`xcode-cloud-run.sh` が 2 分おきに終わりを確かめるので、それより細かい差は意味が無い）。実測が 5 件未満の間は `xcc_urgent_margin_minutes`＝10 分（今の実測 7 件から出した幅）
-  - **記録**：比較した時は毎回、`~/.upbeater/testflight/route-log.jsonl` に 1 行（時刻・アプリ・版・急ぎとその理由・Mac の待ちと内訳・Mac の見積もりとその根拠・Xcode Cloud の見積もり・中央・幅とその根拠・使用量・選んだ側・理由）を足す。1 MB を超えたら古い半分を捨てる。「なぜクラウドへ送ったか」はこれで読める
-- **使用量の正は 1 つ**（2026-12-16 決定）：**App Store Connect の `ciBuildRuns` から数えた値だけ**を正とする。WORLD-rulers. の `~/.xcode-cloud/ledger.jsonl` は読むだけの記録（Upbeater は数えない）。Upbeater から呼ぶ時は `XCC_QUOTA_CHECKED=1` を渡し、`xcode-cloud-run.sh` は自分の枠の確認をしない（二重に数えない）。45 分で打ち切った分も、Apple 側で動いた分として ciBuildRuns に数えられる
-- **ビルド番号**（2026-12-16 決定）：Xcode Cloud が番号を使った後に Mac で作り直す時（失敗・打ち切り・枠超え）は、`upbeater-testflight build-number` の値を使う。**日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方**。読めない時は日時の番号。番号の衝突で TestFlight に弾かれない。各アプリの Mac 側の定義がこれを呼ぶ
-- **Xcode Cloud の起動の呼び口**：`~/.upbeater/testflight/xcode-cloud-start.sh <リポジトリ名> <コミット>`（本体は `runner/scripts/xcode-cloud-start.sh`。`runner/install.sh` が置く）。各アプリのリポジトリの `scripts/xcode-cloud-run.sh <バンドル ID> <ワークフロー名> main` を 1 回呼ぶだけの薄い入口で、対象の定義は設定 `xcode_cloud_targets.<リポジトリ名>`（`bundle_id` 必須・`workflow` 既定 `Default`・`repo_dir` 既定 `~/Developer/<リポジトリ名>`）。終了コード 0 ＝ 送れた。無ければ失敗として Mac へ戻す。**45 分で終わらない（打ち切る）・失敗は、同じ実行の中で Mac で作り直す**（`xcode-cloud-run.sh` の打ち切りも `XCC_TIMEOUT_MINUTES`＝45 分にそろえ、Upbeater 側の強制終了は 2 分の余裕を置いて、Apple 側の取り消しが先に働くようにする。組み立てるのは main の最新）。続けて 2 回失敗したら 24 時間 Xcode Cloud を使わない（`xcc-outcome` の記録）。使用量が読めない・月 20 時間か 1 日 40 分を超える見込みの時は Mac。対象を空にすれば今と同じ Mac だけの形に戻る
-- **GitHub への負荷**：定期実行は 1 アプリ 30 分ごとだが、判定は Mac の記録だけで行い、GitHub には問い合わせない（実行の作成で既定の枝の最新を読む分だけ）
+- **組み立ては必ずこの Mac で行う**：`decide` が返すのは「この Mac で組み立てて送る（0）」か「今回は送らない（78）」の 2 つだけで、Mac 以外へ送る道は無い。Xcode Cloud への振り分け・到着時刻の比較・起動の呼び口は **2026-12-19 に外した**（#114）。2026-12-20 に、呼ばれなくなった部品（`routeBuild`・`chooseRoute`・`fetchXccRuns`、`xcc-outcome`・`usage`・`urgent` の呼び方、Mac の待ち行列と見積もり、`route-log.jsonl` の記録）と設定項目（`xcode_cloud_apps`・`xcode_cloud_targets`・`xcc_*`・`mac_estimate_minutes`・`estimate_*`・`urgent_default_minutes`・`stale_job_minutes`）、`runner/scripts/xcode-cloud-start.sh` も消した。旧い設定が `config.json` に残っていても読まない（旧コード互換はしない）
+- **ビルド番号**：`upbeater-testflight build-number` は、**日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方**を返す。バンドル ID は環境 `UPBEATER_BUNDLE_ID` で渡す（無ければ・読めない時は日時の番号）。番号の衝突で TestFlight に弾かれない
+- **GitHub への負荷**：定期実行は 1 アプリ 10 分ごとだが、判定は Mac の記録だけで行う。GitHub に聞くのは、実行の作成で既定の枝の最新を読む分と、**main の最新が変わった時だけ** 1 回、コミットの時刻を読む分（compare `<送った版>...<最新>`、送った版が無ければ commits `<最新>`。ジョブに渡る `GITHUB_TOKEN`＝このリポジトリだけの短期トークン）
+
+### 待ち時間の設定と手動の送信（2026-12-19）
+
+利用者の決定：「両方とも設定に組み込め。手動で送る と 待ち時間の設定だ。デフォルトは実測から出した案にしろ」。
+
+- **既定（全アプリ共通）**：判定の間隔 10 分・静けさの待ち 20 分・最長の待ち 60 分。根拠：WORLD-rulers. の main の直近 200 件のマージ間隔は中央 16 分・25% 点 10 分・75% 点 44 分・90% 点 115 分。旧（30/60/240、待ちは気づいた時刻から）はマージから送信まで中央 124 分・90% 点 225 分・最大 267 分・1 日 5.7 回、新（10/20/60、待ちはマージの時刻から）は中央 31 分・90% 点 61 分・最大 72 分（Mac の組み立てと送信の実測 1 分 49 秒を含む）・1 日 12.7 回。WORLD-rulers. は 30〜60 分おきにマージが入るため旧の 60 分の静けさが成り立たず、毎回 4 時間の上限まで待っていた
+- **設定の項目**：静けさの待ち（分）・最長の待ち（分）。全体の既定と、アプリごとの上書き（無いアプリは全体の値）。**範囲**：静けさ 0〜240 分（0 は変更を見たら次の判定ですぐ送る）・最長 10〜1440 分・最長 ≧ 静けさ・整数。範囲外は保存を断り、理由を返す（Hub・Mac の両方で確かめる）
+- **置き場所（正）**：Runner の Mac の `~/.upbeater/testflight/config.json`。`quiet_minutes`・`max_wait_minutes`（分）と `apps.<登録名>.{quiet_minutes,max_wait_minutes}`。旧項目 `max_wait_hours` も読める（新しい項目があれば新しい方）。登録名はリポジトリの名前（末尾ピリオド付き。例 `world-rulers.`）で、**大文字小文字の違いは同じアプリ**（読む時に小文字にそろえる）。無い・壊れている・範囲外の時は既定で動く（送る側に倒れる）。範囲外のアプリの上書きは捨てて全体の値
+- **変えた時**：送り判定は毎回 config.json を読むので、次の判定から新しい値で計算し直す。起点（コミットの時刻・一番古い未送信）は記録に残っているので、待ちを最初からやり直さない
+- **変える道**：Upbeater の設定の画面（iPhone・Mac）と、AI の MCP の道具 `get_testflight_settings`・`set_testflight_settings`。Hub は最後に頼まれた値を R2（`settings/testflight-wait/<持ち主>.json`。D1 は使わない）に控え、Mac へは Upbeater の定義 `.upbeater/testflight-settings.yml` を手動実行し、`inputs.settings`（JSON）を `upbeater-testflight settings set` に渡す（新しい受け口は作らない。今ある手動実行と Runner のジョブの道だけ）。定義を置くリポジトリは Hub の設定 `TESTFLIGHT_SETTINGS_REPO`。Mac の手元で config.json を直接直した時は、Hub の控えとずれる（Mac の値が正。`upbeater-testflight settings get` で読める）
+- **手動の送信**：画面のアプリごとの「今すぐ TestFlight へ送る」と MCP の `send_testflight_now`（AI は今ある `run_workflow` でもよい）。各アプリの `.upbeater/testflight.yml` を manual で実行する（判定なしで送る経路はそのまま。組み立ては Mac）。同じアプリの testflight.yml の実行が待ち・実行中なら 2 本目を起こさず「送っています」。前回と同じ版でも送り、画面に「前回と同じ版です」とだけ添える（前回の版＝送るジョブが成功した最後の実行の版）。手動の送信には `retry_hold_minutes` をかけず（失敗しても次の定期の判定を止めない）、**失敗はエラーとしてプッシュ通知**する（`testflight_failed`。完了通知のオン・オフに関係なく出す。定期の判定の失敗は今までどおり WORLD ruler. への失敗の報告だけ）
+- **各アプリへの反映**：全アプリの `.upbeater/testflight.yml` の schedule を `*/10` にし、gate ジョブに `secrets: [GITHUB_TOKEN]` と手順の `env: GITHUB_TOKEN` を足す（無くても気づいた時刻から数えて動く）。Upbeater 自身はこの変更に入れ、ほかのアプリはアプリ横断の変更として Rhetoric Studio を通す（Lover'sFactory だけは直接）

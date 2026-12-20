@@ -22,6 +22,11 @@ export const KIND_TITLES: Record<NotifyKind, string> = {
   deploy: "公開が完了しました",
   testflight: "TestFlight への提出が完了しました",
 };
+/** 失敗の通知（エラー）の種類と見出し。オン・オフの設定は持たない（エラーは必ず知らせる） */
+export const FAILURE_KINDS = { testflight_failed: "TestFlight への送信に失敗しました" } as const;
+export type FailureKind = keyof typeof FAILURE_KINDS;
+const TITLES: Record<string, string> = { ...KIND_TITLES, ...FAILURE_KINDS };
+
 /** 送り直しの上限と間隔（最初は 5 分、倍々で、最長 1 時間）。超えたら諦める */
 export const NOTIFY_MAX_ATTEMPTS = 6;
 const RETRY_BASE_MS = 5 * 60_000;
@@ -96,11 +101,11 @@ export async function unregisterPushDevice(env: Env, owner_id: string, token: st
 }
 
 /** 端末へ送る。送り直しが要る端末が 1 台でもあれば true */
-async function deliver(env: Env, e: { id: string; repo_full_name: string; kind: NotifyKind; title: string }, now: number, send?: ApnsSend): Promise<{ retry: boolean }> {
+async function deliver(env: Env, e: { id: string; repo_full_name: string; kind: NotifyKind | FailureKind; title: string }, now: number, send?: ApnsSend): Promise<{ retry: boolean }> {
   const devices = (await env.DB.prepare("SELECT token, bundle_id, environment FROM push_devices WHERE disabled_at IS NULL LIMIT 50").all<DeviceRow>()).results;
   let retry = false;
   for (const d of devices) {
-    const r = await sendApns(env, d, { title: KIND_TITLES[e.kind], body: `${e.repo_full_name}・${e.title}`, collapseId: e.id, data: { kind: e.kind, repo: e.repo_full_name } }, { now, send });
+    const r = await sendApns(env, d, { title: TITLES[e.kind] ?? "Upbeater", body: `${e.repo_full_name}・${e.title}`, collapseId: e.id, data: { kind: e.kind, repo: e.repo_full_name } }, { now, send });
     if (r === "invalid") await env.DB.prepare("UPDATE push_devices SET disabled_at = ? WHERE token = ?").bind(now, d.token).run();
     else if (r === "retry") retry = true;
   }
@@ -137,12 +142,30 @@ export async function enqueueDone(env: Env, a: { repo: string; kind: NotifyKind;
   }
 }
 
+/** エラーの通知（手動の TestFlight の送信の失敗など）。完了通知と同じ表・同じ送り直しを使う。同じ出来事は 1 回だけ */
+export async function enqueueFailure(env: Env, a: { repo: string; kind: FailureKind; key: string; title: string }, now = Date.now(), send?: ApnsSend): Promise<boolean> {
+  try {
+    if (!apnsConfigured(env)) return false;
+    const repo = a.repo.toLowerCase();
+    const id = `${a.kind}-${repo}-${a.key}`.replace(/[^A-Za-z0-9_.\/-]/g, "-");
+    const title = oneLine(a.title, 100);
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO notify_events (id, repo_full_name, kind, title, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, repo, a.kind, title, now, now).run();
+    if ((ins.meta.changes ?? 0) === 0) return false;
+    const { retry } = await deliver(env, { id, repo_full_name: repo, kind: a.kind, title }, now, send);
+    await settle(env, id, 0, retry, now);
+    return true;
+  } catch {
+    console.error("エラーの通知の送信に失敗");
+    return false;
+  }
+}
+
 /** Cron から：送り損ねた通知を送り直す（送る物が無い時は索引だけを見て、読む行は 0） */
 export async function flushNotifyEvents(env: Env, now = Date.now(), send?: ApnsSend): Promise<number> {
   if (!apnsConfigured(env)) return 0;
   const rows = (await env.DB.prepare("SELECT id, repo_full_name, kind, title, attempts FROM notify_events WHERE sent_at IS NULL AND next_at <= ? ORDER BY next_at LIMIT ?")
     .bind(now, PER_CRON)
-    .all<{ id: string; repo_full_name: string; kind: NotifyKind; title: string; attempts: number }>()).results;
+    .all<{ id: string; repo_full_name: string; kind: NotifyKind | FailureKind; title: string; attempts: number }>()).results;
   for (const r of rows) {
     const { retry } = await deliver(env, r, now, send);
     await settle(env, r.id, r.attempts, retry, now);

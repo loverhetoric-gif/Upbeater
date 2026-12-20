@@ -6,6 +6,7 @@ import '../core/notification_logic.dart';
 import '../natural_tune_service.dart';
 import '../notification_service.dart';
 import '../push_service.dart';
+import 'testflight_section.dart';
 
 /// 管理の設定：Hub の URL と接続コード（一回限り・15 分）。
 /// コードは Claude（MCP のツール create_console_code）か管理 API で発行する。
@@ -310,6 +311,10 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
               for (final r in _repos) SizedBox(width: w, child: _repoNotifyCard(context, r.fullName)),
             ]);
           }),
+      ],
+      if (configured && _repos.isNotEmpty) ...[
+        const SizedBox(height: 32),
+        TestflightSection(service: widget.service, repos: [for (final r in _repos) r.fullName]),
       ],
       const SizedBox(height: 32),
       Text('動作の最適化（NATURAL TUNE.）', style: t.textTheme.titleMedium),
