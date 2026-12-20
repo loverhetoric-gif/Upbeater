@@ -112,10 +112,10 @@ export async function saveWaitSettings(env: Env, owner: string, s: WaitSettings)
   await env.BLOBS.put(key(owner), JSON.stringify(s), { httpMetadata: { contentType: "application/json" } });
 }
 
-/** 同じアプリの TestFlight の実行が待ち・実行中か（2 本目を起こさない） */
+/** 同じアプリの TestFlight の実行（手動）が待ち・実行中か（2 本目を起こさない）。10 分ごとの定期の判定だけの実行は送る実行ではないので数えない */
 export async function activeTestflightRun(env: Env, repoId: string): Promise<{ number: number; status: string } | null> {
   return (
-    (await env.DB.prepare("SELECT number, status FROM runs WHERE repo_id = ? AND workflow_file = ? AND status != 'completed' ORDER BY number DESC LIMIT 1")
+    (await env.DB.prepare("SELECT number, status FROM runs WHERE repo_id = ? AND workflow_file = ? AND status != 'completed' AND event != 'schedule' ORDER BY number DESC LIMIT 1")
       .bind(repoId, TESTFLIGHT_WORKFLOW)
       .first<{ number: number; status: string }>()) ?? null
   );

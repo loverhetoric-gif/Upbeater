@@ -38,6 +38,7 @@ describe("完了通知（APNs）", () => {
   it("ワークフローの名前で公開と TestFlight を見分ける", () => {
     expect(classifyWorkflow(".upbeater/testflight.yml", "testflight")).toBe("testflight");
     expect(classifyWorkflow(".upbeater/Test-Flight.yml", "x")).toBe("testflight");
+    expect(classifyWorkflow(".upbeater/testflight-settings.yml", "testflight-settings")).toBeNull(); // 設定の反映は送信ではない
     expect(classifyWorkflow(".upbeater/deploy-hub.yml", "deploy-hub")).toBe("deploy");
     expect(classifyWorkflow(".upbeater/ci.yml", "ci")).toBeNull();
   });

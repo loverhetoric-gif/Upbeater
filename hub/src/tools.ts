@@ -1080,7 +1080,7 @@ export const TOOLS: Tool[] = [
     name: "send_testflight_now",
     title: "今すぐ TestFlight へ送る",
     description:
-      "アプリの .upbeater/testflight.yml を手動で実行し、まとめ送りの判定を待たずに TestFlight へ送る（Mac と Xcode Cloud の振り分けはそのまま）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。前回と同じ版でも送り、same_as_last で知らせる",
+      "アプリの .upbeater/testflight.yml を手動で実行し、まとめ送りの判定を待たずに TestFlight へ送る（組み立ては必ず Mac）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。前回と同じ版でも送り、same_as_last で知らせる",
     inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
     async run(ctx, a) {
       const repo = await ownedRepo(ctx, a.repo as string);
