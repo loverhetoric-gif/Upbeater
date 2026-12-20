@@ -231,6 +231,18 @@ describe("受け取りの待ちの上限（受け取られないジョブが con
     expect(await st()).toEqual(["cancelled", "claimed", "blocked"]);
   });
 
+  it("先頭の無くなった組（取り消しの後の処理が途中で止まった時など）は、次の回で次のジョブを進める", async () => {
+    await registerRepo();
+    await pushAndRun("a", { ".upbeater/install.yml": mac });
+    await pushAndRun("b", { ".upbeater/install.yml": mac });
+    // 後続の処理を通さずに先頭だけが取り消された状態
+    const [a] = await jobsOf();
+    await env.DB.prepare("UPDATE jobs SET status = 'cancelled' WHERE id = ?").bind(a.id).run();
+    expect(await st()).toEqual(["cancelled", "blocked"]);
+    expect(await expireQueuedJobs(env)).toBe(0);
+    expect(await st()).toEqual(["cancelled", "queued"]);
+  });
+
   it("受け取られた（実行中の）ジョブは待ちの上限で取り消さない（時間超過・心拍の途絶の扱いのまま）", async () => {
     await registerRepo();
     const t = await registerRunner(["macos"]);

@@ -111,6 +111,7 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
  * 受け取りの待ちの上限：queued のまま QUEUE_LIMIT_MS を過ぎたジョブを取り消し、後続と concurrency の次のジョブを進める。
  * 受け取られないジョブが同じ group を塞ぎ続けない（2026-12-20、受け取る Runner のいない install-mac のジョブが 3 日 group を塞いだ）。
  * 待ちの起点は queued になった時刻（updated_at）。blocked の順番待ちの間は数えない。
+ * あわせて、先頭の無くなった組（blocked だけが残る）を見つけて次のジョブを進める。
  */
 export async function expireQueuedJobs(env: Env, now = Date.now()): Promise<number> {
   const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ?").bind(now - QUEUE_LIMIT_MS).all<JobRow>();
@@ -129,6 +130,17 @@ export async function expireQueuedJobs(env: Env, now = Date.now()): Promise<numb
     if (!done) continue;
     expired++;
     await recordOperation(env, { owner_id: j.owner_id, repo_id: j.repo_id, run_id: j.run_id, job_id: j.id, kind: "job", stage: "queue_expired", status: "failed", reason, needs_human: true });
+  }
+  // 先頭の無くなった組（順番待ちだけが残り、待ち行列・実行中のジョブが無い）は次のジョブを進める。
+  // 取り消しの後の処理が途中で失敗した時もここで直る（releaseGroup は何度呼んでも同じ結果になる）
+  const stuck = await env.DB.prepare(
+    `SELECT DISTINCT b.repo_id, b.concurrency_group FROM jobs b WHERE b.status = 'blocked' AND b.concurrency_group IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.repo_id = b.repo_id AND a.concurrency_group = b.concurrency_group AND a.status IN ('queued', 'claimed'))`,
+  ).all<{ repo_id: string; concurrency_group: string }>();
+  for (const g of stuck.results) {
+    await coordinatorCall(env, g.repo_id, "/release-group", { group: g.concurrency_group }).catch(() =>
+      console.error("先頭の無くなった組を進められませんでした。次の回でやり直します", g.concurrency_group),
+    );
   }
   return expired;
 }

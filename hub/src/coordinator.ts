@@ -10,7 +10,7 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, expireQueuedJob, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, expireQueuedJob, releaseGroup, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -115,6 +115,10 @@ export class RepoCoordinator extends DurableObject<Env> {
         await flushChecks(this.env).catch(() => undefined);
         return Response.json({ ok: true, expired });
       }
+      case "/release-group":
+        await this.serial(() => releaseGroup(this.env, repo, String(body.group)));
+        await flushChecks(this.env).catch(() => undefined);
+        return Response.json({ ok: true });
       case "/cancel":
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
