@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { allowedRun, handleHubIn, RUN_FORMAT, type RunAllow } from "../src/hubin";
+import { acceptedHost, allowedRun, handleHubIn, RUN_FORMAT, type RunAllow } from "../src/hubin";
 import worker from "../src/index";
 import { signEnvelope, verifyEnvelopeSig } from "../src/hubout";
 import type { Env } from "../src/env";
@@ -80,6 +80,31 @@ describe("LOVE connect HUB の受け口（api.upbeater.run.request）", () => {
     const ok = await handleHubIn(post(await envelope({ repo: REPO, workflow: ".upbeater/update.yml", inputs: { mode: "update" } }), "upbeater-local.loverhetoric.com"), wired(), ALLOW);
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as any).env.b.code).toBe("started");
+  });
+
+  it("HUB_IN_HOSTS に無いホスト名（旧アドレス・workers.dev）では受けない", async () => {
+    expect(acceptedHost("upbeater.internal", undefined)).toBe(true);
+    expect(acceptedHost("upbeater-local.loverhetoric.com", "a.example, Upbeater-Local.loverhetoric.com")).toBe(true);
+    expect(acceptedHost("upbeater-local.loverhetoric.com", undefined)).toBe(false);
+    expect(acceptedHost("", ",")).toBe(false);
+    for (const host of ["upbeater.loverhetoric.com", "upbeater-hub.example.workers.dev"]) {
+      const r = await worker.fetch(post(await envelope({}), host), wired());
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it("大きさの申告が無い（chunked）大きな本文も、読みながら数えて断る", async () => {
+    const big = new TextEncoder().encode(JSON.stringify({ pad: "x".repeat(8 * 1024) }));
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(big.slice(0, 3000));
+        c.enqueue(big.slice(3000));
+        c.close();
+      },
+    });
+    const req = new Request("https://upbeater.internal/hub", { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit);
+    const r = await handleHubIn(req, wired(), ALLOW);
+    expect(r.status).toBe(413);
   });
 
   it("署名が無い・違う封筒を断る", async () => {

@@ -2,8 +2,8 @@
  * LOVE connect HUB の受け口：WORLD ruler. からの手動実行の依頼（api.upbeater.run.request。HUB. 規格書 第19章）を受ける。
  *
  * - 受けるのは POST /hub だけ。届く道は 2 つ：Service binding の内部の住所（https://upbeater.internal/hub。Worker の時）と、
- *   Mac の Hub の Cloudflare Tunnel の公開のホスト名（中継が <BINDING>_RESOLVE のホスト名へ直接送る）。守りはホスト名ではなく、
- *   署名（必須）・固定の許可リスト・重複止め・本文の大きさで持つ。MCP の共通アドレス（mcp.loverhetoric.com。中継の /upbeater/〜 の転送）では受けない
+ *   Mac の Hub の Cloudflare Tunnel の公開のホスト名（vars の HUB_IN_HOSTS に書いた物だけ。中継が UPBEATER_RESOLVE のホスト名へ直接送る）。
+ *   ほかのホスト名（旧アドレス・workers.dev・MCP の共通アドレス）は 404。守りは署名（必須）・固定の許可リスト・重複止め・本文の大きさ（読みながら数える）
  * - 封筒の形・時刻・署名・重複は、取り込んだ HUB. の共通部品 createReceiver で確かめる（自前で書かない）。署名は必須。鍵は会社ごとの 1 本（env:HUB_KEY_LOVERHETORIC）
  * - 受ける組み合わせは RUN_ALLOW の固定の許可リストだけ（呼び手・リポジトリ・workflow・inputs の値まで）。汎用の手動実行の口にしない（戻し・公開などは断る）
  * - 返事は同じ HTTP で、署名した封筒 { ok: true, env }。本文 b は { code, run? }。実行の結果は返さない
@@ -15,6 +15,7 @@ import { COMPANY, HUB_ID, signEnvelope } from "./hubout";
 import { isMounted } from "./mount";
 
 export const RUN_FORMAT = "api.upbeater.run.request";
+export const INTERNAL_HOST = "upbeater.internal";
 const MAX_BODY = 4 * 1024;
 const DEDUPE_MS = 24 * 3600_000;
 
@@ -96,14 +97,47 @@ async function startRun(env: Env, a: RunAllow, inputs: Record<string, string>): 
   return { code: "skipped", reason: String(r.reason ?? "").slice(0, 120) };
 }
 
+/** 受けるホスト名か。内部の住所（Service binding）か、HUB_IN_HOSTS（カンマ区切り。Mac の Hub の Tunnel の公開のホスト名）に書いた物 */
+export function acceptedHost(host: string, list: string | undefined): boolean {
+  const h = host.toLowerCase();
+  if (h === INTERNAL_HOST) return true;
+  return (list ?? "").split(",").some((x) => x.trim().toLowerCase() === h && h !== "");
+}
+
+/** 本文を上限まで読む。超えたら読むのをやめて null */
+async function readCapped(req: Request, max: number): Promise<string | null> {
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let o = 0;
+  for (const c of chunks) {
+    all.set(c, o);
+    o += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 export async function handleHubIn(req: Request, env: Env, allow: RunAllow[] = RUN_ALLOW, now: () => number = Date.now): Promise<Response> {
-  // MCP の共通アドレス（中継の /upbeater/〜 の転送）は MCP と OAuth の道だけ。index.ts でもここへ来ないが、念のため断る
-  if (isMounted(req.url)) return new Response("not found\n", { status: 404 });
+  // 受けるホスト名は、内部の住所と HUB_IN_HOSTS（wrangler.jsonc の vars）に書いた物だけ。ほか（旧アドレス・workers.dev・MCP の共通アドレス）は 404
+  if (!acceptedHost(new URL(req.url).hostname, env.HUB_IN_HOSTS) || isMounted(req.url)) return new Response("not found\n", { status: 404 });
   if (req.method !== "POST") return refuse("METHOD", "", "POST だけを受けます");
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_BODY) return refuse("TOO_LARGE");
-  const text = await req.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY) return refuse("TOO_LARGE");
+  // 大きさの申告をうのみにしない（HUB. 規格書 第16章）。読みながら数え、上限を超えた所で読むのをやめる
+  const text = await readCapped(req, MAX_BODY);
+  if (text === null) return refuse("TOO_LARGE");
   const key = env.HUB_KEY_LOVERHETORIC;
   const raw = (() => {
     try {

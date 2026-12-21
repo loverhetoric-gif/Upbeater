@@ -34,6 +34,8 @@ export interface Env {
    * オンの間は、PR と既定の枝以外への push では実行を作らず、既定の枝への push では枝の指定の無い push の定義だけを動かさない
    */
   LOCAL_CHECKS?: string;
+  /** HUB の受け口（hubin.ts）を受けるホスト名（カンマ区切り。内部の住所の upbeater.internal は書かなくても受ける） */
+  HUB_IN_HOSTS?: string;
   /** テスト用：Google の API への接続口と URL */
   GCP_API?: Fetcher;
   GCP_TOKEN_URL?: string;
