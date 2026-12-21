@@ -28,7 +28,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   const origin = url.origin;
   // 新アドレス（https://mcp.loverhetoric.com/upbeater。中継が頭を外して渡す）：MCP と OAuth の道だけ。ほかの道（Runner・Webhook など）は旧アドレスのまま
   if (isMounted(req.url)) return routeMounted(req, env, p, m, publicBase(req.url));
-  // LOVE connect HUB の受け口（Service binding の内部の住所だけ。hubin.ts）
+  // LOVE connect HUB の受け口（Service binding の内部の住所と、Mac の Hub の Tunnel の公開のホスト名。守りは署名と許可リスト。hubin.ts）
   if (p === "/hub") return handleHubIn(req, env);
   if (p === "/webhook/github" && m === "POST") return handleGitHubWebhook(req, env);
   // MCP（claude.ai のコネクタ）と OAuth
