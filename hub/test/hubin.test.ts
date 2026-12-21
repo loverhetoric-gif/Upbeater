@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { allowedRun, handleHubIn, RUN_FORMAT, type RunAllow } from "../src/hubin";
+import { acceptedHost, allowedRun, handleHubIn, RUN_FORMAT, type RunAllow } from "../src/hubin";
+import worker from "../src/index";
 import { signEnvelope, verifyEnvelopeSig } from "../src/hubout";
 import type { Env } from "../src/env";
 import { mock, registerRepo, REPO, runs } from "./helpers";
@@ -60,9 +61,50 @@ describe("LOVE connect HUB の受け口（api.upbeater.run.request）", () => {
     expect(allowedRun("heavyworker", b)).toBeNull();
   });
 
-  it("内部の住所以外では受けない（公開のアドレスからは届かない）", async () => {
+  it("MCP の共通アドレス（mcp.loverhetoric.com の /upbeater/〜 の転送）では受けない", async () => {
     const r = await handleHubIn(post(await envelope({}), "mcp.loverhetoric.com"), wired(), ALLOW);
     expect(r.status).toBe(404);
+    // 入口（index.ts）を通しても、共通アドレスの /hub は MCP と OAuth の道に無いので 404
+    const via = await worker.fetch(post(await envelope({}), "mcp.loverhetoric.com"), wired());
+    expect(via.status).toBe(404);
+  });
+
+  it("Mac の Hub の Tunnel の公開のホスト名でも、署名の合う許可された依頼を受ける（入口 index.ts から）", async () => {
+    await registerRepo();
+    await mock("seed", { repo: REPO, branch: "main", files: { ".upbeater/update.yml": MANUAL } });
+    // 本番の許可リストは world-rulers. 宛てなので、入口の試験では署名と許可リストの断りまでを確かめる
+    const refused = await worker.fetch(post(await envelope({ repo: REPO, workflow: ".upbeater/update.yml", inputs: { mode: "update" } }), "upbeater-local.loverhetoric.com"), wired());
+    expect(refused.status).toBe(403);
+    const unsigned = await worker.fetch(post({ v: 1 }, "upbeater-local.loverhetoric.com"), wired());
+    expect(unsigned.status).toBe(400);
+    const ok = await handleHubIn(post(await envelope({ repo: REPO, workflow: ".upbeater/update.yml", inputs: { mode: "update" } }), "upbeater-local.loverhetoric.com"), wired(), ALLOW);
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).env.b.code).toBe("started");
+  });
+
+  it("HUB_IN_HOSTS に無いホスト名（旧アドレス・workers.dev）では受けない", async () => {
+    expect(acceptedHost("upbeater.internal", undefined)).toBe(true);
+    expect(acceptedHost("upbeater-local.loverhetoric.com", "a.example, Upbeater-Local.loverhetoric.com")).toBe(true);
+    expect(acceptedHost("upbeater-local.loverhetoric.com", undefined)).toBe(false);
+    expect(acceptedHost("", ",")).toBe(false);
+    for (const host of ["upbeater.loverhetoric.com", "upbeater-hub.example.workers.dev"]) {
+      const r = await worker.fetch(post(await envelope({}), host), wired());
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it("大きさの申告が無い（chunked）大きな本文も、読みながら数えて断る", async () => {
+    const big = new TextEncoder().encode(JSON.stringify({ pad: "x".repeat(8 * 1024) }));
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(big.slice(0, 3000));
+        c.enqueue(big.slice(3000));
+        c.close();
+      },
+    });
+    const req = new Request("https://upbeater.internal/hub", { method: "POST", headers: { "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit);
+    const r = await handleHubIn(req, wired(), ALLOW);
+    expect(r.status).toBe(413);
   });
 
   it("署名が無い・違う封筒を断る", async () => {
