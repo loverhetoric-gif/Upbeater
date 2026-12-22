@@ -218,6 +218,7 @@ describe("案件（最初の画面のカード）", () => {
       let r = await deploy();
       expect(r.s).toMatchObject({ state: "running", queued: true, run_id: "f2", related_run_ids: ["f1"] });
       expect(caseRank(r.c)).toBe(2);
+      expect(r.c.updated_at).toBeGreaterThanOrEqual(m + 10 * 60_000);
       await env.DB.prepare("UPDATE runs SET status = 'running' WHERE id = 'f2'").run();
       r = await deploy();
       expect(r.s.queued).toBeUndefined();
@@ -242,6 +243,14 @@ describe("案件（最初の画面のカード）", () => {
       expect(r.c.finished).toBe(true);
       await env.DB.prepare("UPDATE runs SET sha = ? WHERE id = 'f2'").bind(sha("mf")).run();
       expect((await deploy()).s).toMatchObject({ state: "done", run_id: "f2", related_run_ids: ["f1"] });
+    });
+
+    it("新しい実行に置き換わって取り消された後、代わりの実行が失敗したら、その失敗を出す", async () => {
+      await env.DB.prepare("UPDATE runs SET conclusion = 'cancelled' WHERE id = 'f1'").run();
+      await later("f2", "completed", "failure", 10, "push");
+      const r = await deploy();
+      expect(r.s).toMatchObject({ state: "failed", run_id: "f2" });
+      expect(r.s.reason).not.toContain("取り消されました");
     });
 
     it("見送り（送るジョブが動かなかった実行）では、解消にしない", async () => {

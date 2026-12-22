@@ -114,7 +114,7 @@ Map<String, dynamic> progress() => {
     };
 
 /// 呼ばれた道具と引数を記録する模擬 Hub
-ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function()? cards, Map<String, dynamic> Function(String name)? other}) {
+ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function()? cards, bool oldHub = false, Map<String, dynamic> Function(String name)? other}) {
   http.Response ok(Object? id, Object p) => http.Response.bytes(utf8.encode(jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': p})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
   final hub = MockClient((req) async {
     final body = jsonDecode(req.body) as Map<String, dynamic>;
@@ -122,6 +122,9 @@ ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<Str
     final params = body['params'] as Map<String, dynamic>;
     final name = params['name'] as String;
     calls.add((name, (params['arguments'] as Map).cast<String, dynamic>()));
+    if (oldHub && name == 'list_cases' && (params['arguments'] as Map).containsKey('tz_minutes')) {
+      return http.Response.bytes(utf8.encode(jsonEncode({'jsonrpc': '2.0', 'id': body['id'], 'error': {'code': -32602, 'message': '引数.tz_minutes は使えない項目です'}})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    }
     final payload = switch (name) {
       'list_timeline' => timeline?.call((params['arguments'] as Map).cast<String, dynamic>()) ?? scene(),
       'list_cases' => cards?.call() ?? cases(),

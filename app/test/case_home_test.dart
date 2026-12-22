@@ -242,6 +242,13 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  test('更新前の Hub が tz_minutes を断っても、案件を読める', () async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    final r = await sceneService(calls, oldHub: true).fetchCases();
+    expect(r.cases, isNotEmpty);
+    expect(calls.map((c) => c.$2.containsKey('tz_minutes')), [true, false]);
+  });
+
   testWidgets('右上から履歴と設定、設定から要対応・配布を開いて戻れる', (t) async {
     await open(t, size: tall);
     for (final (tip, title) in [('履歴', '履歴'), ('設定', '設定')]) {

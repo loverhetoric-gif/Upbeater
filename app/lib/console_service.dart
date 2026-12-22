@@ -105,8 +105,16 @@ class ConsoleService extends ChangeNotifier {
   static int get _tz => DateTime.now().timeZoneOffset.inMinutes;
 
   /// 案件（最初の画面のカード）。includeArchived で、終わって 1 日たった物（履歴）も返す
-  Future<CasesResult> fetchCases({String? repo, bool includeArchived = false, int limit = 60}) async =>
-      CasesResult.fromJson(await client.callTool('list_cases', {'limit': limit, 'tz_minutes': _tz, 'repo': ?repo, if (includeArchived) 'include_archived': true}));
+  Future<CasesResult> fetchCases({String? repo, bool includeArchived = false, int limit = 60}) async {
+    final args = {'limit': limit, 'repo': ?repo, if (includeArchived) 'include_archived': true};
+    try {
+      return CasesResult.fromJson(await client.callTool('list_cases', {...args, 'tz_minutes': _tz}));
+    } on McpException catch (e) {
+      // 更新前の Hub は tz_minutes を知らず、断る。アプリが先に更新されてもカードを出す
+      if (!e.message.contains('tz_minutes')) rethrow;
+      return CasesResult.fromJson(await client.callTool('list_cases', args));
+    }
+  }
 
   /// 送るアプリの一覧と、公開・TestFlight の待ち・実行中・終わった物
   Future<Timeline> fetchTimeline({String? repo, int limit = 30}) async =>

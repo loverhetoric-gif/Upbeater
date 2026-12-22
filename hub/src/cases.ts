@@ -188,7 +188,7 @@ function current(runs: RunRow[]): RunRow {
 
 /**
  * 公開・TestFlight の 1 段。送るのは main の最新なので、失敗した後に同じ定義の送信が成功していれば、この変更も出ている（解消）。
- * 後の送信が待ち・実行中ならそれを、やり直しも失敗していればその失敗を出す
+ * 後の送信が待ち・実行中ならそれを、やり直しも失敗していればその失敗を出す。取り消し（新しい実行への置き換えなど）の後は、代わりに送った実行の失敗も出す
  */
 async function sendStage(env: Env, key: "deploy" | "testflight", runs: RunRow[], branch: string, tz: number, now: number): Promise<Stage | null> {
   const picked: RunRow[] = [];
@@ -203,9 +203,9 @@ async function sendStage(env: Env, key: "deploy" | "testflight", runs: RunRow[],
     const later = (
       await env.DB.prepare(
         `SELECT ${RUN_COLS} FROM runs r WHERE r.repo_id = ? AND r.workflow_file = ? AND r.branch = ? AND r.created_at > ? AND r.event != 'pull_request'
-           AND (r.status != 'completed' OR r.conclusion = 'success' OR (r.event = 'manual' AND r.conclusion IN ('failure', 'definition_error'))) ORDER BY r.created_at LIMIT 200`,
+           AND (r.status != 'completed' OR r.conclusion = 'success' OR ((r.event = 'manual' OR ?) AND r.conclusion IN ('failure', 'definition_error'))) ORDER BY r.created_at LIMIT 200`,
       )
-        .bind(run.repo_id, file, branch, run.created_at)
+        .bind(run.repo_id, file, branch, run.created_at, run.conclusion === "cancelled" ? 1 : 0)
         .all<RunRow>()
     ).results.filter((r) => !wasSkipped(r));
     const ok = later.find((r) => runState(r) === "done");
@@ -396,7 +396,7 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
       else stages.push({ key, state: "waiting", ...(onPush ? {} : { reason: "手動で動かす定義です" }) });
     }
     const finished = c.state === "closed" || stages.every((s) => s.state === "done" || s.state === "na");
-    const lastAt = Math.max(c.updated_at, ...stages.map((s) => s.at ?? 0));
+    const lastAt = Math.max(c.updated_at, ...stages.map((s) => s.at ?? s.started_at ?? 0));
     out.push({
       id: c.id,
       repo: c.full_name,
