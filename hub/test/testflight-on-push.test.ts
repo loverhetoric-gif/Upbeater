@@ -64,6 +64,21 @@ describe("TestFlight を main への push で送る", () => {
     expect((await env.DB.prepare("SELECT last_seen_sha FROM repos").first<any>()).last_seen_sha).toBe(b);
   });
 
+  it("先頭に実行が無くても、子孫の版がすでに動いていれば、後で届いた古い push で置き換えない", async () => {
+    await registerRepo();
+    await seed({ [TF]: TESTFLIGHT });
+    const a = await seed({ "app/main.swift": "a" });
+    const b = await seed({ "app/main.swift": "b" });
+    const c = await seed({ "docs/c.md": "c" });
+    await send(b, ["app/main.swift"]);
+    await send(c, ["docs/c.md"]);
+    expect(Object.values(await send(a, ["app/main.swift"]))).toEqual(["skipped"]);
+    const tf = await tfRuns();
+    expect(tf).toMatchObject([{ sha: b }]);
+    expect(tf[0].conclusion).not.toBe("cancelled");
+    expect((await env.DB.prepare("SELECT last_seen_sha FROM repos").first<any>()).last_seen_sha).toBe(c);
+  });
+
   it("遅れて届いた古い push が paths に合わなければ、何も起こさない", async () => {
     await registerRepo();
     await seed(FILES);

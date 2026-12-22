@@ -169,7 +169,7 @@ function problemsSummary(problems: Problem[]): string {
 
 /**
  * 定義ファイルの一覧とイベントから run を作る。
- * opts.catchUpFrom：遅れて届いた古い push の分を先頭の版（e.sha）で起こす時の、古い版の SHA。on.push.paths のある定義だけを対象にし、
+ * opts.catchUpFrom：遅れて届いた古い push の分を新しい基準の版（e.sha）で起こす時の、古い版の SHA。on.push.paths のある定義だけを対象にし、
  * どちらかの版で実行済みの定義は起こさない（paths の無い定義は、新しい push ですでに動いている）。マージ後の組み立てと入れ替えは起こさない
  */
 export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now(), opts: { catchUpFrom?: string } = {}): Promise<CreatedRun[]> {
