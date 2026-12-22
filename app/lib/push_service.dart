@@ -18,6 +18,7 @@ import 'core/state.dart';
 import 'notification_service.dart';
 
 const pushChannelName = 'upbeater/push';
+const pushOpenedChannelName = 'upbeater/push_opened';
 const pushBundleId = 'com.upbeater.upbeater';
 const _tokenKey = pushTokenKey;
 
@@ -37,6 +38,31 @@ class PushResult {
   final PushStatus status;
   final String? message;
   bool get ok => status == PushStatus.registered;
+}
+
+/// 通知を押した時に、どの実行の通知かを受け取る。値は OS の側（AppDelegate）が持ち、取りに行くと 1 回だけ返る
+class PushOpened {
+  PushOpened(this.opened, {MethodChannel? channel}) : _channel = channel ?? const MethodChannel(pushOpenedChannelName);
+  final ValueNotifier<String?> opened;
+  final MethodChannel _channel;
+
+  Future<void> start() async {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'opened') await take();
+    });
+    await take();
+  }
+
+  Future<void> take() async {
+    try {
+      final id = await _channel.invokeMethod<String>('takeOpened');
+      if (id != null && id.isNotEmpty) opened.value = id;
+    } on MissingPluginException {
+      // Android など、プッシュ通知の対象外の端末
+    } on PlatformException {
+      // 取れなくても、最初の画面から探せる
+    }
+  }
 }
 
 class PushRegistrar {

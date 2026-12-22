@@ -1,0 +1,53 @@
+Upbeater Runner dev ／ ジョブ「アプリの試験」／ 実行 #5・試行 1
+リポジトリ acme/widget ／ 0000000
+作業場所：専用の一時ディレクトリ
+
+▶ 手順 5：flutter test
+Resolving dependencies...
+00:00 +0: loading /Users/runner/work/app/test/app_test.dart
+00:00 +0: 名前を保存する
+00:00 +1: 一覧を開く
+00:00 +2: スマホで一覧が開ける
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══════════════════════════════
+The following StateError was thrown running a test:
+Bad state: No element
+
+When the exception was thrown, this was the stack:
+#0      Iterable.last (dart:core/iterable.dart:679:7)
+#7      WidgetController.tap (package:flutter_test/src/controller.dart:1078:31)
+#8      main.<anonymous closure> (file:///Users/runner/work/app/test/app_test.dart:153:17)
+<asynchronous suspension>
+
+The test description was:
+  スマホで一覧が開ける
+════════════════════════════════════════════════════════════════════════════════
+00:00 +2 -1: スマホで一覧が開ける [E]
+  Test failed. See exception logs above.
+  The test description was: スマホで一覧が開ける
+  
+00:00 +2 -1: PC で一覧が開ける
+══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══════════════════════════════
+The following StateError was thrown running a test:
+Bad state: No element
+
+When the exception was thrown, this was the stack:
+#0      Iterable.last (dart:core/iterable.dart:679:7)
+#7      WidgetController.tap (package:flutter_test/src/controller.dart:1078:31)
+#8      main.<anonymous closure> (file:///Users/runner/work/app/test/app_test.dart:153:17)
+<asynchronous suspension>
+
+The test description was:
+  PC で一覧が開ける
+════════════════════════════════════════════════════════════════════════════════
+00:00 +2 -2: PC で一覧が開ける [E]
+  Test failed. See exception logs above.
+  The test description was: PC で一覧が開ける
+  
+00:02 +3 -2: Some tests failed.
+
+Failing tests:
+  /Users/runner/work/app/test/app_test.dart: PC で一覧が開ける
+  /Users/runner/work/app/test/app_test.dart: スマホで一覧が開ける
+✖ 失敗（終了コード 1）
+
+■ 結果：失敗（手順 5「flutter test」が失敗しました（終了コード 1））

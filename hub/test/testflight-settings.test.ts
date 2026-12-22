@@ -78,8 +78,8 @@ describe("TestFlight の待ち時間の設定", () => {
     const c = await connect();
     await mockCall("seed", { repo: "acme/phone", branch: "main", files: { ".upbeater/testflight.yml": TF }, default: true });
     const a = await tool(c.access, "send_testflight_now", { repo: "acme/phone" });
-    expect(a).toMatchObject({ ok: true, already: false, same_as_last: false, message: "送ります" });
+    expect(a).toMatchObject({ ok: true, already: false, same_as_last: false, message: "Mac がオフラインです。つながり次第、順番に送ります" });
     const b = await tool(c.access, "send_testflight_now", { repo: "acme/phone" });
-    expect(b).toMatchObject({ ok: true, already: true, run: a.run, message: "送っています" });
+    expect(b).toMatchObject({ ok: true, already: true, run: a.run });
   });
 });

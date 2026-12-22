@@ -135,5 +135,17 @@ void main() {
       });
       expect(titles(off).length, 2);
     });
+
+    test('Hub が返した種類を名前より先に見る。見送りは「成功」と知らせない', () {
+      RunItem of(String workflow, Map<String, dynamic> more) =>
+          RunItem.fromJson({'run_id': 'r', 'repo': 'o/app', 'number': 1, 'workflow': workflow, 'event': 'push', 'status': 'completed', 'conclusion': 'success', 'created_at': 1, 'updated_at': 5, ...more});
+      int count(RunItem r, ServerNotifyState? s) => detectNotifications(runs: [r], operations: const [], watermark: wm, enabled: all, server: s).length;
+      expect(count(of('.upbeater/local.yml', {'kind': 'deploy'}), server), 0);
+      expect(count(of('.upbeater/deploy-x.yml', {'kind': null}), server), 1);
+      expect(count(of('.upbeater/deploy.yml', {'kind': 'deploy', 'skipped': true}), null), 0);
+      // 失敗は Hub が作った理由で知らせる
+      final f = detectNotifications(runs: [of('.upbeater/ci.yml', {'kind': null, 'conclusion': 'failure', 'failure': '試験が 1 件不合格でした'})], operations: const [], watermark: wm, enabled: all, server: server);
+      expect(f.single.body, '試験が 1 件不合格でした');
+    });
   });
 }

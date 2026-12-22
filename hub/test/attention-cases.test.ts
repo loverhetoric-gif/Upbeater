@@ -186,7 +186,7 @@ describe("案件（実行タブのカード）", () => {
     const cases = await listCases(env, OWNER, { now });
     expect(cases.map((c) => c.pr_number)).toEqual([2, 1]);
     expect(stateOf(cases[0]!)).toEqual({ push: "done", pr: "done", merge: "done", deploy: "done", testflight: "failed" });
-    expect(cases[0]!.stages.find((s) => s.key === "testflight")!.reason).toContain("失敗");
+    expect(cases[0]!.stages.find((s) => s.key === "testflight")!.reason).toContain("原因を自動で特定できませんでした");
     expect(stateOf(cases[1]!)).toEqual({ push: "done", pr: "running", merge: "waiting", deploy: "waiting", testflight: "waiting" });
     expect(cases[1]!.stages.find((s) => s.key === "pr")!.started_at).toBe(now - 10 * 60_000);
     const all = await listCases(env, OWNER, { now, includeArchived: true });

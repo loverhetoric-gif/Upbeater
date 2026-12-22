@@ -334,3 +334,22 @@ describe("Mac の入れ替え専用の枠（install_only の受け取り）", ()
     expect(isLocalMacInstallJob({ file: ".upbeater/testflight.yml", name: "testflight" }, ok)).toBe(false);
   });
 });
+
+describe("専用の枠と最優先の送信", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return (await r.json()) as any;
+  };
+
+  it("最優先の入れ替えを先に渡し、専用の枠で受け取った印を残す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/install.yml": INSTALL });
+    await pushAndRun("b", { ".upbeater/install-2.yml": INSTALL.replace("name: install", "name: install-2").replaceAll("install-mac", "install-mac-2") });
+    const newest = (await env.DB.prepare("SELECT id FROM jobs WHERE job_key = 'mac' AND status = 'queued' ORDER BY created_at DESC, id DESC LIMIT 1").first<{ id: string }>())!.id;
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.top', 1) WHERE id = ?").bind(newest).run();
+    expect((await claimInstall(t)).job.id).toBe(newest);
+    const row = (await env.DB.prepare("SELECT claimed_at, json_extract(spec, '$.install_slot') AS slot FROM jobs WHERE id = ?").bind(newest).first<{ claimed_at: number; slot: number }>())!;
+    expect(row.slot).toBe(row.claimed_at);
+  });
+});

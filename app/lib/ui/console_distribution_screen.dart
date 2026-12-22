@@ -3,11 +3,11 @@ import 'package:flutter/material.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/operation_labels.dart';
-import 'app_badge.dart';
+import '../core/timeline_models.dart';
 import 'console_common.dart';
 import 'theme.dart';
 
-/// 管理③：配布状況。リポジトリごとのカードに、OS ごとの最新のバージョンと端末ごとの導入状況をまとめる
+/// 配布：リポジトリごとの最新のバージョンと、端末ごとに入っているバージョン（設定から開く）
 class ConsoleDistributionScreen extends StatefulWidget {
   const ConsoleDistributionScreen({super.key, required this.service});
   final ConsoleService service;
@@ -44,129 +44,73 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    return LoadView(
-      loading: loading && _repos.isEmpty,
-      error: _repos.isEmpty ? loadError : null,
-      configured: widget.service.configured,
-      onRetry: _reload,
-      child: RefreshIndicator(
-        onRefresh: _reload,
-        child: ListView(padding: const EdgeInsets.all(16), children: [
+    final now = DateTime.now();
+    return Scaffold(
+      appBar: AppBar(title: const Text('配布')),
+      body: LoadView(
+        loading: loading && _repos.isEmpty,
+        error: _repos.isEmpty ? loadError : null,
+        configured: widget.service.configured,
+        onRetry: _reload,
+        child: ReadingColumn(onRefresh: _reload, children: [
           if (_repos.isEmpty) const Text('登録されているリポジトリがありません'),
-          for (final repo in _repos) ...[
-            _repoCard(context, repo, _statuses[repo.fullName]),
-            const SizedBox(height: 14),
-          ],
-          const SizedBox(height: 6),
-          Text('登録端末', style: t.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 8),
-          if (_devices.isEmpty) const ListTile(title: Text('登録端末がありません')),
+          for (final repo in _repos) ..._repo(t, repo, _statuses[repo.fullName], now),
+          const SectionLine('登録している端末'),
+          if (_devices.isEmpty) const Text('登録している端末がありません'),
           for (final d in _devices)
-            Card(
-              margin: const EdgeInsets.symmetric(vertical: 4),
-              child: ListTile(
-                leading: Icon(d.os == 'ios' || d.os == 'android' ? Icons.smartphone : Icons.computer),
-                title: Text(d.name),
-                subtitle: Text('${d.os}・最終照合 ${formatRelative(d.lastSeenAt)}'),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.s),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(d.name, style: t.textTheme.bodyMedium),
+                Text('${platformName(d.os)}　最後に確かめたのは ${_when(d.lastSeenAt, now)}', style: t.textTheme.bodySmall!.copyWith(color: t.muted)),
+              ]),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  String _when(DateTime? at, DateTime now) => at == null ? '記録なし' : whenLabel(at, now);
+
+  List<String> _platforms(InstallStatus s) => ({for (final r in s.releases) r.platform, for (final d in s.devices) d.os}).toList()..sort();
+
+  List<Widget> _repo(ThemeData t, RepoItem repo, InstallStatus? s, DateTime now) {
+    final sub = t.textTheme.bodySmall!.copyWith(color: t.muted);
+    return [
+      SectionLine(repo.paused ? '${repoDisplayName(repo.fullName)}　配布を止めています' : repoDisplayName(repo.fullName)),
+      if (s == null)
+        const Text('配布の状況を読み込めませんでした')
+      else ...[
+        for (final p in _platforms(s))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                s.latestReady(p) == null ? '${platformName(p)}：配布できるバージョンがありません' : '${platformName(p)}：最新は通番 ${s.latestReady(p)!.seq}（${_when(s.latestReady(p)!.createdAt, now)}）',
+                style: t.textTheme.bodyMedium,
               ),
-            ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _repoCard(BuildContext context, RepoItem repo, InstallStatus? status) {
-    final t = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          RepoTitle(repo: repo.fullName, size: 44),
-          if (repo.paused) ...[
-            const SizedBox(height: 8),
-            const StatusChip(label: '一時停止中', icon: Icons.pause_circle_outline, tone: 'warn'),
-          ],
-          const SizedBox(height: 14),
-          if (status == null)
-            Text('配布状況を取得できませんでした', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.error))
-          else ...[
-            for (final platform in _platforms(status)) _platformRow(context, status, platform),
-            if (status.devices.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text('端末ごとの導入状況', style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              for (final d in status.devices) _deviceRow(context, d),
-            ] else
-              Text('まだ導入の報告がありません', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
-          ],
-        ]),
-      ),
-    );
-  }
-
-  List<String> _platforms(InstallStatus status) {
-    final set = <String>{};
-    for (final r in status.releases) {
-      set.add(r.platform);
-    }
-    for (final d in status.devices) {
-      set.add(d.os);
-    }
-    return set.toList()..sort();
-  }
-
-  Widget _platformRow(BuildContext context, InstallStatus status, String platform) {
-    final t = Theme.of(context);
-    final latest = status.latestReady(platform);
-    final setting = status.settingOf(platform);
-    final notes = <String>[
-      if (setting?.paused == true) '一時停止中',
-      if (setting?.pinnedSeq != null) '通番 ${setting!.pinnedSeq} に固定',
-      if (setting?.staged == true) '段階的ロールアウト',
+              if (_notes(s.settingOf(p)).isNotEmpty) Text(_notes(s.settingOf(p)), style: sub),
+            ]),
+          ),
+        if (s.devices.isEmpty) Text('入れたという報告がまだありません', style: sub),
+        for (final d in s.devices)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: Space.m),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${d.device}：通番 ${d.seq}。${installSentence(d.status)}', style: t.textTheme.bodyMedium),
+              if (d.message != null) Text(d.message!, style: t.textTheme.bodyMedium),
+              Text([_when(d.updatedAt, now), if (!d.targeted) '配布先の指定外'].join('　'), style: sub),
+            ]),
+          ),
+      ],
     ];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(platform == 'ios' || platform == 'android' ? Icons.phone_iphone : Icons.desktop_windows_outlined, color: t.colorScheme.onSurfaceVariant),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(platform, style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-            Text(
-              latest == null ? '配布できるバージョンがありません' : '最新のバージョン：通番 ${latest.seq}（${latest.filename}）・${formatRelative(latest.createdAt)}',
-              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-            ),
-            if (notes.isNotEmpty) Text(notes.join('・'), style: t.textTheme.bodySmall?.copyWith(color: toneColor('warn', t.colorScheme))),
-          ]),
-        ),
-        if (latest != null) const StatusChip(label: '配布可', icon: Icons.check_circle_outline, tone: 'ok'),
-      ]),
-    );
   }
 
-  Widget _deviceRow(BuildContext context, InstallItem d) {
-    final t = Theme.of(context);
-    final st = StatusStyle.of(d.status);
-    final color = st.color(t.colorScheme);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(st.icon, size: 20, color: color),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${d.device}（${d.os}）', style: t.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-            Text(
-              '通番 ${d.seq}${d.targeted ? '' : '・配布先の指定外'}${d.message != null ? '\n${d.message}' : ''}',
-              style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-            ),
-          ]),
-        ),
-        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(st.label, style: t.textTheme.bodySmall?.copyWith(color: color, fontWeight: FontWeight.w600)),
-          Text(formatRelative(d.updatedAt), style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
-        ]),
-      ]),
-    );
-  }
+  String _notes(DistSetting? s) => [
+        if (s?.paused == true) '配布を止めています',
+        if (s?.pinnedSeq != null) '通番 ${s!.pinnedSeq} に固定しています',
+        if (s?.staged == true) '一部の端末から順に配っています',
+      ].join('　');
 }
+
+String platformName(String p) => switch (p) { 'ios' => 'iPhone・iPad', 'macos' => 'Mac', 'android' => 'Android', 'windows' => 'Windows', 'linux' => 'Linux', _ => p };

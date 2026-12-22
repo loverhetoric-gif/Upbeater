@@ -1,0 +1,13 @@
+Upbeater Runner dev ／ ジョブ「backup」／ 実行 #3・試行 1
+リポジトリ acme/widget ／ 0000000
+作業場所：専用の一時ディレクトリ
+
+▶ 手順 3：Backup and restore check
+Dumping roles from remote database...
+failed to inspect docker image: failed to connect to the docker API at unix:///Users/runner/.docker/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/runner/.docker/run/docker.sock: connect: no such file or directory
+
+Docker Desktop is a prerequisite for local development. Follow the official docs to install: https://docs.docker.com/desktop
+Try rerunning the command with --debug to troubleshoot the error.
+✖ 失敗（終了コード 1）
+
+■ 結果：失敗（手順 3「Backup and restore check」が失敗しました（終了コード 1））

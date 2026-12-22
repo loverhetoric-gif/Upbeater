@@ -9,8 +9,10 @@ import { autoMergeAfterRun } from "./automerge";
 import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
+import { enqueueFailure } from "./notify";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, promoteRun, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
+import { sendMessage, sendNow, storedWorkflows, sendTargets, type BrokenDefinition, type SendRequest, type SendResult } from "./send";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -27,7 +29,14 @@ interface PendingEvent {
   /** 既定ブランチの定義を使う（ブランチ削除・定期・手動） */
   useDefaultBranch: boolean;
   attempt: number;
+  /** 手動の送信（GitHub に届かず後で送る分）。event の代わりに send を処理する */
+  send?: SendRequest;
 }
+
+export type SendOutcome =
+  | { status: "done"; sha: string; results: SendResult[] }
+  | { status: "queued_retry"; retry_at: number; reason: string; results: SendResult[] }
+  | { status: "failed"; reason: string; results: SendResult[] };
 
 export type AfterMergeOutcome =
   | { status: "done"; sha: string; runs: CreatedRun[]; kinds: ("mac" | "iphone")[]; missing: ("mac" | "iphone")[] }
@@ -114,6 +123,13 @@ export class RepoCoordinator extends DurableObject<Env> {
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
         return Response.json({ ok: true });
+      case "/send": {
+        const r = await this.serial(() => this.send(repo, body.send as SendRequest));
+        await flushChecks(this.env).catch(() => undefined);
+        return Response.json(r);
+      }
+      case "/promote":
+        return Response.json({ ok: true, jobs: await this.serial(() => promoteRun(this.env, repo, String(body.run_id), Number(body.top) || Date.now())) });
       case "/after-merge":
         return Response.json(await this.serial(() => this.afterMerge(repo)));
       case "/rerun":
@@ -129,7 +145,9 @@ export class RepoCoordinator extends DurableObject<Env> {
     await this.ctx.storage.put("pending", []);
     for (const p of pending) {
       const repo = await getRepo(this.env, p.repo_id);
-      if (repo) await this.serial(() => this.handleEvent(p, repo, true));
+      if (!repo) continue;
+      if (p.send) await this.resend(repo, p.send, p.attempt);
+      else await this.serial(() => this.handleEvent(p, repo, true));
     }
   }
 
@@ -156,6 +174,59 @@ export class RepoCoordinator extends DurableObject<Env> {
     } catch (e) {
       return { status: "failed", reason: e instanceof Error ? e.message : "定義を読めませんでした" };
     }
+  }
+
+  /** 受け付けた後で送る分。「つながり次第送ります」と返した後なので、送れなければ必ず知らせる */
+  private async resend(repo: RepoRow, req: SendRequest, attempt: number): Promise<void> {
+    let reason: string | null = null;
+    try {
+      const r = await this.serial(() => this.send(repo, req, attempt));
+      if (r.status === "failed") reason = r.reason;
+      else if (r.status === "done" && r.results.every((x) => x.status === "refused")) reason = sendMessage(req.kind, r.results, false, true);
+      await flushChecks(this.env).catch(() => undefined);
+    } catch (e) {
+      reason = e instanceof Error ? e.message : "送信の処理に失敗しました";
+    }
+    if (reason === null) return;
+    const text = `受け付けた${req.kind === "deploy" ? "公開" : "TestFlight への送信"}を始められませんでした：${reason}`;
+    await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "send", status: "failed", reason: text, needs_human: true });
+    await enqueueFailure(this.env, { repo: repo.full_name, kind: `${req.kind}_failed`, key: `send-${Date.now()}`, title: text });
+  }
+
+  /** 手動の送信。GitHub に届かない時は待ち行列に残し、届いた時に同じ処理を行う（同じ送信は 1 件にまとめる） */
+  private async send(repo: RepoRow, req: SendRequest, attempt = 0): Promise<SendOutcome> {
+    const gh = createGitHubClient(this.env);
+    const ref = parseRepo(repo.full_name);
+    let sha: string | null;
+    let files: WorkflowFile[];
+    try {
+      sha = await gh.getBranchHead(ref, repo.default_branch);
+      if (!sha) return { status: "failed", reason: "既定ブランチが見つかりません", results: [] };
+      files = await gh.listWorkflowFiles(ref, sha);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "GitHub に届きません";
+      if (e instanceof GitHubError && !e.retryable) return { status: "failed", reason, results: [] };
+      if (!sendTargets(await storedWorkflows(this.env, repo.id), repo.default_branch).some((t) => t.kind === req.kind)) return { status: "failed", reason, results: [] };
+      const pending = (await this.ctx.storage.get<PendingEvent[]>("pending")) ?? [];
+      const same = pending.find((p) => p.send?.kind === req.kind && JSON.stringify(p.send.files ?? null) === JSON.stringify(req.files ?? null));
+      if (same?.send) same.send.top = same.send.top ?? req.top;
+      else pending.push({ repo_id: repo.id, event: { kind: "manual", ref: null, branch: repo.default_branch, sha: null, actor: "send", isFork: false }, useDefaultBranch: true, attempt: attempt + 1, send: req });
+      await this.ctx.storage.put("pending", pending);
+      const retryAt = Date.now() + backoffDelay(attempt + 1, e instanceof GitHubError ? e.retryAfterMs : undefined);
+      const alarm = await this.ctx.storage.getAlarm();
+      if (alarm === null || alarm > retryAt) await this.ctx.storage.setAlarm(retryAt);
+      await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "fetch_definitions", status: "retry", reason, retryable: true, detail: { attempt: attempt + 1, retry_at: retryAt, send: req.kind } });
+      return { status: "queued_retry", retry_at: retryAt, reason, results: [] };
+    }
+    const broken: BrokenDefinition[] = [];
+    const workflows = files.flatMap((f) => {
+      const r = parseWorkflow(f.path, f.text);
+      if (r.ok) return [r.workflow];
+      const p = r.problems[0];
+      broken.push({ file: f.path, reason: p ? `${p.line} 行目：${p.message}` : "読めません" });
+      return [];
+    });
+    return { status: "done", sha, results: await sendNow(this.env, repo, sha, workflows, req, Date.now(), broken) };
   }
 
   private async handleEvent(p: PendingEvent, repo: RepoRow, fromAlarm = false): Promise<EventOutcome> {
@@ -190,9 +261,31 @@ export class RepoCoordinator extends DurableObject<Env> {
             // マージ直後は GitHub が古い先頭を返すことがある（先頭が、このイベントのコミットより古い）。
             // その古い先頭の実行があるだけで「新しいコミットを処理済み」とみなすと、新しいイベントを捨ててしまう（2026-11-24 に実際に起きた）。
             // 先頭が本当に新しい（または枝分かれ）と確かめられた時だけ捨てる。確かめられない時は、捨てずに実行する
-            const stale = newer ? (await gh.compareStatus(ref, sha, head).catch(() => "behind" as const)) : null;
-            if (newer && stale !== "behind" && stale !== "identical") {
-              await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "superseded", status: "ok", detail: { sha, head } });
+            let target = head;
+            let stale = newer ? await gh.compareStatus(ref, sha, head).catch(() => "behind" as const) : null;
+            if (!newer) {
+              // 先頭に実行が無い（文書だけの push など）時は、この枝で最後に実行を作った版と比べる。子孫と確かめられた時だけ、その版を基準にする
+              const last = await this.env.DB.prepare(
+                "SELECT sha FROM runs WHERE owner_id = ? AND created_at >= ? AND repo_id = ? AND branch = ? AND event = 'push' AND sha != ? ORDER BY created_at DESC, number DESC LIMIT 1",
+              )
+                .bind(repo.owner_id, Date.now() - SUPERSEDE_WINDOW_MS, repo.id, p.event.branch, sha)
+                .first<{ sha: string }>();
+              if (last && (await gh.compareStatus(ref, sha, last.sha).catch(() => "behind" as const)) === "ahead") {
+                target = last.sha;
+                stale = "ahead";
+              }
+            }
+            if (stale !== null && stale !== "behind" && stale !== "identical") {
+              // 基準の版がこのコミットの子孫なら、このイベントの変更はそこに含まれる。新しい push が paths に合わず動かなかった定義を、
+              // 基準の版で起こす（古い版は組み立てず、last_seen_sha と定義の写しも戻さない）。起こす物が無ければ今まで通り捨てる
+              if (stale === "ahead") {
+                const caughtUp = await createRuns(this.env, repo, { ...p.event, sha: target }, await gh.listWorkflowFiles(ref, target), Date.now(), { catchUpFrom: sha });
+                if (caughtUp.length > 0) {
+                  await flushChecks(this.env, { gh }).catch(() => undefined);
+                  return { status: "created", runs: caughtUp };
+                }
+              }
+              await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "superseded", status: "ok", detail: { sha, head: target } });
               return { status: "skipped", reason: "より新しいコミットを処理済みです" };
             }
           }
