@@ -77,6 +77,8 @@ interface CaseRow {
 
 interface RunRow {
   id: string;
+  /** 最初のジョブが始まった時刻（順番待ちの間は null） */
+  claimed_at: number | null;
   repo_id: string;
   workflow_file: string;
   workflow_name: string;
@@ -91,7 +93,8 @@ interface RunRow {
   sent: number;
 }
 
-const RUN_COLS = `r.id, r.repo_id, r.workflow_file, r.workflow_name, r.event, r.branch, r.sha, r.status, r.conclusion, r.created_at, r.updated_at, (${deliveredSql("r")} OR NOT EXISTS (SELECT 1 FROM jobs nj WHERE nj.run_id = r.id)) AS sent`;
+const RUN_COLS = `r.id, r.repo_id, r.workflow_file, r.workflow_name, r.event, r.branch, r.sha, r.status, r.conclusion, r.created_at, r.updated_at, (${deliveredSql("r")} OR NOT EXISTS (SELECT 1 FROM jobs nj WHERE nj.run_id = r.id)) AS sent,
+  (SELECT MIN(cj.claimed_at) FROM jobs cj WHERE cj.run_id = r.id) AS claimed_at`;
 /** 送る定義の、送らずに終わった実行（見送り）か */
 const wasSkipped = (r: RunRow) => r.status === "completed" && r.conclusion === "success" && r.sent === 0;
 
@@ -160,7 +163,8 @@ function runStage(key: StageKey, r: RunRow): Stage {
   return {
     key,
     state: st,
-    started_at: r.created_at,
+    // 経過時間に順番待ちを含めない
+    started_at: r.claimed_at ?? r.created_at,
     ...(st === "running" ? (r.status === "queued" ? { queued: true as const } : {}) : { at: r.updated_at }),
     ...(st === "failed" ? { reason: r.conclusion === "cancelled" ? `「${name}」が取り消されました` : r.conclusion === "definition_error" ? `「${name}」の定義に誤りがあります` : `「${name}」が失敗しました` } : {}),
     run_id: r.id,
@@ -203,7 +207,7 @@ async function sendStage(env: Env, key: "deploy" | "testflight", runs: RunRow[],
     const later = (
       await env.DB.prepare(
         `SELECT ${RUN_COLS} FROM runs r WHERE r.repo_id = ? AND r.workflow_file = ? AND r.branch = ? AND r.created_at > ? AND r.event != 'pull_request'
-           AND (r.status != 'completed' OR r.conclusion = 'success' OR ((r.event = 'manual' OR ?) AND r.conclusion IN ('failure', 'definition_error'))) ORDER BY r.created_at LIMIT 200`,
+           AND (r.status != 'completed' OR (r.conclusion = 'success' AND (${deliveredSql("r")} OR NOT EXISTS (SELECT 1 FROM jobs lj WHERE lj.run_id = r.id))) OR ((r.event = 'manual' OR ?) AND r.conclusion IN ('failure', 'definition_error'))) ORDER BY r.created_at LIMIT 200`,
       )
         .bind(run.repo_id, file, branch, run.created_at, run.conclusion === "cancelled" ? 1 : 0)
         .all<RunRow>()

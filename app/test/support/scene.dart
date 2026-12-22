@@ -64,7 +64,7 @@ Map<String, dynamic> scene() => {
           'failure': failure(3959, detail: '公開前の試験「1 件が終わらなくても、後の記録が流れる」が不合格'),
           'resolved': {'at': at(17, 28), 'text': '17:28 の公開で解消'},
         }),
-        item(1, 'done', at(21, 40, daysAgo: 1), 'Notes を TestFlight へ送った', repo: 'acme/notes', app: 'Notes', kind: 'testflight', change: '並べ替えを足す'),
+        item(1, 'done', at(0, 5), 'Notes を TestFlight へ送った', repo: 'acme/notes', app: 'Notes', kind: 'testflight', change: '並べ替えを足す'),
       ],
     };
 

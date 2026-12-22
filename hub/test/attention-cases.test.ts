@@ -253,6 +253,12 @@ describe("案件（最初の画面のカード）", () => {
       expect(r.s.reason).not.toContain("取り消されました");
     });
 
+    it("実行中の段の経過時間は、順番待ちの後に始まった時刻から数える", async () => {
+      await later("f2", "running", null, 10);
+      await env.DB.prepare("INSERT INTO jobs (id, run_id, repo_id, owner_id, job_key, name, needs, runs_on, spec, status, attempt, created_at, updated_at, claimed_at) VALUES ('j', 'f2', ?, ?, 'd', 'd', '[]', '[]', '{}', 'claimed', 1, 1, 1, ?)").bind(repoId, OWNER, m + 30 * 60_000).run();
+      expect((await deploy()).s).toMatchObject({ state: "running", run_id: "f2", started_at: m + 30 * 60_000 });
+    });
+
     it("見送り（送るジョブが動かなかった実行）では、解消にしない", async () => {
       await later("f2", "completed", "success", 10);
       await env.DB.prepare("INSERT INTO jobs (id, run_id, repo_id, owner_id, job_key, name, needs, runs_on, spec, status, attempt, created_at, updated_at) VALUES ('j', 'f2', ?, ?, 'd', 'd', '[]', '[]', '{}', 'skipped', 1, 1, 1)").bind(repoId, OWNER).run();

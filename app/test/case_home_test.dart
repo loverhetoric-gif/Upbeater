@@ -142,6 +142,35 @@ void main() {
     expect(sent(calls), 'send_testflight_now {"repo":"acme/widget","priority":"top"}');
   });
 
+  testWidgets('絞った後に読めたアプリが 1 つでも、「全て」に戻れる', (t) async {
+    var filtered = false;
+    await open(t, timeline: (args) {
+      filtered = args['repo'] != null;
+      return filtered ? {...scene(), 'apps': [], 'upcoming': [], 'running': [], 'done': []} : scene();
+    }, cards: () => filtered ? {...cases(), 'cases': []} : cases());
+    await t.tap(find.widgetWithText(ChoiceChip, 'Widget Pro'));
+    await settle(t);
+    await t.tap(find.widgetWithText(ChoiceChip, '全て'));
+    await settle(t);
+    expect(find.byType(ChoiceChip), findsNWidgets(3));
+  });
+
+  testWidgets('その他の実行：未解消の失敗は後の成功に押し出されず、同じ失敗は 1 件。1 日を過ぎた成功は出さない', (t) async {
+    await open(t, size: const Size(390, 4000), timeline: (_) => {
+          ...scene(),
+          'done': [
+            for (var i = 0; i < 10; i++) item(100 + i, 'done', at(0, 5), '成功 $i', kind: null),
+            item(120, 'failed', at(0, 4), 'バックアップに失敗した', kind: null),
+            item(121, 'failed', at(0, 3), 'バックアップに失敗した', kind: null),
+            item(122, 'done', at(0, 5, daysAgo: 3), '古い成功', kind: null),
+          ],
+        });
+    expect(find.text('バックアップに失敗した'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^成功 \d$')), findsNWidgets(8));
+    expect(t.getTopLeft(find.text('バックアップに失敗した')).dy, lessThan(t.getTopLeft(find.text('成功 0')).dy));
+    expect(find.text('古い成功'), findsNothing);
+  });
+
   testWidgets('公開の定義が複数ある時は選べる。既定の物が選ばれている', (t) async {
     final calls = await open(t);
     await t.tap(find.text('公開する'));

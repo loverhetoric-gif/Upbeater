@@ -48,6 +48,9 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
   /// 絞り込んでいるアプリ。null は全て
   String? _repo;
   bool _busy = false;
+
+  /// これまでに読んだアプリ（repo → 名前）。絞り込んでいる間も、ほかのアプリと「全て」を選べるようにする
+  final _names = <String, String>{};
   int _request = 0;
   Timer? _refresh;
   final _scroll = ScrollController();
@@ -83,6 +86,7 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
       _timeline = null;
       _error = null;
       _repo = null;
+      _names.clear();
     });
     unawaited(_load());
   }
@@ -120,6 +124,10 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
       _cases = cases.$1 ?? _cases;
       _timeline = timeline.$1 ?? _timeline;
       _error = cases.$2 ?? timeline.$2;
+      _names.addAll({
+        for (final c in _cases?.cases ?? const <CaseItem>[]) if (!c.archived) c.repo: caseApp(c),
+        for (final a in _timeline?.apps ?? const <TimelineApp>[]) a.repo: a.app,
+      });
     });
     final active = (_timeline?.upcoming.isNotEmpty ?? false) ||
         (_timeline?.running.isNotEmpty ?? false) ||
@@ -133,7 +141,10 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
 
   /// 操作して、結果をその場のカードに出す
   Future<void> _act(Future<String> Function() f) async {
-    if (_busy) return;
+    if (_busy) {
+      _say('前の操作の途中です。終わってからもう一度押してください');
+      return;
+    }
     setState(() => _busy = true);
     try {
       final message = await f();
@@ -154,7 +165,8 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
     }
 
     return RunActions(
-      busy: _busy,
+      // 経過の画面は開いた時の値のままになるので、押した時に確かめる
+      busy: !pop && _busy,
       retry: (id, {required top}) => act(() => widget.service.retry(id, top: top)),
       promote: (id) => act(() => widget.service.promote(id)),
       cancel: (id) => act(() async {
@@ -258,20 +270,19 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
     final tl = _timeline;
     final all = [for (final c in _cases?.cases ?? const <CaseItem>[]) if (!c.archived) c];
     final visible = sortCases(all.where((c) => shown(c.repo)));
-    final names = <String, String>{
-      for (final c in all) c.repo: caseApp(c),
-      for (final a in tl?.apps ?? const <TimelineApp>[]) a.repo: a.app,
-    };
-    // カードに出ている実行は、下に重ねて出さない
-    final onCards = {
-      for (final c in all)
-        for (final s in c.stages) ...[?s.runId, ...s.relatedRunIds],
-    };
+    // カードに出ている実行は、下に重ねて出さない。同じ段の別の実行は、待ち・実行中の間は下に出して操作できるようにする
+    final onCards = {for (final c in all) for (final s in c.stages) ?s.runId};
+    final related = {for (final c in all) for (final s in c.stages) ...s.relatedRunIds};
     bool other(TimelineItem i) => shown(i.repo) && !onCards.contains(i.runId) && i.resolved == null;
+    final ended = [...?tl?.done.where((i) => other(i) && !related.contains(i.runId))];
+    // 未解消の失敗は、後の成功に押し出されない（同じ失敗は最後の 1 件）。成功は 1 日で外す（カードと同じ）
+    final failures = <String>{};
+    final since = DateTime.now().subtract(const Duration(days: 1));
     final others = [
       ...?tl?.upcoming.where(other),
       ...?tl?.running.where(other),
-      ...?tl?.done.where(other).take(_othersShown),
+      ...ended.where((i) => i.state == ItemState.failed && failures.add('${i.repo} ${i.text}')),
+      ...ended.where((i) => i.state != ItemState.failed && i.at.isAfter(since)).take(_othersShown),
     ];
     final note = t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant);
     return ListView(
@@ -281,7 +292,7 @@ class _CaseHomeState extends State<CaseHome> with WidgetsBindingObserver {
       children: [
         if (widget.note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Text(widget.note!, style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.error))),
         _summary(context, visible),
-        RepoFilterChips(repos: names.keys.toList()..sort(), names: names, selected: _repo, onSelected: _filter),
+        RepoFilterChips(repos: _names.keys.toList()..sort(), names: _names, selected: _repo, onSelected: _filter),
         if (_error != null) ListTile(leading: const Icon(Icons.warning_amber), title: Text('最新を読み込めませんでした：$_error'), trailing: IconButton(tooltip: '読み直す', icon: const Icon(Icons.refresh), onPressed: _load)),
         if (tl != null && !tl.online) const ListTile(leading: Icon(Icons.cloud_off), title: Text('Mac がオフラインです。送った物は、つながり次第始まります')),
         const SizedBox(height: 6),
