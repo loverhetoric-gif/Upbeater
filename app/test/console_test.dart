@@ -8,6 +8,7 @@ import 'package:upbeater/console_service.dart';
 import 'package:upbeater/core/console_models.dart';
 import 'package:upbeater/core/mcp_client.dart';
 import 'package:upbeater/core/state.dart';
+import 'package:upbeater/ui/case_card.dart';
 import 'package:upbeater/ui/console_home.dart';
 import 'package:upbeater/ui/console_settings_screen.dart';
 import 'package:upbeater/ui/theme.dart';
@@ -65,7 +66,7 @@ void main() {
     final s = serviceWith({
       'retry_run': {'ok': false, 'code': 'nothing_to_rerun', 'reason': '再実行するジョブがありません', 'retryable': false, 'needs_human': false},
     });
-    await expectLater(s.retry('11111111-1111-1111-1111-111111111111'), throwsA(isA<ToolException>().having((e) => e.code, 'code', 'nothing_to_rerun')));
+    await expectLater(s.retry('11111111-1111-1111-1111-111111111111', top: true), throwsA(isA<ToolException>().having((e) => e.code, 'code', 'nothing_to_rerun')));
   });
 
   test('MCP：401 は認証エラーになる', () async {
@@ -96,13 +97,13 @@ void main() {
     expect(st.devices.single.targeted, isTrue);
   });
 
-  testWidgets('入口：認証を通ると、時系列が最初に出る', (t) async {
+  testWidgets('入口：認証を通ると、案件カードが最初に出る', (t) async {
     addTearDown(() => t.pumpWidget(const SizedBox()));
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleLockGate(service: sceneService([]), authenticator: () async => true)));
     for (var i = 0; i < 5; i++) {
       await t.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Widget Pro の公開が 18:00 から止まっています'), findsOneWidget);
+    expect(find.byType(CaseCard), findsWidgets);
     expect(t.takeException(), isNull);
   });
 
@@ -190,6 +191,8 @@ void main() {
     expect(find.textContaining('接続できました'), findsOneWidget);
     expect(find.textContaining('接続済み'), findsOneWidget);
     expect(s.configured, isTrue);
+    await t.ensureVisible(find.text('接続を解除'));
+    await t.pumpAndSettle();
     await t.tap(find.text('接続を解除'));
     await t.pumpAndSettle();
     expect(find.text('接続を解除しました'), findsOneWidget);

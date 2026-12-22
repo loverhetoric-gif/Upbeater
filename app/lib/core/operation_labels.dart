@@ -1,7 +1,21 @@
-/// 操作の記録と通知の文言を決める純粋ロジック
+/// 履歴（操作の記録）と実行の表示文言を決める純粋ロジック。
+/// kind→ラベル変換、TestFlight 判定、所要時間・日付グループはここに集約し、単体テストする
 library;
 
+import 'package:flutter/material.dart';
+
+import 'app_badge_logic.dart';
 import 'console_models.dart';
+
+/// 状態の色調（ok・busy・warn・error・attention・neutral）を実際の色へ
+Color toneColor(String tone, ColorScheme scheme) => switch (tone) {
+      'ok' => const Color(0xFF2FBF71),
+      'busy' => const Color(0xFF4C8DFF),
+      'warn' => const Color(0xFFF5A623),
+      'error' => const Color(0xFFFF5252),
+      'attention' => const Color(0xFFFF8A3D),
+      _ => scheme.outline,
+    };
 
 /// 操作の種類（kind）の日本語ラベル
 String operationKindLabel(String kind) => switch (kind) {
@@ -25,6 +39,28 @@ String operationKindLabel(String kind) => switch (kind) {
       _ => kind,
     };
 
+/// 操作の種類（kind）のアイコン
+IconData operationKindIcon(String kind) => switch (kind) {
+      'auto_merge' => Icons.merge,
+      'pull_request' => Icons.alt_route,
+      'manual' => Icons.touch_app_outlined,
+      'release' => Icons.rocket_launch_outlined,
+      'install' => Icons.install_mobile_outlined,
+      'run' => Icons.play_circle_outline,
+      'job' => Icons.work_outline,
+      'push' => Icons.arrow_upward,
+      'checks' => Icons.fact_check_outlined,
+      'schedule' => Icons.schedule,
+      'device' => Icons.devices_other,
+      'secret' => Icons.key_outlined,
+      'repo' => Icons.folder_outlined,
+      'github' => Icons.code,
+      'commit' => Icons.commit,
+      'event' => Icons.bolt_outlined,
+      'console' => Icons.link,
+      _ => Icons.circle_outlined,
+    };
+
 /// 実行のきっかけ（event）の日本語ラベル
 String runEventLabel(String event) => switch (event) {
       'push' => 'プッシュ',
@@ -35,6 +71,17 @@ String runEventLabel(String event) => switch (event) {
       'repository_dispatch' => '外部から',
       _ => event,
     };
+
+/// 操作の状態の色調。要対応を最優先で目立たせる
+String operationTone(OperationItem o) {
+  if (o.needsHuman) return 'attention';
+  return switch (o.status) {
+    'ok' || 'success' => 'ok',
+    'failed' => 'error',
+    'retry' => 'warn',
+    _ => 'neutral',
+  };
+}
 
 /// TestFlight 送信に関わる操作かどうか。
 /// ワークフロー名（detail.workflow や実行の workflow）・理由文・detail の値に
@@ -97,10 +144,36 @@ String operationDetailLine(OperationItem o) {
   return parts.join('・');
 }
 
-/// リポジトリの短い名前（owner を除く）
-String repoDisplayName(String? repo) {
-  final r = repo?.trim() ?? '';
-  if (r.isEmpty) return '—';
-  final i = r.lastIndexOf('/');
-  return i < 0 || i == r.length - 1 ? r : r.substring(i + 1);
+/// 所要時間（例：42秒／3分12秒／1時間5分）
+String formatDuration(Duration? d) {
+  if (d == null) return '—';
+  if (d.inSeconds < 60) return '${d.inSeconds}秒';
+  if (d.inMinutes < 60) {
+    final s = d.inSeconds % 60;
+    return s == 0 ? '${d.inMinutes}分' : '${d.inMinutes}分$s秒';
+  }
+  final m = d.inMinutes % 60;
+  return m == 0 ? '${d.inHours}時間' : '${d.inHours}時間$m分';
 }
+
+/// 履歴の日付グループの見出し（今日／昨日／M月d日）
+String dateGroupLabel(DateTime t, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(t.year, t.month, t.day);
+  final days = today.difference(day).inDays;
+  if (days == 0) return '今日';
+  if (days == 1) return '昨日';
+  if (t.year == n.year) return '${t.month}月${t.day}日';
+  return '${t.year}年${t.month}月${t.day}日';
+}
+
+/// 時刻だけ（HH:mm）
+String formatClock(DateTime? t) {
+  if (t == null) return '—';
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(t.hour)}:${two(t.minute)}';
+}
+
+/// repo 名の短い表示（バッジ横の見出し用）
+String repoDisplayName(String? repo) => repo == null || repo.isEmpty ? '—' : repoShortName(repo);

@@ -4,9 +4,7 @@ import 'package:local_auth/local_auth.dart';
 import '../app_service.dart';
 import '../console_service.dart';
 import '../notification_service.dart';
-import 'console_common.dart';
-import 'theme.dart';
-import 'timeline_screen.dart';
+import 'case_home.dart';
 
 /// 管理画面の入口。Face ID（生体認証）で開く。
 /// 認証のモジュールが無い・登録が無い端末では、その旨を出してから入る（v1 の割り切り。
@@ -76,15 +74,17 @@ class _ConsoleLockGateState extends State<ConsoleLockGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (_unlocked) return TimelineScreen(service: widget.service, note: _note, notifier: widget.notifier, receiver: widget.receiver, opened: widget.opened);
-    final t = Theme.of(context);
+    if (_unlocked) return CaseHome(service: widget.service, note: _note, notifier: widget.notifier, receiver: widget.receiver, opened: widget.opened);
     return Scaffold(
       body: Center(
         child: Padding(
-          padding: const EdgeInsets.all(Space.l),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_checking ? '本人かどうかを確かめています' : 'ロックされています', style: t.textTheme.titleLarge),
-            if (!_checking) LineButton(label: '本人確認をして開く', onPressed: _tryAuth),
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.lock_outline, size: 44),
+            const SizedBox(height: 12),
+            Text(_checking ? '認証しています…' : 'ロックされています'),
+            const SizedBox(height: 16),
+            if (!_checking) FilledButton.icon(onPressed: _tryAuth, icon: const Icon(Icons.fingerprint), label: const Text('Face ID で開く')),
           ]),
         ),
       ),

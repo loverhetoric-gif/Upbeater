@@ -1,13 +1,14 @@
 /**
- * 案件（実行タブのカード）。1 案件＝1 本の枝（1 件の PR）。5 段：プッシュ → PR → マージ → 公開 → TestFlight
+ * 案件（最初の画面のカード）。1 案件＝1 本の枝（1 件の PR）。5 段：プッシュ → PR → マージ → 公開 → TestFlight
  * （docs/DESIGN.md「案件」）。書き込みは Webhook の時だけ。段の状態は list_cases の時に組み立てる
  */
 import type { Env, RepoRow } from "./env";
 import { classifyWorkflow } from "./notify";
 import { repoKey } from "./attention";
-import { failureSentence } from "./failure-store";
+import { clock, DEFAULT_TZ_MINUTES, failureSentence } from "./failure-store";
+import { appName, loadAppNames } from "./icons";
 import { deliveredSql } from "./outcome";
-import type { JobRow, RunRow as FullRunRow } from "./env";
+import type { JobRow, JobSpec, RunRow as FullRunRow } from "./env";
 
 export type StageKey = "push" | "pr" | "merge" | "deploy" | "testflight";
 export type StageState = "done" | "running" | "failed" | "waiting" | "na";
@@ -22,11 +23,19 @@ export interface Stage {
   /** 失敗・対象外・待ちの理由（日本語） */
   reason?: string;
   run_id?: string;
+  /** state が running で、まだ始まっていない（順番待ち） */
+  queued?: true;
+  /** 最優先 */
+  top?: true;
+  /** この段に当たる、ほかの実行（run_id を除く） */
+  related_run_ids?: string[];
 }
 
 export interface CaseOut {
   id: number;
   repo: string;
+  /** アプリの名前 */
+  app: string;
   branch: string | null;
   pr_number: number | null;
   title: string | null;
@@ -37,11 +46,11 @@ export interface CaseOut {
   updated_at: number;
   /** 全段が済・対象外（または取り下げ） */
   finished: boolean;
-  /** 終わってから 1 日たち、実行タブから外して履歴に移した物 */
+  /** 終わってから 1 日たち、最初の画面から外して履歴に移した物 */
   archived: boolean;
 }
 
-/** 終わった案件を実行タブに残す時間 */
+/** 終わった案件を最初の画面に残す時間 */
 export const ARCHIVE_AFTER_MS = 86_400_000;
 /** push で動く公開・TestFlight を待つ時間（過ぎても動かなければ、この変更では動かさなかった＝対象外） */
 export const PUSH_GRACE_MS = 15 * 60_000;
@@ -152,7 +161,7 @@ function runStage(key: StageKey, r: RunRow): Stage {
     key,
     state: st,
     started_at: r.created_at,
-    ...(st === "running" ? {} : { at: r.updated_at }),
+    ...(st === "running" ? (r.status === "queued" ? { queued: true as const } : {}) : { at: r.updated_at }),
     ...(st === "failed" ? { reason: r.conclusion === "cancelled" ? `「${name}」が取り消されました` : r.conclusion === "definition_error" ? `「${name}」の定義に誤りがあります` : `「${name}」が失敗しました` } : {}),
     run_id: r.id,
   };
@@ -163,9 +172,56 @@ function combine(key: StageKey, runs: RunRow[]): Stage | null {
   if (runs.length === 0) return null;
   const failed = runs.find((r) => runState(r) === "failed");
   if (failed) return runStage(key, failed);
-  const running = runs.filter((r) => runState(r) === "running");
+  const active = runs.filter((r) => runState(r) === "running");
+  // 始まっている物を先に見る
+  const started = active.filter((r) => r.status !== "queued");
+  const running = started.length > 0 ? started : active;
   if (running.length > 0) return runStage(key, running.reduce((a, b) => (a.created_at <= b.created_at ? a : b)));
   return runStage(key, runs.reduce((a, b) => (a.updated_at >= b.updated_at ? a : b)));
+}
+
+/** 同じ定義の実行のうち、今の状態を表す物：待ち・実行中 → 取り消し以外の最後の物 → 取り消し */
+function current(runs: RunRow[]): RunRow {
+  const latest = (l: RunRow[]) => l.reduce<RunRow | undefined>((a, b) => (a && a.created_at >= b.created_at ? a : b), undefined);
+  return latest(runs.filter((r) => r.status !== "completed")) ?? latest(runs.filter((r) => r.conclusion !== "cancelled")) ?? latest(runs)!;
+}
+
+/**
+ * 公開・TestFlight の 1 段。送るのは main の最新なので、失敗した後に同じ定義の送信が成功していれば、この変更も出ている（解消）。
+ * 後の送信が待ち・実行中ならそれを、やり直しも失敗していればその失敗を出す
+ */
+async function sendStage(env: Env, key: "deploy" | "testflight", runs: RunRow[], branch: string, tz: number, now: number): Promise<Stage | null> {
+  const picked: RunRow[] = [];
+  const related = new Set(runs.map((r) => r.id));
+  const notes = new Map<string, string>();
+  for (const file of new Set(runs.map((r) => r.workflow_file))) {
+    const run = current(runs.filter((r) => r.workflow_file === file));
+    if (runState(run) !== "failed") {
+      picked.push(run);
+      continue;
+    }
+    const later = (
+      await env.DB.prepare(
+        `SELECT ${RUN_COLS} FROM runs r WHERE r.repo_id = ? AND r.workflow_file = ? AND r.branch = ? AND r.created_at > ? AND r.event != 'pull_request'
+           AND (r.status != 'completed' OR r.conclusion = 'success' OR (r.event = 'manual' AND r.conclusion IN ('failure', 'definition_error'))) ORDER BY r.created_at LIMIT 200`,
+      )
+        .bind(run.repo_id, file, branch, run.created_at)
+        .all<RunRow>()
+    ).results.filter((r) => !wasSkipped(r));
+    const ok = later.find((r) => runState(r) === "done");
+    const next = ok ?? later.find((r) => runState(r) === "running") ?? later.at(-1);
+    for (const r of later) if (r === next || (r.event === "manual" && runState(r) === "failed")) related.add(r.id);
+    if (ok) {
+      const [was, fixed] = run.conclusion === "cancelled" ? ["取り消し", "出ました"] : ["失敗し", "解消しました"];
+      notes.set(ok.id, `${clock(run.updated_at, now, tz)} に${was}、${clock(ok.updated_at, now, tz)} の${key === "deploy" ? "公開" : "送信"}で${fixed}`);
+    }
+    picked.push(next ?? run);
+  }
+  const s = combine(key, picked);
+  if (!s) return null;
+  related.delete(s.run_id!);
+  const note = notes.get(s.run_id!);
+  return { ...s, ...(note ? { reason: note } : {}), ...(related.size ? { related_run_ids: [...related] } : {}) };
 }
 
 interface WorkflowClass {
@@ -176,16 +232,17 @@ interface WorkflowClass {
   testflightOnPush: boolean;
 }
 
-/** 並べる順：失敗 → 実行中 → 待ち → 済、同じ中では新しい順 */
+/** 並べる順：実行中 → 未解消の失敗 → 待ち → 終わった物、同じ中では新しい順 */
 export function caseRank(c: Pick<CaseOut, "stages" | "finished">): number {
-  if (c.stages.some((s) => s.state === "failed")) return 0;
-  if (c.stages.some((s) => s.state === "running")) return 1;
+  if (c.stages.some((s) => s.state === "running" && !s.queued)) return 0;
+  if (c.stages.some((s) => s.state === "failed")) return 1;
   if (!c.finished) return 2;
   return 3;
 }
 
-export async function listCases(env: Env, ownerId: string, opts: { repoId?: string; includeArchived?: boolean; limit?: number; now?: number } = {}): Promise<CaseOut[]> {
+export async function listCases(env: Env, ownerId: string, opts: { repoId?: string; includeArchived?: boolean; limit?: number; now?: number; tz?: number } = {}): Promise<CaseOut[]> {
   const now = opts.now ?? Date.now();
+  const tz = opts.tz ?? DEFAULT_TZ_MINUTES;
   const since = now - (opts.includeArchived ? 30 : 14) * 86_400_000;
   const limit = Math.min(Math.max(opts.limit ?? 60, 1), 200);
   const rows = (
@@ -289,7 +346,9 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
     }
   }
 
-  const out: CaseOut[] = rows.map((c) => {
+  const names = await loadAppNames(env);
+  const out: CaseOut[] = [];
+  for (const c of rows) {
     const cls = classes.get(c.repo_id)!;
     const stages: Stage[] = [];
     // ① プッシュ
@@ -331,16 +390,17 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
       }
       const bySha = (c.merge_sha ? (runsBySha.get(`${c.repo_id}:${c.merge_sha}`) ?? []) : []).filter((r) => classifyWorkflow(r.workflow_file, r.workflow_name) === key && !wasSkipped(r));
       const after = bySha.length > 0 || (c.merged_at ?? 0) < laterSince ? [] : later.filter((r) => r.repo_id === c.repo_id && r.branch === c.default_branch && r.created_at >= (c.merged_at ?? now) && classifyWorkflow(r.workflow_file, r.workflow_name) === key && !wasSkipped(r)).slice(0, 1);
-      const s = combine(key, bySha.length > 0 ? bySha : after);
+      const s = await sendStage(env, key, bySha.length > 0 ? bySha : after, c.default_branch, tz, now);
       if (s) stages.push(s);
       else if (now - (c.merged_at ?? c.updated_at) > (onPush ? PUSH_GRACE_MS : MANUAL_GRACE_MS)) stages.push({ key, state: "na", reason: "この変更では動きませんでした" });
       else stages.push({ key, state: "waiting", ...(onPush ? {} : { reason: "手動で動かす定義です" }) });
     }
     const finished = c.state === "closed" || stages.every((s) => s.state === "done" || s.state === "na");
     const lastAt = Math.max(c.updated_at, ...stages.map((s) => s.at ?? 0));
-    return {
+    out.push({
       id: c.id,
       repo: c.full_name,
+      app: appName(names, c.full_name),
       branch: c.branch,
       pr_number: c.pr_number,
       title: c.title,
@@ -351,17 +411,18 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
       updated_at: lastAt,
       finished,
       archived: finished && now - lastAt > ARCHIVE_AFTER_MS,
-    };
-  });
+    });
+  }
   const list = opts.includeArchived ? out : out.filter((c) => !c.archived);
   // 失敗の理由は、画面・通知と同じ文にする（「〜が失敗しました」だけの表示をしない）
+  const jobsOf = async (id: string) => (await env.DB.prepare("SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id").bind(id).all<JobRow>()).results;
   for (const c of list) {
     for (const s of c.stages) {
+      if (s.state === "running" && s.run_id && (await jobsOf(s.run_id)).some((j) => (JSON.parse(j.spec) as JobSpec).top !== undefined)) s.top = true;
       if (s.state !== "failed" || !s.run_id) continue;
       const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(s.run_id).first<FullRunRow>();
       if (!run || run.conclusion === "cancelled") continue;
-      const jobs = (await env.DB.prepare("SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id").bind(run.id).all<JobRow>()).results;
-      s.reason = await failureSentence(env, run, jobs);
+      s.reason = await failureSentence(env, run, await jobsOf(run.id));
     }
   }
   return list.sort((a, b) => caseRank(a) - caseRank(b) || b.updated_at - a.updated_at);

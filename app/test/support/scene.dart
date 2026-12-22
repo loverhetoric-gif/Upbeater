@@ -50,9 +50,6 @@ Map<String, dynamic> scene() => {
           'testflight': null,
         },
       ],
-      'stopped': [
-        {'run_id': 'r11', 'repo': appRepo, 'app': 'Widget Pro', 'since': at(18, 0), 'text': 'Widget Pro の公開が 18:00 から止まっています', 'sub': '同じ試験が 2 回続けて不合格。変更 2 件がまだ出ていません'},
-      ],
       'upcoming': [
         item(13, 'waiting', at(18, 28), 'Widget Pro を TestFlight へ送る', kind: 'testflight', change: '見出しをそろえる', more: {'note': 'Notes の公開が終わると始まります'}),
       ],
@@ -69,12 +66,36 @@ Map<String, dynamic> scene() => {
         }),
         item(1, 'done', at(21, 40, daysAgo: 1), 'Notes を TestFlight へ送った', repo: 'acme/notes', app: 'Notes', kind: 'testflight', change: '並べ替えを足す'),
       ],
-      'next_before': null,
+    };
+
+Map<String, dynamic> stage(String key, String state, {int? when, String? reason, int? run, Map<String, dynamic> more = const {}}) =>
+    {'key': key, 'state': state, if (state == 'running') 'started_at': when else 'at': ?when, 'reason': ?reason, if (run != null) 'run_id': 'r$run', ...more};
+
+Map<String, dynamic> caseItem(int id, String title, int when, List<Map<String, dynamic>> stages, {String repo = appRepo, String app = 'Widget Pro', String state = 'merged', bool finished = false}) => {
+      'id': id, 'repo': repo, 'app': app, 'branch': 'feat/$id', 'pr_number': id, 'title': title, 'state': state, 'draft': false,
+      'created_at': when - 3600000, 'updated_at': when, 'finished': finished, 'archived': false, 'stages': stages,
+    };
+
+List<Map<String, dynamic>> merged(int when) => [stage('push', 'done', when: when - 1200000), stage('pr', 'done', when: when - 600000), stage('merge', 'done', when: when - 60000)];
+
+const failedOnce = '$failedTest（4000 件中 1 件）';
+
+/// カードの場面：実行中・失敗・マージの衝突・待ち・解消して終わった物
+Map<String, dynamic> cases() => {
+      'ok': true,
+      'open_attention': 2,
+      'cases': [
+        caseItem(24, '答えを直す', at(18, 0), [...merged(at(17, 58)), stage('deploy', 'done', when: at(18, 0), run: 4, reason: '17:17 に失敗し、18:00 の公開で解消しました', more: {'related_run_ids': ['r2']}), stage('testflight', 'na')], finished: true),
+        caseItem(27, '見出しをそろえる', at(18, 28), [...merged(at(18, 20)), stage('deploy', 'done', when: at(18, 22), run: 9), stage('testflight', 'running', when: at(18, 28), run: 13, more: {'queued': true})]),
+        caseItem(28, '通知を足す', at(18, 25), [...merged(at(18, 24)), stage('deploy', 'failed', when: at(18, 25), run: 11, reason: failedOnce, more: {'related_run_ids': ['r6']}), stage('testflight', 'waiting')]),
+        caseItem(30, '並べ替えを足す', at(18, 10), [stage('push', 'done', when: at(17, 0)), stage('pr', 'done', when: at(17, 5)), stage('merge', 'failed', when: at(18, 10), reason: 'main と衝突しています'), stage('deploy', 'waiting'), stage('testflight', 'waiting')], state: 'open'),
+        caseItem(31, '検索を速くする', at(18, 27), [...merged(at(18, 26)), stage('deploy', 'running', when: at(18, 27), run: 12), stage('testflight', 'na')], repo: 'acme/notes', app: 'Notes'),
+      ],
     };
 
 Map<String, dynamic> progress() => {
       'ok': true,
-      'run': {'status': 'completed'},
+      'run': {'run_id': 'r11', 'repo': appRepo, 'workflow': '.upbeater/deploy.yml', 'event': 'push', 'branch': 'main', 'status': 'completed', 'conclusion': 'failure'},
       'jobs': [
         {'job_id': 'j1', 'name': 'リレーを公開'},
       ],
@@ -93,7 +114,7 @@ Map<String, dynamic> progress() => {
     };
 
 /// 呼ばれた道具と引数を記録する模擬 Hub
-ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function(String name)? other}) {
+ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function()? cards, Map<String, dynamic> Function(String name)? other}) {
   http.Response ok(Object? id, Object p) => http.Response.bytes(utf8.encode(jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': p})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
   final hub = MockClient((req) async {
     final body = jsonDecode(req.body) as Map<String, dynamic>;
@@ -103,6 +124,7 @@ ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<Str
     calls.add((name, (params['arguments'] as Map).cast<String, dynamic>()));
     final payload = switch (name) {
       'list_timeline' => timeline?.call((params['arguments'] as Map).cast<String, dynamic>()) ?? scene(),
+      'list_cases' => cards?.call() ?? cases(),
       'get_run' => other?.call(name) ?? progress(),
       'get_logs' => {'ok': true, 'log': '1 行目\n2 行目', 'truncated': false},
       _ => other?.call(name) ?? {'ok': true, 'message': '先頭で送ります'},

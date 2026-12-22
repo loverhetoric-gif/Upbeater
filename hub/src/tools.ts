@@ -7,7 +7,7 @@ import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome, type SendOutcome } from "./coordinator";
 import { DEFAULT_TZ_MINUTES, explainRun, failureSentence, runKind } from "./failure-store";
 import { runJobs } from "./runs";
-import { deliveredSql } from "./outcome";
+import { delivered, deliveredSql } from "./outcome";
 import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows, type SendRequest, type SendResult } from "./send";
 import { listTimeline, progressOf, timelineItem } from "./timeline";
 import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
@@ -399,10 +399,10 @@ export const TOOLS: Tool[] = [
         .bind(...binds)
         .all<{ run_id: string; workflow: string; conclusion: string | null; spec: string | null; delivered: number }>();
       const runs = [];
-      for (const { spec, delivered, ...row } of r.results) {
+      for (const { spec, delivered: sent, ...row } of r.results) {
         // skipped：見送り（成功で終わったが、送るジョブは動いていない）。kind：公開・TestFlight のどちらか（通知と同じ決め方）。アプリが、同じ事を二重に知らせないために使う
         const kind = runKind({ workflow_file: row.workflow, workflow_name: "" }, spec ? [{ spec }] : []);
-        const x = { ...row, kind, skipped: kind !== null && row.conclusion === "success" && !delivered };
+        const x = { ...row, kind, skipped: kind !== null && row.conclusion === "success" && !sent };
         runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
       }
       return { ok: true, runs };
@@ -439,12 +439,13 @@ export const TOOLS: Tool[] = [
       const failure = run.conclusion === "failure" || run.conclusion === "definition_error" ? await explainRun(ctx.env, run, full, { tz: (a.tz_minutes as number | undefined) ?? DEFAULT_TZ_MINUTES }) : null;
       // 時系列と同じ行（題名と、今の状態）。アプリは、待ち・実行中・失敗のどの操作を出すかをこれで決める
       const item = await timelineItem(ctx.env, ctx.owner_id, run, { tz: a.tz_minutes as number | undefined });
+      const kind = runKind(run, full);
       return {
         ok: true,
         ...(item ? { item } : {}),
         ...(failure ? { failure } : {}),
         progress: await progressOf(ctx.env, run, full),
-        run: { run_id: run.id, repo: repo?.full_name, number: run.number, workflow: run.workflow_file, event: run.event, branch: run.branch, sha: run.sha, actor: run.actor, status: run.status, conclusion: run.conclusion, problems: parseJson(run.problems), created_at: run.created_at, updated_at: run.updated_at },
+        run: { run_id: run.id, repo: repo?.full_name, number: run.number, workflow: run.workflow_file, event: run.event, branch: run.branch, sha: run.sha, actor: run.actor, status: run.status, conclusion: run.conclusion, kind, skipped: kind !== null && run.conclusion === "success" && !delivered(full), problems: parseJson(run.problems), created_at: run.created_at, updated_at: run.updated_at },
         jobs: jobs.results.map(({ steps_json: _s, ...j }) => ({ ...j, runs_on: parseJson(j.runs_on), steps: stepsOf({ ...j, steps_json: _s }) })),
       };
     },
@@ -592,15 +593,15 @@ export const TOOLS: Tool[] = [
     name: "list_cases",
     title: "案件の一覧",
     description:
-      "案件（1 本の枝・1 件の PR）ごとの 5 段（push・pr・merge・deploy＝公開・testflight）の状態（done・running・failed・waiting・na＝対象外）。失敗・実行中を先に並べる。終わって 1 日たった物は include_archived の時だけ返す",
+      "案件（1 本の枝・1 件の PR）ごとの 5 段（push・pr・merge・deploy＝公開・testflight）の状態（done・running・failed・waiting・na＝対象外）。running で queued: true は順番待ち、top: true は最優先。失敗の後に同じ定義の送信が成功していれば done にし、reason に解消した時刻を書く。実行中 → 未解消の失敗 → 待ち → 終わった物の順。終わって 1 日たった物は include_archived の時だけ返す",
     inputSchema: {
       type: "object",
-      properties: { repo: repoArg, include_archived: { type: "boolean", description: "終わって 1 日たった案件（履歴）も返す" }, limit: int("件数（既定 60、最大 200）", 1, 200) },
+      properties: { repo: repoArg, include_archived: { type: "boolean", description: "終わって 1 日たった案件（履歴）も返す" }, limit: int("件数（既定 60、最大 200）", 1, 200), tz_minutes: { type: "integer", description: "文の中の時刻の時刻帯（UTC からの分。既定は 540）", minimum: -840, maximum: 840 } },
     },
     annotations: { readOnlyHint: true },
     async run(ctx, a) {
       const repoId = a.repo ? (await ownedRepo(ctx, a.repo as string)).id : undefined;
-      const cases = await listCases(ctx.env, ctx.owner_id, { repoId, includeArchived: a.include_archived === true, limit: a.limit as number | undefined });
+      const cases = await listCases(ctx.env, ctx.owner_id, { repoId, includeArchived: a.include_archived === true, limit: a.limit as number | undefined, tz: a.tz_minutes as number | undefined });
       return { ok: true, cases, open_attention: await openAttentionCount(ctx.env, ctx.owner_id) };
     },
   },

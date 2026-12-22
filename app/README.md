@@ -4,7 +4,7 @@
 
 ## 画面
 
-最初の画面は、公開・TestFlight の 1 本の時系列（`lib/ui/timeline_screen.dart`）。文は Hub の `list_timeline`・`get_run` が作り、アプリは並べるだけ。設計は `docs/DESIGN.md`「手動・最優先の送信、失敗の理由、時系列の画面」の E。配布・要対応・通知・接続は右上の設定から開く。
+最初の画面は、アイコン付きの案件カード（`lib/ui/case_home.dart`・`case_card.dart`）。カードは Hub の `list_cases`、送る操作とその他の実行は `list_timeline`、経過は `get_run` で作る。設計は `docs/DESIGN.md`「手動・最優先の送信、失敗の理由、案件カードの画面」の E。履歴と設定（要対応・配布・この端末への配布・通知・接続）は右上から開く。
 
 ## 動き（端末への配布）
 

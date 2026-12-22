@@ -1,6 +1,6 @@
 /**
- * 時系列（docs/DESIGN.md「E. 画面：1 本の時系列」）。これから・いま・終わった事・止まっている物を、文まで作って返す。
- * アプリは並べるだけにする。時刻の数値（ms）も一緒に返し、時刻の列はアプリが端末の時刻帯で書く。
+ * 時系列（docs/DESIGN.md「E. 画面：案件カード」の、送るアプリの一覧・待ちの順番・その他の実行と、経過の画面で使う）。これから・いま・終わった事・止まっている物を、文まで作って返す。
+ * 時刻の数値（ms）も一緒に返し、時刻の列はアプリが端末の時刻帯で書く。
  */
 import type { Env, JobRow, JobSpec, RunRow, SendKind } from "./env";
 import { clock, DEFAULT_TZ_MINUTES, explainRun, runKind, runProgress, type RunFailure } from "./failure-store";

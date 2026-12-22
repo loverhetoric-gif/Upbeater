@@ -8,27 +8,7 @@ class Brand {
   static const paper = Color(0xFFF4F2EE);
   static const vermilionLight = Color(0xFFC8321E);
   static const vermilionDark = Color(0xFFD3341F);
-
-  /// 実行中の印（RhetoricISM の tokens：statusWorking）
-  static const workingLight = Color(0xFF5E7590);
-  static const workingDark = Color(0xFF6E8299);
 }
-
-/// 印の色。朱は失敗と最優先だけ、青は実行中だけ。文字には使わず、点と線に使う（黒地の朱は文字のコントラストに足りないため）
-extension MarkColors on ThemeData {
-  Color get alertMark => colorScheme.secondary;
-  Color get workingMark => brightness == Brightness.dark ? Brand.workingDark : Brand.workingLight;
-  Color get rule => colorScheme.outlineVariant;
-  Color get muted => colorScheme.onSurfaceVariant;
-}
-
-/// 余白（RhetoricISM の tokens：space）
-class Space {
-  static const xs = 4.0, s = 8.0, m = 16.0, l = 24.0, xl = 40.0;
-}
-
-/// 押せる所の最小の高さ
-const kTouch = 44.0;
 
 ColorScheme _brandScheme(Brightness b) {
   final dark = b == Brightness.dark;
@@ -60,7 +40,7 @@ ColorScheme _brandScheme(Brightness b) {
   );
 }
 
-ThemeData buildTheme(Brightness b) {
+ThemeData _brandTheme(Brightness b, {double cardRadius = 16}) {
   final scheme = _brandScheme(b);
   final dark = b == Brightness.dark;
   final bg = dark ? Brand.ink : Brand.white;
@@ -81,48 +61,79 @@ ThemeData buildTheme(Brightness b) {
           titleLarge: TextStyle(fontWeight: FontWeight.w300, letterSpacing: 0.6, color: scheme.onSurface),
           titleMedium: TextStyle(fontWeight: FontWeight.w400, letterSpacing: 0.3, color: scheme.onSurface),
           titleSmall: TextStyle(fontWeight: FontWeight.w500, letterSpacing: 0.2, color: scheme.onSurface),
-          bodyLarge: TextStyle(fontSize: 17, height: 1.45, color: scheme.onSurface),
-          bodyMedium: TextStyle(fontSize: 15, height: 1.6, color: scheme.onSurface),
-          bodySmall: TextStyle(fontSize: 13, height: 1.5, color: scheme.onSurface),
-          labelMedium: TextStyle(fontSize: 12, height: 1.4, letterSpacing: 0.4, color: scheme.onSurface),
-          labelLarge: TextStyle(fontSize: 15, height: 1.4, letterSpacing: 0.2, color: scheme.onSurface),
         ),
+    cardTheme: CardThemeData(
+      elevation: 0,
+      color: scheme.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(cardRadius), side: BorderSide(color: scheme.outlineVariant)),
+      margin: EdgeInsets.zero,
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      selectedColor: scheme.primaryContainer,
+      side: BorderSide(color: scheme.outlineVariant),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      labelStyle: TextStyle(color: scheme.onSurface, fontSize: 13),
+      secondaryLabelStyle: TextStyle(color: scheme.onPrimaryContainer, fontSize: 13),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: bg,
+      indicatorColor: scheme.primaryContainer,
+      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontSize: 11, color: scheme.onSurface, letterSpacing: 0.4)),
+      iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(color: states.contains(WidgetState.selected) ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)),
+    ),
     inputDecorationTheme: InputDecorationTheme(
-      border: UnderlineInputBorder(borderSide: BorderSide(color: scheme.outline)),
-      enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: scheme.outline)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      filled: true,
+      fillColor: scheme.surfaceContainerLow,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(minimumSize: const Size(0, 48), shape: const RoundedRectangleBorder()),
+      style: FilledButton.styleFrom(minimumSize: const Size(0, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
     ),
-    textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        minimumSize: const Size(kTouch, kTouch),
-        foregroundColor: scheme.onSurface,
-        shape: const RoundedRectangleBorder(),
-        textStyle: const TextStyle(fontSize: 15, letterSpacing: 0.2),
-      ),
-    ),
-    bottomSheetTheme: BottomSheetThemeData(backgroundColor: bg, surfaceTintColor: Colors.transparent, shape: const RoundedRectangleBorder(), elevation: 0),
-    dialogTheme: DialogThemeData(backgroundColor: bg, surfaceTintColor: Colors.transparent, shape: const RoundedRectangleBorder()),
-    snackBarTheme: SnackBarThemeData(backgroundColor: scheme.onSurface, contentTextStyle: TextStyle(color: bg, fontSize: 15), behavior: SnackBarBehavior.fixed),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant, thickness: 1, space: 1),
     listTileTheme: ListTileThemeData(iconColor: scheme.onSurfaceVariant),
   );
 }
 
+ThemeData buildTheme(Brightness b) => _brandTheme(b);
 
-/// この端末への配布の状態を文にする
-String installSentence(String status) => switch (status) {
-      'up_to_date' => '最新のバージョンです',
-      'installed' => '新しいバージョンを入れました',
-      'downloading' => '新しいバージョンを取得しています',
-      'installing' => '新しいバージョンを入れています',
-      'deferred' => '入れるのを見合わせています',
-      'rolled_back' => '前のバージョンに戻しました',
-      'failed' => '入れられませんでした',
-      'rejected' => '署名か中身を確かめられず、入れませんでした',
-      _ => 'まだ確かめていません',
-    };
+/// 管理画面（コンソール）専用のテーマ。墨の地に生成りの文字、朱（黒地用）は 1 点の強調にだけ使う
+ThemeData buildConsoleTheme() => _brandTheme(Brightness.dark, cardRadius: 18);
 
-/// 並べる順（人の判断が要るものを先に）
-int installPriority(String status) => switch (status) { 'failed' || 'rejected' => 0, 'deferred' || 'rolled_back' => 1, 'downloading' || 'installing' => 2, _ => 3 };
+/// 状態ごとの表示（短く、分析向けの言い方にする）
+class StatusStyle {
+  const StatusStyle(this.label, this.icon, this.tone);
+  final String label;
+  final IconData icon;
+
+  /// ok・busy・warn・error・neutral
+  final String tone;
+
+  static StatusStyle of(String status) => switch (status) {
+        'up_to_date' => const StatusStyle('最新', Icons.check_circle_outline, 'ok'),
+        'installed' => const StatusStyle('導入済み', Icons.check_circle, 'ok'),
+        'downloading' => const StatusStyle('取得中', Icons.downloading, 'busy'),
+        'installing' => const StatusStyle('導入中', Icons.install_desktop, 'busy'),
+        'deferred' => const StatusStyle('保留', Icons.schedule, 'warn'),
+        'rolled_back' => const StatusStyle('復元済み', Icons.restore, 'warn'),
+        'failed' => const StatusStyle('失敗', Icons.error_outline, 'error'),
+        'rejected' => const StatusStyle('拒否', Icons.gpp_bad_outlined, 'error'),
+        _ => const StatusStyle('未照合', Icons.radio_button_unchecked, 'neutral'),
+      };
+
+  /// 並べる順（人の判断が要るものを先に）
+  int get priority => switch (tone) {
+        'error' => 0,
+        'warn' => 1,
+        'busy' => 2,
+        _ => 3,
+      };
+
+  Color color(ColorScheme s) => switch (tone) {
+        'ok' => const Color(0xFF1E8E5A),
+        'busy' => s.primary,
+        'warn' => const Color(0xFFB7791F),
+        'error' => s.error,
+        _ => s.outline,
+      };
+}
