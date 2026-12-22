@@ -42,6 +42,35 @@ export function repoKey(fullName: string): string {
   return fullName.trim().toLowerCase().replace(/\.+$/, "");
 }
 
+/** アプリの正式な名前（リポジトリの照合用の名前 → 台帳の apps[].name） */
+export type AppNames = Map<string, string>;
+
+export function registryNames(doc: unknown): AppNames {
+  const out: AppNames = new Map();
+  const apps = (doc as { apps?: unknown } | null)?.apps;
+  if (!Array.isArray(apps)) return out;
+  for (const a of apps as { repo?: unknown; name?: unknown }[]) {
+    if (typeof a?.repo === "string" && typeof a.name === "string" && a.name.trim() && !out.has(repoKey(a.repo))) out.set(repoKey(a.repo), a.name.trim());
+  }
+  return out;
+}
+
+/** 台帳に無いリポジトリは、リポジトリの名前をそのまま使う */
+export const appName = (names: AppNames, fullName: string): string => names.get(repoKey(fullName)) ?? fullName.split("/").pop() ?? fullName;
+
+let namesMemo: { at: number; ttl: number; names: AppNames } | null = null;
+/** 名前の台帳。読めた時は 6 時間、読めない時は 1 時間、問い合わせ直さない */
+export async function loadAppNames(env: Env, now = Date.now()): Promise<AppNames> {
+  if (!env.APP_ICON_REGISTRY) return new Map();
+  if (namesMemo && now - namesMemo.at < namesMemo.ttl) return namesMemo.names;
+  const doc = await createIconSource(env).registryDoc().catch(() => null);
+  const names = registryNames(doc);
+  // 一度読めた名前は、次に読めなくても残す
+  const keep = names.size === 0 && namesMemo ? namesMemo.names : names;
+  namesMemo = { at: now, ttl: (names.size ? ICON_LIMITS.registrySeconds : ICON_LIMITS.missSeconds) * 1000, names: keep };
+  return keep;
+}
+
 /** 台帳の JSON から「リポジトリ（照合用の名前）→ アイコンのパス」を作る */
 export function registryIcons(doc: unknown): Map<string, string> {
   const out = new Map<string, string>();
@@ -121,11 +150,15 @@ export class IconSource {
 
   /** 台帳（6 時間置く） */
   async registryMap(): Promise<Map<string, string>> {
+    return registryIcons(await this.registryDoc());
+  }
+
+  async registryDoc(): Promise<unknown> {
     const reg = this.d.registry;
-    if (!reg) return new Map();
+    if (!reg) return null;
     const key = "registry";
     const hit = await this.cached(key);
-    if (hit) return registryIcons(await hit.json().catch(() => null));
+    if (hit) return hit.json().catch(() => null);
     let doc: unknown = null;
     try {
       const res = await this.gh(reg.repo, `/repos/${enc(reg.repo.owner)}/${enc(reg.repo.name)}/contents/${segs(reg.path)}`, "application/vnd.github.raw+json");
@@ -136,7 +169,7 @@ export class IconSource {
     // 読めなかった時も短く置き、連続で問い合わせない
     const ttl = doc ? ICON_LIMITS.registrySeconds : ICON_LIMITS.missSeconds;
     await this.put(key, new Response(JSON.stringify(doc ?? {}), { headers: { "content-type": "application/json", "cache-control": `max-age=${ttl}` } }));
-    return registryIcons(doc);
+    return doc;
   }
 
   /** リポジトリのファイル一覧（既定ブランチ） */

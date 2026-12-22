@@ -5,6 +5,9 @@
 import type { Env, RepoRow } from "./env";
 import { classifyWorkflow } from "./notify";
 import { repoKey } from "./attention";
+import { failureSentence } from "./failure-store";
+import { deliveredSql } from "./outcome";
+import type { JobRow, RunRow as FullRunRow } from "./env";
 
 export type StageKey = "push" | "pr" | "merge" | "deploy" | "testflight";
 export type StageState = "done" | "running" | "failed" | "waiting" | "na";
@@ -75,7 +78,13 @@ interface RunRow {
   conclusion: string | null;
   created_at: number;
   updated_at: number;
+  /** 送るジョブが成功したか（見送りの実行は 0） */
+  sent: number;
 }
+
+const RUN_COLS = `r.id, r.repo_id, r.workflow_file, r.workflow_name, r.event, r.branch, r.sha, r.status, r.conclusion, r.created_at, r.updated_at, (${deliveredSql("r")} OR NOT EXISTS (SELECT 1 FROM jobs nj WHERE nj.run_id = r.id)) AS sent`;
+/** 送る定義の、送らずに終わった実行（見送り）か */
+const wasSkipped = (r: RunRow) => r.status === "completed" && r.conclusion === "success" && r.sent === 0;
 
 // ───────── 書き込み（Webhook） ─────────
 
@@ -219,7 +228,7 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
     if (shas.length === 0) continue;
     const rs = (
       await env.DB.prepare(
-        `SELECT id, repo_id, workflow_file, workflow_name, event, branch, sha, status, conclusion, created_at, updated_at FROM runs WHERE repo_id = ? AND sha IN (${shas.map(() => "?").join(",")})`,
+        `SELECT ${RUN_COLS} FROM runs r WHERE r.repo_id = ? AND r.sha IN (${shas.map(() => "?").join(",")})`,
       )
         .bind(id, ...shas)
         .all<RunRow>()
@@ -237,7 +246,7 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
   if (mergedTimes.length > 0) {
     later = (
       await env.DB.prepare(
-        "SELECT id, repo_id, workflow_file, workflow_name, event, branch, sha, status, conclusion, created_at, updated_at FROM runs WHERE owner_id = ? AND created_at >= ? ORDER BY created_at LIMIT 500",
+        `SELECT ${RUN_COLS} FROM runs r WHERE r.owner_id = ? AND r.created_at >= ? ORDER BY r.created_at LIMIT 500`,
       )
         .bind(ownerId, Math.min(...mergedTimes))
         .all<RunRow>()
@@ -320,8 +329,8 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
         stages.push({ key, state: "waiting" });
         continue;
       }
-      const bySha = (c.merge_sha ? (runsBySha.get(`${c.repo_id}:${c.merge_sha}`) ?? []) : []).filter((r) => classifyWorkflow(r.workflow_file, r.workflow_name) === key);
-      const after = bySha.length > 0 || (c.merged_at ?? 0) < laterSince ? [] : later.filter((r) => r.repo_id === c.repo_id && r.branch === c.default_branch && r.created_at >= (c.merged_at ?? now) && classifyWorkflow(r.workflow_file, r.workflow_name) === key).slice(0, 1);
+      const bySha = (c.merge_sha ? (runsBySha.get(`${c.repo_id}:${c.merge_sha}`) ?? []) : []).filter((r) => classifyWorkflow(r.workflow_file, r.workflow_name) === key && !wasSkipped(r));
+      const after = bySha.length > 0 || (c.merged_at ?? 0) < laterSince ? [] : later.filter((r) => r.repo_id === c.repo_id && r.branch === c.default_branch && r.created_at >= (c.merged_at ?? now) && classifyWorkflow(r.workflow_file, r.workflow_name) === key && !wasSkipped(r)).slice(0, 1);
       const s = combine(key, bySha.length > 0 ? bySha : after);
       if (s) stages.push(s);
       else if (now - (c.merged_at ?? c.updated_at) > (onPush ? PUSH_GRACE_MS : MANUAL_GRACE_MS)) stages.push({ key, state: "na", reason: "この変更では動きませんでした" });
@@ -345,5 +354,15 @@ export async function listCases(env: Env, ownerId: string, opts: { repoId?: stri
     };
   });
   const list = opts.includeArchived ? out : out.filter((c) => !c.archived);
+  // 失敗の理由は、画面・通知と同じ文にする（「〜が失敗しました」だけの表示をしない）
+  for (const c of list) {
+    for (const s of c.stages) {
+      if (s.state !== "failed" || !s.run_id) continue;
+      const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(s.run_id).first<FullRunRow>();
+      if (!run || run.conclusion === "cancelled") continue;
+      const jobs = (await env.DB.prepare("SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id").bind(run.id).all<JobRow>()).results;
+      s.reason = await failureSentence(env, run, jobs);
+    }
+  }
   return list.sort((a, b) => caseRank(a) - caseRank(b) || b.updated_at - a.updated_at);
 }

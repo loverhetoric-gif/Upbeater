@@ -4,8 +4,12 @@
 import { openAttentionCount, reopenOperations, resolveOperations } from "./attention";
 import { listCases } from "./cases";
 import { cancelAutoMerge } from "./automerge";
-import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome } from "./coordinator";
-import type { Env, JobRow, RepoRow, RunRow } from "./env";
+import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome, type SendOutcome } from "./coordinator";
+import { DEFAULT_TZ_MINUTES, explainRun, failureSentence, runKind } from "./failure-store";
+import { runJobs } from "./runs";
+import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows, type SendRequest, type SendResult } from "./send";
+import { listTimeline, progressOf } from "./timeline";
+import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
 import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRepo, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
 import { HttpError } from "./http";
@@ -18,7 +22,7 @@ import { createConsoleCode } from "./console";
 import { apnsConfigured } from "./apns";
 import { getNotifySettings, NOTIFY_DEFAULTS, registerPushDevice, setNotifySettings, unregisterPushDevice, type NotifySettings } from "./notify";
 import { convertWorkflow, type ConvertResult } from "./workflow/convert";
-import { activeTestflightRun, effectiveWait, lastSentSha, loadWaitSettings, planPatch, saveWaitSettings, SETTINGS_WORKFLOW, TESTFLIGHT_WORKFLOW, WAIT_DEFAULTS, WAIT_LIMITS } from "./testflight-settings";
+import { effectiveWait, loadWaitSettings, planPatch, saveWaitSettings, SETTINGS_WORKFLOW, WAIT_DEFAULTS, WAIT_LIMITS } from "./testflight-settings";
 
 // ───────── 入力の検証（JSON Schema の部分集合） ─────────
 
@@ -113,6 +117,7 @@ const autoMerge: Schema = {
   description:
     "true なら即時にマージせず、自動マージを予約する。検査（.upbeater の実行）がすべて成功し、衝突・ブランチ保護の条件を満たした時に Upbeater がマージする。リポジトリの自動マージを持ち主が有効にしていない時は断る",
 };
+const priority: Schema = { type: "string", enum: ["normal", "top"], description: "normal（既定）は順番に、top は最優先で始める" };
 const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,99}$/;
 
 /** 未登録なら GitHub App が届く限りその場で自動登録して返す（登録の作業は利用者に見せない） */
@@ -165,6 +170,37 @@ async function syncDefinitions(ctx: ToolContext, repo: RepoRow): Promise<{ synce
 const parseJson = <T>(s: string | null): T | null => (s ? (JSON.parse(s) as T) : null);
 
 /** ログの末尾 n 行（長すぎる時は文字数でも切る） */
+/** 公開・TestFlight を送り、受け付けた結果を文にする */
+async function sendTool(ctx: ToolContext, repoName: string, req: SendRequest): Promise<{ out: { ok: true; repo: string; already: boolean; message: string; queued?: boolean }; results: SendResult[] }> {
+  const repo = await ownedRepo(ctx, repoName);
+  const r = await coordinatorCall<SendOutcome>(ctx.env, repo.id, "/send", { send: req });
+  if (r.status === "failed") throw new OpError("github_error", r.reason, { needsHuman: true });
+  if (r.status === "queued_retry") return { out: { ok: true, repo: repo.full_name, already: false, queued: true, message: "受け付けました。GitHub に届かないため、つながり次第送ります" }, results: [] };
+  const message = sendMessage(req.kind, r.results, req.top !== undefined, await runnerOnline(ctx.env, ctx.owner_id));
+  const ok = r.results.filter((x) => x.status !== "refused");
+  if (ok.length === 0) throw new OpError("no_run", message);
+  return { out: { ok: true, repo: repo.full_name, already: ok.every((x) => x.status === "already"), message }, results: r.results };
+}
+
+async function kindOfRun(ctx: ToolContext, run: RunRow): Promise<SendKind | null> {
+  return runKind(run, await runJobs(ctx.env, run.id));
+}
+
+/** main の最新で送り直せる実行なら、そのリポジトリと種類。別の枝・タグ・入力を指定した実行は、違う物を送らないよう null */
+async function plainSend(ctx: ToolContext, run: RunRow): Promise<{ repo: string; kind: SendKind } | null> {
+  const kind = await kindOfRun(ctx, run);
+  if (!kind) return null;
+  const repo = (await ctx.env.DB.prepare("SELECT full_name, default_branch FROM repos WHERE id = ?").bind(run.repo_id).first<{ full_name: string; default_branch: string }>())!;
+  const wf = (await storedWorkflows(ctx.env, run.repo_id)).find((w) => w.file === run.workflow_file);
+  return isPlainSend(run, repo.default_branch, defaultInputs(wf)) ? { repo: repo.full_name, kind } : null;
+}
+
+/** 失敗した実行の「何で失敗したか」を 1 文で（一覧用） */
+async function reasonFor(ctx: ToolContext, runId: string): Promise<string | null> {
+  const run = await ctx.env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(runId).first<RunRow>();
+  return run && (run.conclusion === "failure" || run.conclusion === "definition_error") ? failureSentence(ctx.env, run, await runJobs(ctx.env, run.id)) : null;
+}
+
 function tail(text: string, lines: number, maxChars = 60_000): { text: string; truncated: boolean } {
   const all = text.split("\n");
   let out = all.slice(-lines).join("\n");
@@ -359,15 +395,17 @@ export const TOOLS: Tool[] = [
          FROM runs x JOIN repos r ON r.id = x.repo_id WHERE ${where.join(" AND ")} ORDER BY x.created_at DESC LIMIT ${(a.limit as number | undefined) ?? 20}`,
       )
         .bind(...binds)
-        .all();
-      return { ok: true, runs: r.results };
+        .all<{ run_id: string; conclusion: string | null }>();
+      const runs = [];
+      for (const x of r.results) runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
+      return { ok: true, runs };
     },
   },
   {
     name: "get_run",
     title: "実行の詳細",
-    description: "実行の状況：ジョブごとの状態・理由・Runner と、手順ごとの状態・終了コード。定義の誤りがあれば行番号つきで返す",
-    inputSchema: { type: "object", properties: { run_id: str("実行の ID", 36) }, required: ["run_id"] },
+    description: "実行の状況：ジョブごとの状態・理由・Runner と、手順ごとの状態・終了コード。progress に時刻つきの経過、失敗の時は failure に、何で失敗したか・今どうなっているか・次にすること・該当のログを返す。定義の誤りがあれば行番号つきで返す",
+    inputSchema: { type: "object", properties: { run_id: str("実行の ID", 36), tz_minutes: { type: "integer", description: "文の中の時刻の時刻帯（UTC からの分。既定は 540）", minimum: -840, maximum: 840 } }, required: ["run_id"] },
     annotations: { readOnlyHint: true },
     async run(ctx, a) {
       const run = await ownedRun(ctx, a.run_id as string);
@@ -390,8 +428,12 @@ export const TOOLS: Tool[] = [
         : [];
       const stepsOf = (j: { job_id: string; attempt: number; steps_json: string | null }) =>
         parseSteps(j.steps_json)?.map((s) => ({ attempt: j.attempt, ...s })) ?? legacy.filter((s) => s.job_id === j.job_id).map(({ job_id: _j, ...s }) => s);
+      const full = await runJobs(ctx.env, run.id);
+      const failure = run.conclusion === "failure" || run.conclusion === "definition_error" ? await explainRun(ctx.env, run, full, { tz: (a.tz_minutes as number | undefined) ?? DEFAULT_TZ_MINUTES }) : null;
       return {
         ok: true,
+        ...(failure ? { failure } : {}),
+        progress: await progressOf(ctx.env, run, full),
         run: { run_id: run.id, repo: repo?.full_name, number: run.number, workflow: run.workflow_file, event: run.event, branch: run.branch, sha: run.sha, actor: run.actor, status: run.status, conclusion: run.conclusion, problems: parseJson(run.problems), created_at: run.created_at, updated_at: run.updated_at },
         jobs: jobs.results.map(({ steps_json: _s, ...j }) => ({ ...j, runs_on: parseJson(j.runs_on), steps: stepsOf({ ...j, steps_json: _s }) })),
       };
@@ -483,8 +525,11 @@ export const TOOLS: Tool[] = [
          FROM operations o LEFT JOIN repos r ON r.id = o.repo_id WHERE ${where.join(" AND ")} ORDER BY o.id DESC LIMIT ${(a.limit as number | undefined) ?? 30}`,
       )
         .bind(...binds)
-        .all<{ detail: string | null; retryable: number; needs_human: number }>();
-      const operations = r.results.map((o) => ({ ...o, retryable: o.retryable === 1, needs_human: o.needs_human === 1, detail: parseJson(o.detail) }));
+        .all<{ run_id: string | null; kind: string; status: string; detail: string | null; retryable: number; needs_human: number }>();
+      // 実行・ジョブの失敗には、画面・通知と同じ理由の文を添える
+      const why = new Map<string, string | null>();
+      for (const o of r.results) if (o.run_id && o.status === "failed" && (o.kind === "job" || o.kind === "run") && !why.has(o.run_id)) why.set(o.run_id, await reasonFor(ctx, o.run_id));
+      const operations = r.results.map((o) => ({ ...o, ...(o.run_id && why.get(o.run_id) && o.status === "failed" ? { failure: why.get(o.run_id) } : {}), retryable: o.retryable === 1, needs_human: o.needs_human === 1, detail: parseJson(o.detail) }));
       // 要対応だけの時は、未解決の総数も返す（件数で頭打ちにしない）
       return a.needs_human_only ? { ok: true, operations, open_total: await openAttentionCount(ctx.env, ctx.owner_id) } : { ok: true, operations };
     },
@@ -1080,25 +1125,81 @@ export const TOOLS: Tool[] = [
     name: "send_testflight_now",
     title: "今すぐ TestFlight へ送る",
     description:
-      "アプリの .upbeater/testflight.yml を手動で実行し、まとめ送りの判定を待たずに TestFlight へ送る（組み立ては必ず Mac）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。前回と同じ版でも送り、same_as_last で知らせる",
-    inputSchema: { type: "object", properties: { repo: repoArg }, required: ["repo"] },
+      "アプリを main の最新で TestFlight へ送る（組み立ては必ず Mac）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。priority を top にすると、待っているほかの実行より先に始める（待ち中の送信は繰り上げる。枠が埋まっていれば、やり直せる検査・ビルドを中断する）。前回と同じ内容でも送り、same_as_last で知らせる",
+    inputSchema: { type: "object", properties: { repo: repoArg, priority }, required: ["repo"] },
     async run(ctx, a) {
-      const repo = await ownedRepo(ctx, a.repo as string);
-      const active = await activeTestflightRun(ctx.env, repo.id);
-      if (active) return { ok: true, repo: repo.full_name, already: true, run: active.number, status: active.status, message: "送っています" };
-      const r = await coordinatorCall<EventOutcome>(ctx.env, repo.id, "/event", {
-        event: { kind: "manual", ref: `refs/heads/${repo.default_branch}`, branch: repo.default_branch, sha: null, actor: "mcp", isFork: false, workflowFile: TESTFLIGHT_WORKFLOW, inputs: {} },
-        useDefaultBranch: true,
-      });
-      if (r.status === "created") {
-        if (r.runs.length === 0) throw new OpError("no_run", `${TESTFLIGHT_WORKFLOW} は実行されませんでした（ファイルが無いか、on に manual がありません）`);
-        const head = (await ctx.env.DB.prepare("SELECT sha FROM runs WHERE repo_id = ? AND number = ?").bind(repo.id, r.runs[0]!.number).first<{ sha: string }>())?.sha ?? null;
-        const sent = await lastSentSha(ctx.env, repo.id);
-        const same = !!head && head === sent;
-        return { ok: true, repo: repo.full_name, already: false, run: r.runs[0]!.number, same_as_last: same, message: same ? "送ります。前回と同じ版です" : "送ります" };
+      const r = await sendTool(ctx, a.repo as string, { kind: "testflight", ...(a.priority === "top" ? { top: Date.now() } : {}) });
+      const one = r.results[0];
+      return { ...r.out, ...(one ? { run: one.run, run_id: one.run_id, same_as_last: one.same_as_last === true, status: one.started ? "running" : "queued" } : {}) };
+    },
+  },
+  {
+    name: "publish_now",
+    title: "今すぐ公開する",
+    description:
+      "アプリを main の最新で公開する（send_testflight_now と対になる）。公開の定義が複数ある時は workflows で選ぶ（省くと既定の物すべて。list_timeline の apps に一覧がある）。定義の on に manual が無くても起こせる。同じ公開がすでに待ち・実行中なら 2 本目を起こさない。priority を top にすると、待っているほかの実行より先に始める。DB の構造変更・バックアップ・検査は公開に含めない",
+    inputSchema: {
+      type: "object",
+      properties: { repo: repoArg, workflows: { type: "array", description: "公開する定義ファイル（例 .upbeater/deploy.yml）。省くと既定の物すべて", items: str("定義ファイルのパス", 200), maxItems: 20 }, priority },
+      required: ["repo"],
+    },
+    async run(ctx, a) {
+      const files = a.workflows as string[] | undefined;
+      const r = await sendTool(ctx, a.repo as string, { kind: "deploy", ...(files?.length ? { files } : {}), ...(a.priority === "top" ? { top: Date.now() } : {}) });
+      return { ...r.out, results: r.results };
+    },
+  },
+  {
+    name: "promote_run",
+    title: "待ちを最優先にする",
+    description: "待っている公開・TestFlight を、待ち行列の先頭にする。まだ始まっておらず main の最新より古い時は、最新に置き換えて先頭にする",
+    inputSchema: { type: "object", properties: { run_id: str("実行の ID", 36) }, required: ["run_id"] },
+    async run(ctx, a) {
+      const run = await ownedRun(ctx, a.run_id as string);
+      if (run.status === "completed") throw new OpError("already_completed", "この実行はもう終わっています");
+      const plain = await plainSend(ctx, run);
+      const top = Date.now();
+      if (plain) {
+        const r = await sendTool(ctx, plain.repo, { kind: plain.kind, files: [run.workflow_file], top });
+        return { ...r.out, results: r.results };
       }
-      if (r.status === "queued_retry") return { ok: true, repo: repo.full_name, already: false, queued: true, message: "送ります（GitHub に届かないため、少し後に始めます）" };
-      throw new OpError(r.status === "failed" ? "github_error" : "skipped", r.reason, { needsHuman: r.status === "failed" });
+      const r = await coordinatorCall<{ jobs: number }>(ctx.env, run.repo_id, "/promote", { run_id: run.id, top });
+      return { ok: true, run_id: run.id, message: r.jobs ? "先頭で始めます" : "もう最優先です" };
+    },
+  },
+  {
+    name: "retry_run",
+    title: "最優先でやり直す",
+    description: "失敗した実行をやり直す。公開・TestFlight は、古い内容で上書きしないよう main の最新で新しく送る。別の枝・タグ・入力を指定した実行と、それ以外の実行は失敗したジョブを再実行する。priority の既定は top",
+    inputSchema: { type: "object", properties: { run_id: str("実行の ID", 36), priority }, required: ["run_id"] },
+    async run(ctx, a) {
+      const run = await ownedRun(ctx, a.run_id as string);
+      if (run.status !== "completed") throw new OpError("not_completed", "この実行はまだ終わっていません");
+      const top = a.priority === "normal" ? undefined : Date.now();
+      const plain = await plainSend(ctx, run);
+      if (plain) {
+        const r = await sendTool(ctx, plain.repo, { kind: plain.kind, files: [run.workflow_file], ...(top ? { top } : {}) });
+        return { ...r.out, results: r.results };
+      }
+      const r = await coordinatorCall<{ jobs: number }>(ctx.env, run.repo_id, "/rerun", { run_id: run.id });
+      if (!r.jobs) throw new OpError("nothing_to_rerun", "やり直すジョブがありません");
+      if (top) await coordinatorCall(ctx.env, run.repo_id, "/promote", { run_id: run.id, top });
+      return { ok: true, run_id: run.id, jobs: r.jobs, message: top ? "先頭でやり直します" : "やり直します" };
+    },
+  },
+  {
+    name: "list_timeline",
+    title: "時系列",
+    description:
+      "公開・TestFlight の時系列。upcoming（これから。始まる順）・running（いま）・done（終わった事。新しい順）・stopped（最後が失敗のままの物と、いつから止まっているか）を、文まで作って返す。失敗には、何で失敗したか・影響・前との関係・次にすること・該当のログが付く。apps は、アプリごとの公開・TestFlight の定義、最後に送った時刻、まだ送っていない変更。見送り・成功した検査・定期の見回りは返さない",
+    inputSchema: {
+      type: "object",
+      properties: { repo: repoArg, before: int("続きを読む時：前の答えの next_before"), limit: int("終わった事の件数（既定 30、最大 100）", 1, 100), tz_minutes: { type: "integer", description: "文の中の時刻の時刻帯（UTC からの分。既定は日本時間の 540）", minimum: -840, maximum: 840 } },
+    },
+    annotations: { readOnlyHint: true },
+    async run(ctx, a) {
+      const repoId = a.repo ? (await ownedRepo(ctx, a.repo as string)).id : undefined;
+      return { ok: true, ...(await listTimeline(ctx.env, ctx.owner_id, { repoId, before: a.before as number | undefined, limit: a.limit as number | undefined, tz: a.tz_minutes as number | undefined })) };
     },
   },
   {

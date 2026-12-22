@@ -437,7 +437,10 @@ export function parseWorkflow(file: string, text: string): ParseResult {
   if (c.problems.length) return { ok: false, problems: c.problems };
   const root = doc.contents as Node | null;
   if (!isMap(root)) return { ok: false, problems: [{ file, line: 1, column: 1, message: "定義ファイルの最上位は「名前: 値」の並びにしてください" }] };
-  checkKeys(c, root, ["name", "on", "env", "jobs", "supersede"], "最上位");
+  checkKeys(c, root, ["name", "on", "env", "jobs", "supersede", "publish"], "最上位");
+  const publishNode = get(root, "publish");
+  const publish = isScalar(publishNode) && typeof publishNode.value === "boolean" ? publishNode.value : undefined;
+  if (publishNode !== undefined && publish === undefined) c.err(publishNode, "publish は true か false で書いてください");
   const supersedeNode = get(root, "supersede");
   let supersede: Supersede | undefined;
   if (supersedeNode !== undefined) {
@@ -464,6 +467,7 @@ export function parseWorkflow(file: string, text: string): ParseResult {
     env: strMap(c, get(root, "env"), "env"),
     jobs,
     ...(supersede ? { supersede } : {}),
+    ...(publish !== undefined ? { publish } : {}),
   };
   c.problems.sort((a, b) => a.line - b.line || a.column - b.column);
   return c.problems.length ? { ok: false, problems: c.problems } : { ok: true, workflow };
