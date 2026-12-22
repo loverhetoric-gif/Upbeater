@@ -1,5 +1,4 @@
-# Upbeater アプリ（iPhone バージョン）を署名してビルド、TestFlight へ送る。10 分ごとに送り判定を行い、まとまってから送る（手動実行は判定なしで送る）。
-# 待ち時間（静けさ・最長）は Runner の Mac の ~/.upbeater/testflight/config.json（Upbeater の設定の画面・MCP の set_testflight_settings で変える）
+# Upbeater アプリ（iPhone バージョン）を署名してビルド、TestFlight へ送る。main へのマージでアプリに関わる物が変わったら、すぐ送る（手動実行もできる）。
 # - 事前に App Store Connect でアプリ（バンドルID com.upbeater.upbeater）の枠を作っておく（API では作れない）
 # - 署名と送信には App Store Connect API のパスを使う。.p8 ファイルはこの Mac の ~/.appstoreconnect/private_keys/ にだけ置き、リポジトリには入れない
 # - バージョン番号（ビルド番号）は Upbeater の実行番号（リポジトリの中で必ず増える）。app-android.yml と同じ
@@ -8,32 +7,20 @@
 
 name: testflight
 on:
-  schedule: ["*/10 * * * *"]   # 10 分ごとに送り判定（まとまってから送る。判定は Runner の Mac の upbeater-testflight。2026-12-19 実測から）
-  manual: {}                   # 手動実行は判定なしで送る
+  push:                        # main にマージされたらすぐ送る。実行中の送信は最後まで動かし、始まっていない古い実行は新しい実行に置き換わる
+    branches: [main]
+    paths:                     # アプリの中身に関わる物だけ（文書やサーバーだけの変更では送らない）
+      - "app/**"
+      - ".upbeater/scripts/wait-testflight.py"
+      - ".upbeater/testflight.yml"
+  manual: {}                   # 手動でも送れる
 env:
   FLUTTER_VERSION: 3.47.7
   HUB: https://upbeater.loverhetoric.com
 jobs:
-  gate:
-    name: 送り判定
-    runs-on: macos
-    heavy: false
-    timeout: 50
-    concurrency:
-      group: testflight-gate
-      cancel-in-progress: false
-    secrets:
-      - GITHUB_TOKEN   # main の最新が変わった時だけ、コミットの時刻（待ちの起点）を GitHub に 1 回読む。このリポジトリだけの短期トークン
-    steps:
-      - name: 送るか決める（送らない時は終了コード 78 で見送り）
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: $HOME/.upbeater/tools/testflight/bin/upbeater-testflight decide
   iphone:
     name: ビルドして TestFlight へ送る
     runs-on: macos
-    needs: gate
-    if: needs.gate.result == 'success'
     timeout: 60
     concurrency:
       group: upbeater-app-testflight
@@ -118,5 +105,3 @@ jobs:
           export BUILD_NO="$GITHUB_RUN_NUMBER"
           echo "ビルド番号 $BUILD_NO の処理完了を待ちます（60 秒おき・最大 40 回）"
           python3 "$GITHUB_WORKSPACE/.upbeater/scripts/wait-testflight.py"
-      - name: 送れた版を記録する（次の送り判定に使う）
-        run: $HOME/.upbeater/tools/testflight/bin/upbeater-testflight mark-sent

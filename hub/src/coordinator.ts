@@ -192,6 +192,15 @@ export class RepoCoordinator extends DurableObject<Env> {
             // 先頭が本当に新しい（または枝分かれ）と確かめられた時だけ捨てる。確かめられない時は、捨てずに実行する
             const stale = newer ? (await gh.compareStatus(ref, sha, head).catch(() => "behind" as const)) : null;
             if (newer && stale !== "behind" && stale !== "identical") {
+              // 先頭がこのコミットの子孫なら、このイベントの変更は先頭に含まれる。新しい push が paths に合わず動かなかった定義を、
+              // 先頭の版で起こす（古い版は組み立てず、last_seen_sha と定義の写しも戻さない）。起こす物が無ければ今まで通り捨てる
+              if (stale === "ahead") {
+                const caughtUp = await createRuns(this.env, repo, { ...p.event, sha: head }, await gh.listWorkflowFiles(ref, head), Date.now(), { catchUpFrom: sha });
+                if (caughtUp.length > 0) {
+                  await flushChecks(this.env, { gh }).catch(() => undefined);
+                  return { status: "created", runs: caughtUp };
+                }
+              }
               await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "superseded", status: "ok", detail: { sha, head } });
               return { status: "skipped", reason: "より新しいコミットを処理済みです" };
             }
