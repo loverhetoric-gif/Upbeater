@@ -2,13 +2,13 @@
  * マージ後の Mac・iPhone の組み立てと入れ替え（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」）。
  * 2026-12-08：WORLD-rulers. の PR 211・212 で、iPhone の TestFlight は動いたが、Mac の install.yml が manual だけのため動かなかった
  */
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { planAfterMerge, isMacInstallJob } from "../src/apptargets";
+import { planAfterMerge, isLocalMacInstallJob, isMacInstallJob } from "../src/apptargets";
 import type { Env } from "../src/env";
 import { queueMissingNotice, runHubOut } from "../src/hubout";
 import { parseWorkflow, type Workflow } from "../src/workflow";
-import { claim, commit, finish, jobsOf, push, registerRepo, registerRunner, runs, webhook } from "./helpers";
+import { claim, commit, finish, jobsOf, ORIGIN, push, pushAndRun, registerRepo, registerRunner, runs, webhook } from "./helpers";
 import { connectWithRepo, mockCall, tool } from "./mcp-helpers";
 
 // 実際の定義（WORLD-rulers.・WARPHOLE・Rhetoric-Studio の install.yml、testflight.yml、check.yml）の形を短くした物
@@ -303,5 +303,53 @@ describe("やり直し（MCP after_merge）：取りこぼし・ハブの公開�
     const again = await tool(me.access, "after_merge", { repo: "acme/widget" });
     expect(again).toMatchObject({ ok: true, runs: [] });
     expect((await runs()).map((x) => x.workflow_file).sort()).toEqual([".upbeater/install.yml", ".upbeater/testflight.yml"]);
+  });
+});
+
+describe("Mac の入れ替え専用の枠（install_only の受け取り）", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return { status: r.status, body: r.status === 204 ? null : ((await r.json()) as any) };
+  };
+
+  it("Mac の入れ替えのジョブだけを渡し、ほかのジョブは古くても渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/ci.yml": "on: { push: { branches: [main] } }\njobs:\n  build:\n    runs-on: linux\n    steps: [{ run: make }]\n" });
+    expect((await claimInstall(t)).status).toBe(204);
+    await pushAndRun("b", { ".upbeater/install.yml": INSTALL });
+    const c = await claimInstall(t);
+    expect(c.status).toBe(200);
+    expect(c.body.job.job_key).toBe("mac");
+    expect((await claimInstall(t)).status).toBe(204);
+  });
+
+  it("Xcode を指すだけの組み立てや iPhone に入れるジョブは、専用の枠に渡さない", () => {
+    const job = (run: string) => ({ steps: [{ kind: "run" as const, run }] });
+    const w = { file: ".upbeater/ci.yml", name: "ci" };
+    const xcode = job("DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer\ncp a.plist b.plist\nxcodebuild test") as any;
+    expect(isLocalMacInstallJob(w, xcode)).toBe(false);
+    const ok = job("flutter build macos\nditto build/App.app /Applications/App.app") as any;
+    expect(isLocalMacInstallJob(w, ok)).toBe(true);
+    expect(isLocalMacInstallJob({ file: ".upbeater/testflight.yml", name: "testflight" }, ok)).toBe(false);
+  });
+});
+
+describe("専用の枠と最優先の送信", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return (await r.json()) as any;
+  };
+
+  it("最優先の入れ替えを先に渡し、専用の枠で受け取った印を残す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/install.yml": INSTALL });
+    await pushAndRun("b", { ".upbeater/install-2.yml": INSTALL.replace("name: install", "name: install-2").replaceAll("install-mac", "install-mac-2") });
+    const newest = (await env.DB.prepare("SELECT id FROM jobs WHERE job_key = 'mac' AND status = 'queued' ORDER BY created_at DESC, id DESC LIMIT 1").first<{ id: string }>())!.id;
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.top', 1) WHERE id = ?").bind(newest).run();
+    expect((await claimInstall(t)).job.id).toBe(newest);
+    const row = (await env.DB.prepare("SELECT claimed_at, json_extract(spec, '$.install_slot') AS slot FROM jobs WHERE id = ?").bind(newest).first<{ claimed_at: number; slot: number }>())!;
+    expect(row.slot).toBe(row.claimed_at);
   });
 });
