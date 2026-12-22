@@ -6,6 +6,7 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import 'core/app_icon_store.dart';
 import 'core/console_models.dart';
 import 'core/mcp_client.dart';
 import 'core/state.dart';
@@ -15,7 +16,11 @@ const _hubUrlKey = 'upbeater.console_hub_url';
 const _tokenKey = 'upbeater.console_mcp_token';
 
 class ConsoleService extends ChangeNotifier {
-  ConsoleService({required this.secrets, this.defaultHubUrl = defaultConsoleHubUrl, this.clientFactory, this.redeemFn});
+  ConsoleService({required this.secrets, this.defaultHubUrl = defaultConsoleHubUrl, this.clientFactory, this.redeemFn, AppIconStore? iconStore})
+      : iconStore = iconStore ?? AppIconStore.instance;
+
+  /// 各アプリのアイコンの取り寄せ役（接続の設定をここから渡す）
+  final AppIconStore iconStore;
 
   final McpClient Function(String hubUrl, String token)? clientFactory;
 
@@ -38,6 +43,7 @@ class ConsoleService extends ChangeNotifier {
   Future<void> init() async {
     hubUrl = (await secrets.read(_hubUrlKey)) ?? defaultHubUrl;
     token = (await secrets.read(_tokenKey)) ?? '';
+    iconStore.configure(hubUrl: hubUrl, token: token);
     notifyListeners();
   }
 
@@ -62,6 +68,7 @@ class ConsoleService extends ChangeNotifier {
     await secrets.write(_tokenKey, this.token);
     _client?.close();
     _client = null;
+    iconStore.configure(hubUrl: this.hubUrl, token: this.token);
     notifyListeners();
   }
 
@@ -70,6 +77,7 @@ class ConsoleService extends ChangeNotifier {
     await secrets.delete(_tokenKey);
     _client?.close();
     _client = null;
+    iconStore.configure(hubUrl: hubUrl, token: '');
     notifyListeners();
   }
 
@@ -96,9 +104,21 @@ class ConsoleService extends ChangeNotifier {
 
   static int get _tz => DateTime.now().timeZoneOffset.inMinutes;
 
-  /// 公開・TestFlight の時系列。before を渡すと、それより前の続き
-  Future<Timeline> fetchTimeline({String? repo, int? before, int limit = 30}) async =>
-      Timeline.fromJson(await client.callTool('list_timeline', {'limit': limit, 'tz_minutes': _tz, 'repo': ?repo, 'before': ?before}));
+  /// 案件（最初の画面のカード）。includeArchived で、終わって 1 日たった物（履歴）も返す
+  Future<CasesResult> fetchCases({String? repo, bool includeArchived = false, int limit = 60}) async {
+    final args = {'limit': limit, 'repo': ?repo, if (includeArchived) 'include_archived': true};
+    try {
+      return CasesResult.fromJson(await client.callTool('list_cases', {...args, 'tz_minutes': _tz}));
+    } on McpException catch (e) {
+      // 更新前の Hub は tz_minutes を知らず、断る。アプリが先に更新されてもカードを出す
+      if (!e.message.contains('tz_minutes')) rethrow;
+      return CasesResult.fromJson(await client.callTool('list_cases', args));
+    }
+  }
+
+  /// 送るアプリの一覧と、公開・TestFlight の待ち・実行中・終わった物
+  Future<Timeline> fetchTimeline({String? repo, int limit = 30}) async =>
+      Timeline.fromJson(await client.callTool('list_timeline', {'limit': limit, 'tz_minutes': _tz, 'repo': ?repo}));
 
   /// 公開・TestFlight を main の最新で送る。答えは画面に出す文
   Future<String> send(SendKind kind, String repo, {bool top = false, List<String>? files}) async => _message(await client.callTool(
@@ -109,8 +129,8 @@ class ConsoleService extends ChangeNotifier {
   /// 待っている送信を先頭にする
   Future<String> promote(String runId) async => _message(await client.callTool('promote_run', {'run_id': runId}));
 
-  /// 失敗した物を最優先でやり直す（公開・TestFlight は main の最新で新しく送る）
-  Future<String> retry(String runId) async => _message(await client.callTool('retry_run', {'run_id': runId}));
+  /// 失敗した物をやり直す（公開・TestFlight は main の最新で新しく送る）
+  Future<String> retry(String runId, {required bool top}) async => _message(await client.callTool('retry_run', {'run_id': runId, 'priority': top ? 'top' : 'normal'}));
 
   static String _message(Map<String, dynamic> r) => r['message'] as String? ?? '受け付けました';
 

@@ -7,10 +7,10 @@ import 'natural_tune_service.dart';
 import 'console_service.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
+import 'ui/case_home.dart';
 import 'ui/console_home.dart';
 import 'ui/launch_shell.dart';
 import 'ui/theme.dart';
-import 'ui/timeline_screen.dart';
 
 /// 管理画面の完了通知の確認役をビルドする
 ConsoleNotifier buildConsoleNotifier(ConsoleService console) {
@@ -58,7 +58,7 @@ Future<void> main() async {
   ));
 }
 
-/// アプリ全体。最初の画面は時系列。[service] はこの端末への配布で、iOS には無い
+/// アプリ全体。最初の画面は案件カード。[service] はこの端末への配布で、iOS には無い
 class UpbeaterApp extends StatefulWidget {
   const UpbeaterApp({super.key, this.service, required this.consoleService, this.consoleNotifier, this.opened});
   final AppService? service;
@@ -94,8 +94,7 @@ class _UpbeaterAppState extends State<UpbeaterApp> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'Upbeater',
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildConsoleTheme(),
       builder: (context, child) => RhetoricShell(child: child!),
       home: ConsoleLockGate(service: widget.consoleService, notifier: widget.consoleNotifier, receiver: widget.service, opened: widget.opened),
     );

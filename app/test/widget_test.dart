@@ -54,8 +54,8 @@ void main() {
         s.lastError = 'Hub に接続できません。現在のバージョンのまま動作を続けます';
         await pump(t, HomeScreen(service: s), e.value, b);
         expect(find.text('Widget'), findsOneWidget);
-        expect(find.text('入れるのを見合わせています'), findsOneWidget);
-        expect(find.textContaining('戻せる通番 12・11'), findsOneWidget);
+        expect(find.text('保留'), findsOneWidget);
+        expect(find.text('12・11'), findsOneWidget);
         expect(t.takeException(), isNull);
       });
     }

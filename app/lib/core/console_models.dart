@@ -260,3 +260,87 @@ class RepoNotify {
   RepoNotify copyWith({bool? merge, bool? deploy, bool? testflight}) =>
       RepoNotify(merge: merge ?? this.merge, deploy: deploy ?? this.deploy, testflight: testflight ?? this.testflight);
 }
+
+/// list_cases の 1 段（push・pr・merge・deploy・testflight）
+class CaseStage {
+  CaseStage.fromJson(Map<String, dynamic> j)
+      : key = _s(j['key']),
+        state = _s(j['state']),
+        startedAt = timeOf(j['started_at']),
+        at = timeOf(j['at']),
+        reason = j['reason'] as String?,
+        runId = j['run_id'] as String?,
+        queued = j['queued'] == true,
+        top = j['top'] == true,
+        relatedRunIds = ((j['related_run_ids'] as List?) ?? const []).whereType<String>().toList();
+  const CaseStage({required this.key, required this.state, this.startedAt, this.at, this.reason, this.runId, this.queued = false, this.top = false, this.relatedRunIds = const []});
+
+  /// push・pr・merge・deploy・testflight
+  final String key;
+
+  /// done（済）・running（実行中）・failed（失敗）・waiting（待ち）・na（対象外）
+  final String state;
+  final DateTime? startedAt;
+  final DateTime? at;
+  final String? reason;
+  final String? runId;
+
+  /// state は running だが、まだ始まっていない（順番待ち）
+  final bool queued;
+
+  /// 最優先
+  final bool top;
+
+  /// この段に当たる、ほかの実行
+  final List<String> relatedRunIds;
+
+  /// 画面に出す状態（順番待ちは「待ち」）
+  String get shown => queued ? 'waiting' : state;
+}
+
+/// list_cases の 1 件（1 本の枝・1 件の PR）
+class CaseItem {
+  CaseItem.fromJson(Map<String, dynamic> j)
+      : id = _n(j['id']),
+        repo = _s(j['repo']),
+        app = j['app'] as String?,
+        branch = j['branch'] as String?,
+        prNumber = j['pr_number'] is num ? (j['pr_number'] as num).toInt() : null,
+        title = j['title'] as String?,
+        state = _s(j['state']),
+        draft = j['draft'] == true,
+        stages = _list(j['stages'], CaseStage.fromJson),
+        createdAt = timeOf(j['created_at']),
+        updatedAt = timeOf(j['updated_at']),
+        finished = j['finished'] == true,
+        archived = j['archived'] == true;
+  final int id;
+  final String repo;
+
+  /// アプリの名前（更新前の Hub は返さない）
+  final String? app;
+  final String? branch;
+  final int? prNumber;
+  final String? title;
+
+  /// open・merged・closed
+  final String state;
+  final bool draft;
+  final List<CaseStage> stages;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+  final bool finished;
+  final bool archived;
+
+  bool get hasFailure => stages.any((s) => s.state == 'failed');
+  bool get isRunning => stages.any((s) => s.shown == 'running');
+}
+
+/// list_cases の答え（案件と、要対応の未解決の総数）
+class CasesResult {
+  CasesResult.fromJson(Map<String, dynamic> j)
+      : cases = _list(j['cases'], CaseItem.fromJson),
+        openAttention = _n(j['open_attention']);
+  final List<CaseItem> cases;
+  final int openAttention;
+}

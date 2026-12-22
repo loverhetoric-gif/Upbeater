@@ -79,18 +79,6 @@ class TimelineItem {
   final String? resolved;
 }
 
-class StoppedItem {
-  StoppedItem.fromJson(Map<String, dynamic> j)
-      : runId = _s(j['run_id']),
-        repo = _s(j['repo']),
-        text = _s(j['text']),
-        sub = _s(j['sub']);
-  final String runId;
-  final String repo;
-  final String text;
-  final String sub;
-}
-
 class SendFile {
   SendFile.fromJson(Map<String, dynamic> j)
       : file = _s(j['file']),
@@ -146,20 +134,16 @@ class Timeline {
   Timeline.fromJson(Map<String, dynamic> j)
       : online = j['online'] != false,
         apps = _list(j['apps'], TimelineApp.fromJson),
-        stopped = _list(j['stopped'], StoppedItem.fromJson),
         upcoming = _list(j['upcoming'], TimelineItem.fromJson),
         running = _list(j['running'], TimelineItem.fromJson),
-        done = _list(j['done'], TimelineItem.fromJson),
-        nextBefore = j['next_before'] is num ? (j['next_before'] as num).toInt() : null;
+        done = _list(j['done'], TimelineItem.fromJson);
 
   /// Mac（Runner）がつながっているか
   final bool online;
   final List<TimelineApp> apps;
-  final List<StoppedItem> stopped;
   final List<TimelineItem> upcoming;
   final List<TimelineItem> running;
   final List<TimelineItem> done;
-  final int? nextBefore;
 }
 
 class ProgressEvent {
@@ -187,6 +171,7 @@ class RunProgress {
         skipped = _os((j['progress'] as Map?)?['skipped']),
         failure = j['failure'] is Map<String, dynamic> ? FailureInfo.fromJson(j['failure'] as Map<String, dynamic>) : null,
         completed = (j['run'] as Map?)?['status'] == 'completed',
+        run = RunItem.fromJson((j['run'] as Map?)?.cast<String, dynamic>() ?? const {}),
         item = j['item'] is Map<String, dynamic> ? TimelineItem.fromJson(j['item'] as Map<String, dynamic>) : null,
         jobs = _list(j['jobs'], JobRef.fromJson);
   final List<ProgressEvent> events;
@@ -194,7 +179,10 @@ class RunProgress {
   final FailureInfo? failure;
   final bool completed;
 
-  /// 時系列と同じ行の、今の状態
+  /// 実行そのもの（アプリ・ワークフロー・きっかけ・枝・時刻）
+  final RunItem run;
+
+  /// 題名と、今の状態。見送りと成功した検査には無い
   final TimelineItem? item;
   final List<JobRef> jobs;
 }
@@ -204,22 +192,9 @@ String two(int n) => n.toString().padLeft(2, '0');
 /// 時刻（端末の時刻帯）
 String clockOf(DateTime t) => '${t.hour}:${two(t.minute)}';
 
-/// 日付の区切り（例「今日　12月22日」）
-String dayLabel(DateTime t, DateTime now) {
-  final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inHours / 24;
-  final date = t.year == now.year ? '${t.month}月${t.day}日' : '${t.year}年${t.month}月${t.day}日';
-  return switch (days.round()) { 0 => '今日　$date', 1 => '昨日　$date', _ => date };
-}
-
-/// 時刻。今日でなければ日付も付ける
-String whenLabel(DateTime t, DateTime now) {
-  final today = t.year == now.year && t.month == now.month && t.day == now.day;
-  return today ? clockOf(t) : '${t.year == now.year ? '' : '${t.year}年'}${t.month}月${t.day}日 ${clockOf(t)}';
-}
-
-String elapsedLabel(Duration d) {
-  final s = d.isNegative ? 0 : d.inSeconds;
-  if (s < 60) return '$s 秒経過';
-  if (s < 3600) return '${s ~/ 60} 分 ${two(s % 60)} 秒経過';
-  return '${s ~/ 3600} 時間 ${s % 3600 ~/ 60} 分経過';
+/// 時刻「20:18」。今日でなければ「12/21 20:18」
+String whenLabel(DateTime? t, DateTime now) {
+  if (t == null) return '—';
+  if (t.year == now.year && t.month == now.month && t.day == now.day) return clockOf(t);
+  return '${t.year == now.year ? '' : '${t.year}/'}${t.month}/${t.day} ${clockOf(t)}';
 }
