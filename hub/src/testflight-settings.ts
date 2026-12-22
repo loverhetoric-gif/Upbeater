@@ -7,6 +7,7 @@
  * - 範囲の検査は runner/scripts/upbeater-testflight.mjs の validateWait と同じ（両方で確かめる。Mac の側でも範囲外は書かない）
  * - 特定のアプリに依存しない：アプリは登録名（リポジトリの名前）で持ち、大文字小文字の違いは同じアプリ
  */
+import { deliveredSql } from "./outcome";
 import type { Env } from "./env";
 
 export const WAIT_LIMITS = { quiet_min: 0, quiet_max: 240, max_min: 10, max_max: 1440 } as const;
@@ -112,21 +113,12 @@ export async function saveWaitSettings(env: Env, owner: string, s: WaitSettings)
   await env.BLOBS.put(key(owner), JSON.stringify(s), { httpMetadata: { contentType: "application/json" } });
 }
 
-/** 同じアプリの TestFlight の実行（手動）が待ち・実行中か（2 本目を起こさない）。10 分ごとの定期の判定だけの実行は送る実行ではないので数えない */
-export async function activeTestflightRun(env: Env, repoId: string): Promise<{ number: number; status: string } | null> {
-  return (
-    (await env.DB.prepare("SELECT number, status FROM runs WHERE repo_id = ? AND workflow_file = ? AND status != 'completed' AND event != 'schedule' ORDER BY number DESC LIMIT 1")
-      .bind(repoId, TESTFLIGHT_WORKFLOW)
-      .first<{ number: number; status: string }>()) ?? null
-  );
-}
-
 /**
  * 前回 TestFlight へ送れた版（送るジョブが成功した最後の実行の版）。見送りだけの実行は数えない。無ければ null
  */
 export async function lastSentSha(env: Env, repoId: string): Promise<string | null> {
   const r = await env.DB.prepare(
-    "SELECT r.sha FROM runs r WHERE r.repo_id = ? AND r.workflow_file = ? AND r.status = 'completed' AND r.conclusion = 'success' AND EXISTS (SELECT 1 FROM jobs j WHERE j.run_id = r.id AND j.status = 'succeeded') ORDER BY r.number DESC LIMIT 1",
+    `SELECT r.sha FROM runs r WHERE r.repo_id = ? AND r.workflow_file = ? AND r.status = 'completed' AND r.conclusion = 'success' AND ${deliveredSql("r")} ORDER BY r.number DESC LIMIT 1`,
   )
     .bind(repoId, TESTFLIGHT_WORKFLOW)
     .first<{ sha: string }>();

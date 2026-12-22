@@ -1,0 +1,40 @@
+Upbeater Runner dev ／ ジョブ「リレーを公開」／ 実行 #2・試行 1
+リポジトリ acme/widget ／ 0000000
+作業場所：専用の一時ディレクトリ
+
+▶ 手順 3：試験
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.5 [39m[90m/Users/runner/work/relay[39m
+
+   [32m✓[39m 一覧：空の時は案内を出す [2m(6)[22m
+     [33m[2m✓[22m[39m 失敗しました という文を画面に出す[33m 354[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m test/queue.test.ts[2m > [22m送出の列[2m > [22m1 件が終わらなくても、後の記録が流れる
+[31m[1mAssertionError[22m: expected [] to deeply equal [ 'second' ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [[39m
+[32m-   "second",[39m
+[32m- ][39m
+[31m+ [][39m
+
+[36m [2m❯[22m test/queue.test.ts:[2m41:39[22m[39m
+    [90m 40|[39m     await settle();
+    [90m 41|[39m     expect(rows[0]).toMatchObject(want);
+    [90m   |[39m                     [31m^[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m282 passed[39m[22m[90m (283)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m3956 passed[39m[22m[2m | [22m[90m2 todo[39m[90m (3959)[39m
+[2m   Start at [22m 18:24:45
+[2m   Duration [22m 71.31s
+
+✖ 失敗（終了コード 1）
+
+■ 結果：失敗（手順 3「試験」が失敗しました（終了コード 1））

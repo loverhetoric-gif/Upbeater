@@ -78,6 +78,8 @@ export interface Workflow {
   on: Triggers;
   /** 省くと定義の種類で決める（公開・TestFlight は in-progress、それ以外は queued） */
   supersede?: Supersede;
+  /** 手動の「公開」に含めるか。省くと名前で見分ける（true：含める／false：含めない。例：戻す時だけ使う定義） */
+  publish?: boolean;
   env: Record<string, string>;
   jobs: Job[];
 }

@@ -15,6 +15,7 @@ import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "../env";
 import { createGitHubTokenProvider, GitHubError, parseRepo } from "../github";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { operationStatement } from "../operations";
+import { PREEMPT_REASON, preemptOnHeartbeat, requeuePreempted } from "../preempt";
 import { Masker, resolveSecrets } from "../secrets";
 
 export const RUNNER_TOKEN_PREFIX = "upb_r_";
@@ -95,17 +96,18 @@ export async function handleRegisterRunner(req: Request, env: Env): Promise<Resp
 
 // 判定は読み取りだけで行う（D1 の書き込みは増やさない）。受け取り済みの行は jobs_claimed の部分索引だけで読み、終わったジョブの履歴は読まない
 /** 受け取りの SQL の候補の選び方 */
-const pick = (extra: string) => `SELECT j.id FROM jobs j WHERE j.owner_id = ?1 AND j.status = 'queued' AND (?2 IS NULL OR j.id = ?2)
+const pick = (extra: string, order = "j.created_at, j.id") => `SELECT j.id FROM jobs j WHERE j.owner_id = ?1 AND j.status = 'queued' AND (?2 IS NULL OR j.id = ?2)
          AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?3)))
          AND (?4 = 1 OR json_extract(j.spec, '$.heavy') IS NOT 1)
          AND (json_extract(j.spec, '$.lane') IS NULL OR NOT EXISTS (
            SELECT 1 FROM busy b WHERE b.repo_id = j.repo_id AND b.run_id != j.run_id AND b.lane = json_extract(j.spec, '$.lane')))
          ${extra}
-       ORDER BY j.created_at, j.id LIMIT 1`;
+       ORDER BY ${order} LIMIT 1`;
 export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, job_token_hash = ?6, attempt = attempt + 1, claimed_at = ?7, heartbeat_at = ?7, cancel_requested = 0, steps_json = NULL, updated_at = ?7
      WHERE id = (
        WITH busy AS (SELECT c.repo_id, c.run_id, json_extract(c.spec, '$.lane') AS lane FROM jobs c WHERE c.status = 'claimed')
        SELECT COALESCE(
+         (${pick("AND json_extract(j.spec, '$.top') IS NOT NULL", "json_extract(j.spec, '$.top'), j.created_at, j.id")}),
          (${pick("AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.repo_id = j.repo_id)")}),
          (${pick("")})))
        AND status = 'queued'
@@ -123,6 +125,7 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   // runs-on のラベルがすべてこの Runner にあるジョブを 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）。
   // ・重い枠が埋まっていれば重いジョブを渡さない
   // ・プロジェクトごとの列：同じリポジトリで同じ列（公開・TestFlight の定義）の別の実行のジョブが受け取り済みなら渡さない（同じ実行の中は並べて動かす）
+  // ・最優先のジョブを、押した順に先頭で渡す（ほかの条件は同じ）
   // ・受け取り済みのジョブが無いリポジトリのジョブを先に（1 つのプロジェクトが枠を占めない）。どちらも古い順で、見つかった所で読むのをやめる
   const job = await env.DB.prepare(CLAIM_SQL)
     .bind(runner.owner_id, runner.job_id, JSON.stringify(labels), heavyOk, runner.id, await sha256Hex(token), now)
@@ -208,6 +211,8 @@ export async function handleHeartbeat(req: Request, env: Env, id: string): Promi
     writes.unshift(env.DB.prepare(HEARTBEAT_SQL).bind(now, now, steps, id));
   }
   await env.DB.batch(writes);
+  // 枠が埋まっていて最優先のジョブが待っている：中断してよいジョブなら止めて枠を空ける
+  if (await preemptOnHeartbeat(env, runner, job, now)) return json({ continue: false, cancel: true, reason: PREEMPT_REASON });
   return json({ continue: job.cancel_requested === 0, cancel: job.cancel_requested === 1 });
 }
 
@@ -367,6 +372,12 @@ export async function handleComplete(req: Request, env: Env, id: string): Promis
   const conclusion = str(b.conclusion, "conclusion", { pattern: /^(success|failure|cancelled|skipped)$/ });
   const reason = typeof b.reason === "string" ? (await maskerFor(env, job)).mask(b.reason).slice(0, 1000) : null;
   const lastSeq = typeof b.last_seq === "number" ? b.last_seq : 0;
+  // 最優先のための中断：失敗にせず待ち行列へ戻す（中断が届く前に終わった成功・失敗は、その結果のまま）
+  if (job.status === "claimed" && conclusion === "cancelled" && (await requeuePreempted(env, id, Date.now()))) {
+    await operationStatement(env, { owner_id: job.owner_id, repo_id: job.repo_id, run_id: job.run_id, job_id: id, kind: "job", stage: "preempted", status: "ok", reason: PREEMPT_REASON }).run();
+    await coordinatorCall(env, job.repo_id, "/advance", { job_id: id });
+    return json({ ok: true, status: "requeued", missing: [] });
+  }
   if (job.status === "claimed") {
     const now = Date.now();
     const status = conclusion === "success" ? "succeeded" : conclusion === "cancelled" ? "cancelled" : conclusion === "skipped" ? "skipped" : "failed";
