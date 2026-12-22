@@ -1,19 +1,28 @@
 import 'package:flutter/material.dart';
 
+import '../app_service.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/notification_logic.dart';
+import '../core/operation_labels.dart';
 import '../natural_tune_service.dart';
 import '../notification_service.dart';
 import '../push_service.dart';
-import 'testflight_section.dart';
+import 'console_attention_screen.dart';
+import 'console_common.dart';
+import 'console_distribution_screen.dart';
+import 'home_screen.dart';
+import 'theme.dart';
 
 /// 管理の設定：Hub の URL と接続コード（一回限り・15 分）。
 /// コードは Claude（MCP のツール create_console_code）か管理 API で発行する。
 /// 引き換えで得た接続トークンは端末の安全な保管場所に保存され、画面には出ない。
 /// 通知の設定（分類ごとのオン／オフ、テスト通知）もここに置く
 class ConsoleSettingsScreen extends StatefulWidget {
-  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink, this.push});
+  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink, this.push, this.receiver});
+
+  /// この端末への配布（iOS には無い）
+  final AppService? receiver;
 
   /// プッシュ通知（APNs）の登録役（テスト用に差し替えられる）
   final PushRegistrar? push;
@@ -166,192 +175,111 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
     }
   }
 
+  void _go(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+
+  Widget _switch(String title, String? sub, bool value, ValueChanged<bool> onChanged) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(title),
+        subtitle: sub == null ? null : Text(sub, style: Theme.of(context).textTheme.bodySmall!.copyWith(color: Theme.of(context).muted)),
+        value: value,
+        onChanged: onChanged,
+      );
+
+  Widget _category(String title, String sub, NotifyCategory c) => _switch(title, sub, _notifications.isEnabled(c), (v) async {
+        await _notifications.setCategory(c, v);
+        if (v) await _sink.requestPermission();
+        if (mounted) setState(() {});
+      });
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final sub = t.textTheme.bodySmall!.copyWith(color: t.muted);
     final configured = widget.service.configured;
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      Text('Hub への接続', style: t.textTheme.titleMedium),
-      const SizedBox(height: 12),
-      if (configured) ...[
-        Row(children: [
-          const Icon(Icons.check_circle, color: Color(0xFF1E8E5A), size: 20),
-          const SizedBox(width: 8),
-          Expanded(child: Text('接続済み（${widget.service.hubUrl}）')),
-        ]),
-        const SizedBox(height: 16),
-      ],
-      Text(
-        'Claude で発行した接続コードを入力してください。コードは一回限りで、15 分で失効します。',
-        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        controller: _url,
-        keyboardType: TextInputType.url,
-        autocorrect: false,
-        decoration: const InputDecoration(labelText: 'Hub の URL', hintText: 'https://upbeater.loverhetoric.com'),
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        controller: _code,
-        textCapitalization: TextCapitalization.characters,
-        autocorrect: false,
-        decoration: const InputDecoration(labelText: '接続コード', hintText: 'XXXXX-XXXXX'),
-      ),
-      const SizedBox(height: 16),
-      FilledButton.icon(
-        onPressed: _busy ? null : _connect,
-        icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2)) : const Icon(Icons.link),
-        label: const Text('接続する'),
-      ),
-      if (_message != null) ...[
-        const SizedBox(height: 12),
-        Text(_message!, style: TextStyle(color: _messageIsError ? t.colorScheme.error : const Color(0xFF1E8E5A))),
-      ],
-      if (configured) ...[
-        const SizedBox(height: 24),
-        OutlinedButton.icon(
-          onPressed: _busy
-              ? null
-              : () async {
-                  await widget.service.clearToken();
-                  if (mounted) {
-                    setState(() {
-                      _message = '接続を解除しました';
-                      _messageIsError = false;
-                    });
-                  }
-                },
-          icon: const Icon(Icons.link_off),
-          label: const Text('接続を解除'),
-        ),
-      ],
-      const SizedBox(height: 32),
-      Text('通知', style: t.textTheme.titleMedium),
-      const SizedBox(height: 8),
-      Text(
-        '実行や配布の完了、要対応の発生を知らせます。確認はアプリを開いている間の定期確認と、'
-        'iOS のバックグラウンド更新で行います。バックグラウンド更新の間隔は OS が決めるため、'
-        '完了してから通知まで時間が空くことがあります。',
-        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-      ),
-      const SizedBox(height: 8),
-      SwitchListTile(
-        title: const Text('実行の完了'),
-        subtitle: const Text('成功・失敗のどちらも知らせます'),
-        value: _notifications.runCompleted,
-        onChanged: (v) async {
-          await _notifications.setCategory(NotifyCategory.runCompleted, v);
-          if (v) await _sink.requestPermission();
-          if (mounted) setState(() {});
-        },
-      ),
-      SwitchListTile(
-        title: const Text('配布の完了'),
-        subtitle: const Text('新しいバージョンの用意・端末への導入・TestFlight 送信'),
-        value: _notifications.distribution,
-        onChanged: (v) async {
-          await _notifications.setCategory(NotifyCategory.distribution, v);
-          if (v) await _sink.requestPermission();
-          if (mounted) setState(() {});
-        },
-      ),
-      SwitchListTile(
-        title: const Text('要対応の発生'),
-        subtitle: const Text('人の判断が要る失敗が出たとき'),
-        value: _notifications.attention,
-        onChanged: (v) async {
-          await _notifications.setCategory(NotifyCategory.attention, v);
-          if (v) await _sink.requestPermission();
-          if (mounted) setState(() {});
-        },
-      ),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(
-        onPressed: _sendTestNotification,
-        icon: const Icon(Icons.notifications_active_outlined),
-        label: const Text('テスト通知を送る'),
-      ),
-      if (configured) ...[
-        const SizedBox(height: 32),
-        Text('完了通知（リポジトリごと）', style: t.textTheme.titleMedium),
-        const SizedBox(height: 8),
-        Text(
-          'マージ・公開・TestFlight への提出が終わると、Hub から iPhone と Mac の両方へ知らせます。設定の無いリポジトリは、すべてオンです。',
-          style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 8),
-        Row(children: [
-          Icon(_pushRegistered == true ? Icons.check_circle : Icons.notifications_off_outlined, size: 20, color: _pushRegistered == true ? const Color(0xFF1E8E5A) : t.colorScheme.onSurfaceVariant),
-          const SizedBox(width: 8),
-          Expanded(child: Text(_pushRegistered == true ? 'この端末は、アプリを閉じていても通知を受け取れます' : 'この端末は、まだ通知の受け取り先に登録されていません')),
-        ]),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _busy ? null : _registerPush,
-          icon: const Icon(Icons.phonelink_ring_outlined),
-          label: Text(_pushRegistered == true ? '登録をやり直す' : 'この端末を登録する'),
-        ),
-        if (_server != null && !_server!.deliveryConfigured) ...[
-          const SizedBox(height: 8),
-          Text('Hub の通知の送り先が未設定のため、いまはアプリ自身の確認だけで知らせます。', style: TextStyle(color: t.colorScheme.error)),
+    final receiver = widget.receiver;
+    return Scaffold(
+      appBar: AppBar(title: const Text('設定')),
+      body: ReadingColumn(children: [
+        if (configured) ...[
+          LinkLine(title: '要対応', sub: '人の判断が要る失敗の残り', onTap: () => _go(ConsoleAttentionScreen(service: widget.service))),
+          LinkLine(title: '配布', sub: 'アプリごとの最新のバージョンと、端末に入っているバージョン', onTap: () => _go(ConsoleDistributionScreen(service: widget.service))),
         ],
-        const SizedBox(height: 8),
-        if (_serverError != null)
-          Text('設定を読み込めませんでした：$_serverError', style: TextStyle(color: t.colorScheme.error))
-        else if (_server == null)
-          const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)))
-        else
-          LayoutBuilder(builder: (context, c) {
-            // 広い画面（タブレット・PC）では 2 列にして、縦に長くなりすぎないようにする
-            final cols = c.maxWidth >= 720 ? 2 : 1;
-            final w = (c.maxWidth - (cols - 1) * 12) / cols;
-            return Wrap(spacing: 12, runSpacing: 12, children: [
-              for (final r in _repos) SizedBox(width: w, child: _repoNotifyCard(context, r.fullName)),
-            ]);
-          }),
-      ],
-      if (configured && _repos.isNotEmpty) ...[
-        const SizedBox(height: 32),
-        TestflightSection(service: widget.service, repos: [for (final r in _repos) r.fullName]),
-      ],
-      const SizedBox(height: 32),
-      Text('動作の最適化（NATURAL TUNE.）', style: t.textTheme.titleMedium),
-      const SizedBox(height: 8),
-      Text(
-        'いまは「${NaturalTuneScope.levelOf(context).label}」です。端末のメモリ・CPU・発熱・節電の状態から自動で決めます。'
-        '「省」と、端末の「視差効果を減らす」「アニメーションを削除」が有効な時は、起動の演出と画面の切り替えの動きを止めます。端末の情報は外に送りません。',
-        style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
-      ),
-    ]);
+        if (receiver != null) LinkLine(title: 'この端末への配布', sub: 'この端末に入れるアプリの更新', onTap: () => _go(ReceiverScreen(service: receiver))),
+        const SectionLine('Hub への接続'),
+        if (configured) Text('接続済みです（${widget.service.hubUrl}）', style: t.textTheme.bodyMedium),
+        Text('Claude で発行した接続コードを入力してください。コードは一回限りで、15 分で失効します。', style: sub),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _url,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: 'Hub の URL', hintText: 'https://upbeater.loverhetoric.com'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _code,
+          textCapitalization: TextCapitalization.characters,
+          autocorrect: false,
+          decoration: const InputDecoration(labelText: '接続コード', hintText: 'XXXXX-XXXXX'),
+        ),
+        const SizedBox(height: Space.s),
+        Wrap(spacing: Space.m, children: [
+          LineButton(label: '接続する', onPressed: _busy ? null : _connect),
+          if (configured)
+            LineButton(
+              label: '接続を解除',
+              onPressed: _busy
+                  ? null
+                  : () async {
+                      await widget.service.clearToken();
+                      if (mounted) {
+                        setState(() {
+                          _message = '接続を解除しました';
+                          _messageIsError = false;
+                        });
+                      }
+                    },
+            ),
+        ]),
+        if (_message != null) TimeLine(lead: '', mark: _messageIsError ? t.alertMark : null, child: Text(_message!, style: t.textTheme.bodyMedium)),
+        const SectionLine('通知'),
+        Text('アプリを開いている間の確認と、iOS のバックグラウンド更新で知らせます。バックグラウンド更新の間隔は OS が決めるため、終わってから通知まで時間が空くことがあります。', style: sub),
+        _category('実行の完了', '成功・失敗のどちらも知らせます', NotifyCategory.runCompleted),
+        _category('配布の完了', '新しいバージョンの用意・端末への導入・TestFlight への送信', NotifyCategory.distribution),
+        _category('要対応の発生', '人の判断が要る失敗が出た時', NotifyCategory.attention),
+        LineButton(label: 'テスト通知を送る', onPressed: _sendTestNotification),
+        if (configured) ...[
+          const SectionLine('Hub からの通知'),
+          Text('マージ・公開・TestFlight への提出が終わると、Hub から iPhone と Mac の両方へ知らせます。設定の無いリポジトリは、すべてオンです。', style: sub),
+          const SizedBox(height: Space.s),
+          Text(_pushRegistered == true ? 'この端末は、アプリを閉じていても通知を受け取れます' : 'この端末は、まだ通知の受け取り先に登録されていません', style: t.textTheme.bodyMedium),
+          LineButton(label: _pushRegistered == true ? '登録をやり直す' : 'この端末を登録する', onPressed: _busy ? null : _registerPush),
+          if (_server != null && !_server!.deliveryConfigured) Text('Hub の通知の送り先が未設定のため、いまはアプリ自身の確認だけで知らせます。', style: t.textTheme.bodyMedium),
+          if (_serverError != null)
+            Text('設定を読み込めませんでした：$_serverError', style: t.textTheme.bodyMedium)
+          else if (_server == null)
+            Text('読み込んでいます', style: sub)
+          else
+            for (final r in _repos) ..._repoNotify(t, r.fullName),
+        ],
+        const SectionLine('動作の最適化（NATURAL TUNE.）'),
+        Text(
+          'いまは「${NaturalTuneScope.levelOf(context).label}」です。端末のメモリ・CPU・発熱・節電の状態から自動で決めます。'
+          '「省」と、端末の「視差効果を減らす」「アニメーションを削除」が有効な時は、起動の演出と画面の切り替えの動きを止めます。端末の情報は外に送りません。',
+          style: sub,
+        ),
+      ]),
+    );
   }
 
-  Widget _repoNotifyCard(BuildContext context, String repo) {
-    final t = Theme.of(context);
+  List<Widget> _repoNotify(ThemeData t, String repo) {
     final n = _server!.of(repo);
-    Widget row(String label, String kind, bool value) => SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: Text(label),
-          value: value,
-          onChanged: (v) => _toggleServer(repo, kind, v),
-        );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: t.colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: t.colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(repo, style: t.textTheme.titleSmall, overflow: TextOverflow.ellipsis),
-          row('マージ', 'merge', n.merge),
-          row('公開', 'deploy', n.deploy),
-          row('TestFlight', 'testflight', n.testflight),
-        ]),
-      ),
-    );
+    return [
+      Padding(padding: const EdgeInsets.only(top: Space.m), child: Text(repoDisplayName(repo), style: t.textTheme.bodyLarge)),
+      _switch('マージ', null, n.merge, (v) => _toggleServer(repo, 'merge', v)),
+      _switch('公開', null, n.deploy, (v) => _toggleServer(repo, 'deploy', v)),
+      _switch('TestFlight', null, n.testflight, (v) => _toggleServer(repo, 'testflight', v)),
+      Divider(height: 1, color: t.rule),
+    ];
   }
 }

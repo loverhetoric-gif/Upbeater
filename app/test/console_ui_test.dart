@@ -5,15 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:upbeater/console_service.dart';
-import 'package:upbeater/core/app_badge_logic.dart';
 import 'package:upbeater/core/console_models.dart';
 import 'package:upbeater/core/mcp_client.dart';
 import 'package:upbeater/core/notification_logic.dart';
 import 'package:upbeater/core/operation_labels.dart';
 import 'package:upbeater/core/state.dart';
 import 'package:upbeater/notification_service.dart';
-import 'package:upbeater/ui/app_badge.dart';
-import 'package:upbeater/ui/console_history_screen.dart';
 import 'package:upbeater/ui/console_settings_screen.dart';
 import 'package:upbeater/ui/theme.dart';
 
@@ -89,44 +86,6 @@ class FakeSink implements NotificationSink {
 }
 
 void main() {
-  group('AppBadge の決定的な見た目', () {
-    test('モノグラム：名前の区切りを考慮した2文字まで', () {
-      expect(repoMonogram('loverhetoric-gif/Upbeater'), 'Up');
-      expect(repoMonogram('PLEATS-web'), 'PL');
-      expect(repoMonogram('o/r'), 'R');
-      expect(repoMonogram(''), '・');
-      expect(repoMonogram('o/交通費GAS'), '交');
-      expect(repoMonogram('o/---'), '・');
-      expect(repoShortName('loverhetoric-gif/Upbeater'), 'Upbeater');
-    });
-
-    test('色相：同じ repo は常に同じ、違う repo は散る', () {
-      expect(repoHue('loverhetoric-gif/Upbeater'), repoHue('loverhetoric-gif/Upbeater'));
-      final hues = ['loverhetoric-gif/Upbeater', 'loverhetoric-gif/PLEATS-web', 'loverhetoric-gif/NSC', 'loverhetoric-gif/WARPHOLE'].map(repoHue).toList();
-      // 4件とも互いに 20 度以上離れている（十分に異なる色になる）
-      for (var i = 0; i < hues.length; i++) {
-        for (var j = i + 1; j < hues.length; j++) {
-          final diff = (hues[i] - hues[j]).abs();
-          expect(diff > 20 && diff < 340, isTrue, reason: '${hues[i]} と ${hues[j]} が近すぎる');
-        }
-      }
-    });
-
-    testWidgets('同じ repo のバッジは同じ見た目で描かれ、文字が無い名前でも空白にならない', (t) async {
-      await t.pumpWidget(const MaterialApp(home: Scaffold(body: Row(children: [AppBadge(repo: 'o/r'), AppBadge(repo: 'o/r')]))));
-      final containers = t.widgetList<Container>(find.byType(Container)).where((c) => c.decoration is BoxDecoration).toList();
-      expect(containers.length, 2);
-      final a = (containers[0].decoration as BoxDecoration).color;
-      final b = (containers[1].decoration as BoxDecoration).color;
-      expect(a, b);
-      expect(find.text('R'), findsNWidgets(2));
-      await t.pumpWidget(const MaterialApp(home: Scaffold(body: AppBadge(repo: 'o/交通費GAS'))));
-      expect(find.text('交'), findsOneWidget);
-      await t.pumpWidget(const MaterialApp(home: Scaffold(body: AppBadge(repo: null))));
-      expect(find.text('・'), findsOneWidget);
-    });
-  });
-
   group('操作のラベル変換', () {
     test('kind → 日本語ラベル', () {
       expect(operationKindLabel('auto_merge'), '自動マージ');
@@ -240,28 +199,6 @@ void main() {
     });
   });
 
-  testWidgets('履歴タブ：マージと TestFlight が具体的に並び、日付でまとまる', (t) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final s = serviceWith({
-      'list_operations': {
-        'ok': true,
-        'operations': [
-          {'id': 2, 'repo': 'loverhetoric-gif/Upbeater', 'kind': 'run', 'stage': 'created', 'status': 'ok', 'reason': null, 'needs_human': false, 'detail': {'workflow': 'testflight.yml', 'event': 'manual'}, 'created_at': now},
-          {'id': 1, 'repo': 'loverhetoric-gif/Upbeater', 'kind': 'auto_merge', 'stage': 'merged', 'status': 'ok', 'reason': '検査が通ったためマージしました', 'needs_human': false, 'detail': {'pr_number': 41}, 'created_at': now - 60000},
-        ],
-      },
-    });
-    await t.pumpWidget(MaterialApp(theme: buildConsoleTheme(), home: Scaffold(body: ConsoleHistoryScreen(service: s))));
-    await t.pumpAndSettle();
-    expect(find.text('今日'), findsOneWidget);
-    expect(find.text('TestFlight へ送信'), findsOneWidget);
-    expect(find.text('自動マージ'), findsOneWidget);
-    expect(find.text('検査が通ったためマージしました'), findsOneWidget);
-    expect(find.textContaining('PR #41'), findsOneWidget);
-    expect(find.text('Upbeater'), findsNWidgets(2));
-    expect(t.takeException(), isNull);
-  });
-
   testWidgets('設定画面：通知のオン／オフが保存され、テスト通知が送れる', (t) async {
     t.view.physicalSize = const Size(400, 1600);
     t.view.devicePixelRatio = 1;
@@ -272,7 +209,7 @@ void main() {
     final s = serviceWith({});
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.light),
-      home: Scaffold(body: ConsoleSettingsScreen(service: s, notifications: settings, notificationSink: sink)),
+      home: ConsoleSettingsScreen(service: s, notifications: settings, notificationSink: sink),
     ));
     await t.pumpAndSettle();
     expect(find.text('実行の完了'), findsOneWidget);

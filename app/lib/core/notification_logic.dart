@@ -86,7 +86,7 @@ List<NotifyCandidate> detectNotifications({
       final ms = r.updatedAt?.millisecondsSinceEpoch ?? 0;
       if (ms <= watermark.lastRunUpdatedMs || r.status != 'completed') continue;
       // サーバーからの通知が有効なリポジトリの、公開・TestFlight の成功は、サーバー側が知らせる（二重に鳴らさない）
-      if (_coveredByServer(server, r.repo, r.workflow, r.conclusion)) continue;
+      if (_coveredByServer(server, r)) continue;
       final name = repoDisplayName(r.repo);
       final testFlight = isTestFlightRelated(workflow: r.workflow);
       final result = switch (r.conclusion) {
@@ -100,7 +100,7 @@ List<NotifyCandidate> detectNotifications({
         category: NotifyCategory.runCompleted,
         notificationId: 100000 + (r.runId.hashCode & 0x3fffffff),
         title: testFlight ? '$name：TestFlight 送信 #${r.number} が$result' : '$name：実行 #${r.number} が$result',
-        body: '${r.workflow}・${runEventLabel(r.event)}・${r.branch}',
+        body: r.failure ?? '${r.workflow}・${runEventLabel(r.event)}・${r.branch}',
       ));
     }
   }
@@ -160,12 +160,13 @@ List<NotifyCandidate> detectNotifications({
   return out;
 }
 
-bool _coveredByServer(ServerNotifyState? server, String repo, String workflow, String? conclusion) {
-  if (server == null || !server.deliveryConfigured || conclusion != 'success') return false;
-  final settings = server.of(repo);
-  return switch (serverNotifyKindOf(workflow)) {
-    ServerNotifyKind.testflight => settings.testflight,
-    ServerNotifyKind.deploy => settings.deploy,
-    null => false,
-  };
+/// サーバーが知らせる分か：公開・TestFlight の成功（設定がオンの時）と、手動・push の失敗（いつも知らせる）
+bool _coveredByServer(ServerNotifyState? server, RunItem r) {
+  if (server == null || !server.deliveryConfigured) return false;
+  final kind = serverNotifyKindOf(r.workflow);
+  if (kind == null) return false;
+  if (r.conclusion == 'failure') return r.event == 'manual' || r.event == 'push';
+  if (r.conclusion != 'success') return false;
+  final settings = server.of(r.repo);
+  return kind == ServerNotifyKind.testflight ? settings.testflight : settings.deploy;
 }
