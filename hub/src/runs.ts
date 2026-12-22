@@ -167,8 +167,12 @@ function problemsSummary(problems: Problem[]): string {
   return problems.map((p) => `${p.file}:${p.line}:${p.column} ${p.message}`).join("\n");
 }
 
-/** 定義ファイルの一覧とイベントから run を作る */
-export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now()): Promise<CreatedRun[]> {
+/**
+ * 定義ファイルの一覧とイベントから run を作る。
+ * opts.catchUpFrom：遅れて届いた古い push の分を新しい基準の版（e.sha）で起こす時の、古い版の SHA。on.push.paths のある定義だけを対象にし、
+ * どちらかの版で実行済みの定義は起こさない（paths の無い定義は、新しい push ですでに動いている）。マージ後の組み立てと入れ替えは起こさない
+ */
+export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: { path: string; text: string }[], now = Date.now(), opts: { catchUpFrom?: string } = {}): Promise<CreatedRun[]> {
   const created: CreatedRun[] = [];
   // 既定の枝以外への push は、既定の枝の写しでその枝を名指しした定義だけを動かす（docs/DESIGN.md「検査は手元で行う」の 1）
   let named: Set<string> | null = null;
@@ -184,6 +188,8 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
     if (e.workflowFile && f.path !== e.workflowFile) continue;
     // 写しで名指しされていない定義は、枝の中の中身を読まない（誤りの知らせも出さない）
     if (named && !named.has(f.path)) continue;
+    // 読む前に確かめる（定義の誤りを二重に残さない）
+    if (opts.catchUpFrom && (await env.DB.prepare("SELECT 1 AS x FROM runs WHERE repo_id = ? AND sha IN (?, ?) AND workflow_file = ? LIMIT 1").bind(repo.id, opts.catchUpFrom, e.sha, f.path).first())) continue;
     const parsed = parseWorkflow(f.path, f.text);
     if (!parsed.ok) {
       // 既定の枝以外の枝の定義の誤りは知らせない（知らせるのは既定の枝だけ）
@@ -217,6 +223,7 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
     const w = parsed.workflow;
     parsedAll.push(w);
     if (skipUnnamed && isUnnamedPush(w)) continue;
+    if (opts.catchUpFrom && !w.on.push?.paths) continue;
     if (!triggerMatches(w.on, toMatchEvent(e))) continue;
     const run = await createRun(env, repo, w, e, now);
     created.push(run);
@@ -226,7 +233,7 @@ export async function createRuns(env: Env, repo: RepoRow, e: EventInfo, files: {
     }
   }
   // マージ（既定の枝への push）の後は、定義の on に頼らず Mac・iPhone の両方を組み立てて入れる
-  if (e.kind === "push" && !e.tag && e.branch === repo.default_branch && !e.workflowFile) {
+  if (e.kind === "push" && !e.tag && e.branch === repo.default_branch && !e.workflowFile && !opts.catchUpFrom) {
     created.push(...(await dispatchAfterMerge(env, repo, e, parsedAll, created, now)).runs);
   }
   return created;
@@ -480,8 +487,9 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
       const kind = classifyWorkflow(run.workflow_file, run.workflow_name);
       if (kind) await enqueueDone(env, { repo: repo.full_name, kind, key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }
-    // 手動の TestFlight の送信の失敗はエラーとして知らせる（人が「今すぐ送る」を押して待っている。定期の判定の失敗は WORLD ruler. への失敗の報告だけ）
-    if (conclusion === "failure" && run.event === "manual" && classifyWorkflow(run.workflow_file, run.workflow_name) === "testflight") {
+    // TestFlight の送信の失敗はエラーとして知らせる（手動は人が待っている。main への push は定期の拾い直しが無いので、知らせないと気づけない）。
+    // 定期の判定が起こした失敗は WORLD ruler. への失敗の報告だけ
+    if (conclusion === "failure" && (run.event === "manual" || run.event === "push") && classifyWorkflow(run.workflow_file, run.workflow_name) === "testflight") {
       await enqueueFailure(env, { repo: repo.full_name, kind: "testflight_failed", key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }
     return;

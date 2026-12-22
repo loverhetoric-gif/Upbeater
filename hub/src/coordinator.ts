@@ -10,7 +10,7 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -190,9 +190,31 @@ export class RepoCoordinator extends DurableObject<Env> {
             // マージ直後は GitHub が古い先頭を返すことがある（先頭が、このイベントのコミットより古い）。
             // その古い先頭の実行があるだけで「新しいコミットを処理済み」とみなすと、新しいイベントを捨ててしまう（2026-11-24 に実際に起きた）。
             // 先頭が本当に新しい（または枝分かれ）と確かめられた時だけ捨てる。確かめられない時は、捨てずに実行する
-            const stale = newer ? (await gh.compareStatus(ref, sha, head).catch(() => "behind" as const)) : null;
-            if (newer && stale !== "behind" && stale !== "identical") {
-              await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "superseded", status: "ok", detail: { sha, head } });
+            let target = head;
+            let stale = newer ? await gh.compareStatus(ref, sha, head).catch(() => "behind" as const) : null;
+            if (!newer) {
+              // 先頭に実行が無い（文書だけの push など）時は、この枝で最後に実行を作った版と比べる。子孫と確かめられた時だけ、その版を基準にする
+              const last = await this.env.DB.prepare(
+                "SELECT sha FROM runs WHERE owner_id = ? AND created_at >= ? AND repo_id = ? AND branch = ? AND event = 'push' AND sha != ? ORDER BY created_at DESC, number DESC LIMIT 1",
+              )
+                .bind(repo.owner_id, Date.now() - SUPERSEDE_WINDOW_MS, repo.id, p.event.branch, sha)
+                .first<{ sha: string }>();
+              if (last && (await gh.compareStatus(ref, sha, last.sha).catch(() => "behind" as const)) === "ahead") {
+                target = last.sha;
+                stale = "ahead";
+              }
+            }
+            if (stale !== null && stale !== "behind" && stale !== "identical") {
+              // 基準の版がこのコミットの子孫なら、このイベントの変更はそこに含まれる。新しい push が paths に合わず動かなかった定義を、
+              // 基準の版で起こす（古い版は組み立てず、last_seen_sha と定義の写しも戻さない）。起こす物が無ければ今まで通り捨てる
+              if (stale === "ahead") {
+                const caughtUp = await createRuns(this.env, repo, { ...p.event, sha: target }, await gh.listWorkflowFiles(ref, target), Date.now(), { catchUpFrom: sha });
+                if (caughtUp.length > 0) {
+                  await flushChecks(this.env, { gh }).catch(() => undefined);
+                  return { status: "created", runs: caughtUp };
+                }
+              }
+              await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "superseded", status: "ok", detail: { sha, head: target } });
               return { status: "skipped", reason: "より新しいコミットを処理済みです" };
             }
           }
