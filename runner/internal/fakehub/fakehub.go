@@ -71,11 +71,13 @@ type Hub struct {
 	MaxRunning      int
 	MaxHeavyRunning int
 	heavy           map[string]bool
+	// MacInstall は Mac の入れ替えのジョブ（install_only の受け取りで渡す）
+	MacInstall map[string]bool
 }
 
 // New は模擬 Hub を起動する。
 func New() *Hub {
-	h := &Hub{Token: "upb_r_test", jobs: map[string]*JobState{}, blobs: map[string]blob{}, DropSeqs: map[int]bool{}, heavy: map[string]bool{}}
+	h := &Hub{Token: "upb_r_test", jobs: map[string]*JobState{}, blobs: map[string]blob{}, DropSeqs: map[int]bool{}, heavy: map[string]bool{}, MacInstall: map[string]bool{}}
 	h.Server = httptest.NewServer(http.HandlerFunc(h.serve))
 	return h
 }
@@ -221,13 +223,17 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/v1/runners/claim" {
 		var b struct {
-			HeavyOK *bool `json:"heavy_ok"`
+			HeavyOK     *bool `json:"heavy_ok"`
+			InstallOnly bool  `json:"install_only"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		// 重い枠が埋まっている Runner には重いジョブを渡さない
 		idx := -1
 		for i, q := range h.queue {
-			if q.Job.Heavy != nil && *q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
+			if b.InstallOnly && !h.MacInstall[q.Job.ID] {
+				continue
+			}
+			if !b.InstallOnly && q.Job.Heavy != nil && *q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
 				continue
 			}
 			idx = i

@@ -175,6 +175,8 @@ export interface JobSpec {
   kind?: SendKind | null;
   /** 手動の送信（publish_now・send_testflight_now）で作った実行か。実行中の公開を中断しない */
   forced?: boolean;
+  /** Mac の入れ替え専用の枠で受け取った時刻（claimed_at と同じ間は、重い枠に数えない） */
+  install_slot?: number;
   /** 最優先を押した時刻。無ければ普通の順 */
   top?: number;
   /** 最優先のために中断してよいか（作成の時に、検査・ビルドと確かめられた物だけ） */

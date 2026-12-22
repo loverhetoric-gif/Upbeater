@@ -205,3 +205,63 @@ func TestSlotsOldHubRunsOneAtATime(t *testing.T) {
 		t.Fatalf("重さが分からないジョブは 1 件ずつのはず：%d\n%s", maxRunning, logs)
 	}
 }
+
+// 枠と重い枠が埋まっていても、Mac の入れ替えのジョブは専用の枠ですぐ動く（専用の枠は 1 件ずつ）
+func TestInstallLaneDoesNotWaitForSlots(t *testing.T) {
+	h := fakehub.New()
+	t.Cleanup(h.Close)
+	t.Setenv("UPBEATER_RUNNER_MAX_JOBS", "")
+	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_JOBS", "")
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"macos"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 1, MaxHeavyJobs: 1}
+	remote, sha := gitRepo(t)
+	enqueue := func(id, run string) {
+		j := &hub.Job{}
+		j.Job.ID = id
+		j.Job.TimeoutMinutes = 5
+		heavy := true
+		j.Job.Heavy = &heavy
+		j.Repo.CloneURL, j.Repo.SHA = remote, sha
+		j.Steps = []hub.Step{{Kind: "run", Run: run}}
+		j.HeartbeatIntervalMS = 200
+		h.Enqueue(j)
+	}
+	// long は install-1 と install-2 が終わるまで通常の枠を占める
+	marks := t.TempDir()
+	h.MacInstall["install-1"], h.MacInstall["install-2"] = true, true
+	enqueue("long", "for i in $(seq 100); do [ -f "+marks+"/1 ] && [ -f "+marks+"/2 ] && exit 0; sleep 0.2; done; exit 1")
+	enqueue("other", "echo other")
+	enqueue("install-1", "touch "+marks+"/1")
+	enqueue("install-2", "touch "+marks+"/2")
+	var logs bytes.Buffer
+	a := New(cfg, "test", log.New(&logs, "", 0))
+	a.PollInterval = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+	ids := []string{"long", "other", "install-1", "install-2"}
+	for ctx.Err() == nil {
+		done := 0
+		for _, id := range ids {
+			if h.State(id).Conclusion != "" {
+				done++
+			}
+		}
+		if done == len(ids) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if st := h.State(id); st.Conclusion != "success" {
+			t.Fatalf("%s が成功していない：%+v\n%s", id, st, logs.String())
+		}
+	}
+	if _, maxRunning, _ := h.Stats(); maxRunning != 2 {
+		t.Fatalf("通常の枠 1 件と専用の枠 1 件の 2 件までのはず：%d\n%s", maxRunning, logs.String())
+	}
+}

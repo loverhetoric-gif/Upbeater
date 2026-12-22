@@ -44,7 +44,7 @@ export async function preemptOnHeartbeat(env: Env, runner: { id: string; labels:
   if (!top) return false;
   // 重いジョブのために軽いジョブを止めても、重い枠が埋まっていれば始められない
   if (top.heavy === 1 && !spec.heavy) {
-    const heavy = await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE status = 'claimed' AND runner_id = ? AND json_extract(spec, '$.heavy') = 1 LIMIT 1").bind(runner.id).first();
+    const heavy = await env.DB.prepare("SELECT 1 AS x FROM jobs WHERE status = 'claimed' AND runner_id = ? AND json_extract(spec, '$.heavy') = 1 AND json_extract(spec, '$.install_slot') IS NOT claimed_at LIMIT 1").bind(runner.id).first();
     if (heavy) return false;
   }
   const r = await env.DB.prepare(

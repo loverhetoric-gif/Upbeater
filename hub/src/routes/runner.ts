@@ -8,11 +8,13 @@
  * - POST /v1/runners/jobs/:id/complete    終了の報告（手順の状態を含む）
  * ジョブごとの報告は、受け取った時に渡したジョブトークンが必要（再実行に移った古い実行の報告は受け付けない）。
  */
+import { isLocalMacInstallJob } from "../apptargets";
 import { settleReleases } from "../distribute";
 import { coordinatorCall } from "../coordinator";
 import { normalizeCode, randomToken, sha256Hex } from "../crypto";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "../env";
 import { createGitHubTokenProvider, GitHubError, parseRepo } from "../github";
+import type { Job } from "../workflow";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { operationStatement } from "../operations";
 import { PREEMPT_REASON, preemptOnHeartbeat, requeuePreempted } from "../preempt";
@@ -113,6 +115,24 @@ export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, jo
        AND status = 'queued'
      RETURNING *`;
 
+/**
+ * Mac の入れ替え専用の枠で渡すジョブ：待ち行列の中の、この Mac のアプリを置き換えるジョブの古い順の 1 件（見分けは isLocalMacInstallJob）。
+ * 同じリポジトリ・同じ定義の別の実行が受け取り済みの間は選ばない（同じアプリを同時に入れ替えない。公開の定義の列で断られる 1 件が、後ろの入れ替えを止めないためでもある）
+ */
+async function nextMacInstallJob(env: Env, ownerId: string, labels: string[]): Promise<string | null> {
+  const rows = await env.DB.prepare(
+    `SELECT j.id, j.runs_on, j.spec, r.workflow_file, r.workflow_name FROM jobs j JOIN runs r ON r.id = j.run_id
+     WHERE j.owner_id = ? AND j.status = 'queued'
+       AND NOT EXISTS (SELECT 1 FROM jobs c JOIN runs cr ON cr.id = c.run_id
+         WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id AND cr.workflow_file = r.workflow_file)
+     ORDER BY json_extract(j.spec, '$.top') IS NULL, json_extract(j.spec, '$.top'), j.created_at, j.id`,
+  ).bind(ownerId).all<Pick<JobRow, "id" | "runs_on" | "spec"> & Pick<RunRow, "workflow_file" | "workflow_name">>();
+  const found = rows.results.find(
+    (r) => (JSON.parse(r.runs_on) as string[]).every((l) => labels.includes(l)) && isLocalMacInstallJob({ file: r.workflow_file, name: r.workflow_name }, JSON.parse(r.spec) as Pick<Job, "steps">),
+  );
+  return found?.id ?? null;
+}
+
 export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const runner = await authRunner(req, env);
   const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
@@ -120,7 +140,15 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const now = Date.now();
   await touchRunner(env, runner.id, now, JSON.stringify(labels)).run();
   // 重い枠が埋まっている Runner は heavy_ok: false を付ける（付けない古い Runner には今までどおり渡す）
-  const heavyOk = b.heavy_ok === false ? 0 : 1;
+  let heavyOk = b.heavy_ok === false ? 0 : 1;
+  // install_only: true は Mac の入れ替え専用の枠からの受け取り。Mac の入れ替えのジョブだけを、重い枠に数えずに渡す
+  let jobId = runner.job_id;
+  if (b.install_only === true) {
+    const id = runner.job_id ? null : await nextMacInstallJob(env, runner.owner_id, labels);
+    if (!id) return new Response(null, { status: 204 });
+    jobId = id;
+    heavyOk = 1;
+  }
   const token = randomToken("upb_j_");
   // runs-on のラベルがすべてこの Runner にあるジョブを 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）。
   // ・重い枠が埋まっていれば重いジョブを渡さない
@@ -128,9 +156,11 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   // ・最優先のジョブを、押した順に先頭で渡す（ほかの条件は同じ）
   // ・受け取り済みのジョブが無いリポジトリのジョブを先に（1 つのプロジェクトが枠を占めない）。どちらも古い順で、見つかった所で読むのをやめる
   const job = await env.DB.prepare(CLAIM_SQL)
-    .bind(runner.owner_id, runner.job_id, JSON.stringify(labels), heavyOk, runner.id, await sha256Hex(token), now)
+    .bind(runner.owner_id, jobId, JSON.stringify(labels), heavyOk, runner.id, await sha256Hex(token), now)
     .first<JobRow>();
   if (!job) return new Response(null, { status: 204 });
+  // 専用の枠で渡した印（受け取った時刻。待ち行列へ戻って通常の枠で受け取り直すと時刻が合わなくなる）。最優先の割り込みは、このジョブを重い枠に数えない
+  if (b.install_only === true) await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.install_slot', claimed_at) WHERE id = ?").bind(job.id).run();
 
   const run = (await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(job.run_id).first<RunRow>())!;
   const repo = (await env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(job.repo_id).first<RepoRow>())!;

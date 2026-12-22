@@ -38,6 +38,16 @@ export function isMacInstallJob(j: Pick<Job, "steps">): boolean {
   return /\/Applications\//.test(t) && COPY_TOOL.test(t) && (MAC_BUILD.test(t) || /\b(xcodebuild|flutter)\b/.test(t));
 }
 
+/**
+ * この端末の Mac のアプリを入れ替えるジョブか（Runner の専用の枠に渡してよいか）。isMacInstallJob に加えて、
+ * iPhone に入れるジョブと、/Applications の Xcode を指すだけのジョブは除く（枠を長く占めて、入れ替えを待たせないため）
+ */
+export function isLocalMacInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
+  if (isIphoneInstallJob(w, j)) return false;
+  const steps = j.steps.map((s) => (s.kind === "run" ? { ...s, run: s.run.replace(/\/Applications\/Xcode[^\s"'\/]*\.app/g, "") } : s));
+  return isMacInstallJob({ steps });
+}
+
 /** iPhone に入れるジョブか：TestFlight の定義のジョブ、または組み込みアクション install-ios */
 export function isIphoneInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
   if (classifyWorkflow(w.file, w.name) === "testflight") return true;
