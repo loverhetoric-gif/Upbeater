@@ -7,6 +7,7 @@ import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome, type SendOutcome } from "./coordinator";
 import { DEFAULT_TZ_MINUTES, explainRun, failureSentence, runKind } from "./failure-store";
 import { runJobs } from "./runs";
+import { deliveredSql } from "./outcome";
 import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows, type SendRequest, type SendResult } from "./send";
 import { listTimeline, progressOf } from "./timeline";
 import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
@@ -391,13 +392,19 @@ export const TOOLS: Tool[] = [
       if (a.status) (where.push("x.status = ?"), binds.push(a.status));
       if (a.conclusion) (where.push("x.conclusion = ?"), binds.push(a.conclusion));
       const r = await ctx.env.DB.prepare(
-        `SELECT x.id AS run_id, r.full_name AS repo, x.number, x.workflow_file AS workflow, x.event, x.branch, x.sha, x.actor, x.status, x.conclusion, x.created_at, x.updated_at
+        `SELECT x.id AS run_id, r.full_name AS repo, x.number, x.workflow_file AS workflow, x.event, x.branch, x.sha, x.actor, x.status, x.conclusion, x.created_at, x.updated_at,
+           (SELECT j.spec FROM jobs j WHERE j.run_id = x.id LIMIT 1) AS spec, ${deliveredSql("x")} AS delivered
          FROM runs x JOIN repos r ON r.id = x.repo_id WHERE ${where.join(" AND ")} ORDER BY x.created_at DESC LIMIT ${(a.limit as number | undefined) ?? 20}`,
       )
         .bind(...binds)
-        .all<{ run_id: string; conclusion: string | null }>();
+        .all<{ run_id: string; workflow: string; conclusion: string | null; spec: string | null; delivered: number }>();
       const runs = [];
-      for (const x of r.results) runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
+      for (const { spec, delivered, ...row } of r.results) {
+        // skipped：見送り（成功で終わったが、送るジョブは動いていない）。kind：公開・TestFlight のどちらか（通知と同じ決め方）。アプリが、同じ事を二重に知らせないために使う
+        const kind = runKind({ workflow_file: row.workflow, workflow_name: "" }, spec ? [{ spec }] : []);
+        const x = { ...row, kind, skipped: kind !== null && row.conclusion === "success" && !delivered };
+        runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
+      }
       return { ok: true, runs };
     },
   },

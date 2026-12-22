@@ -59,6 +59,9 @@ class RunItem {
         status = _s(j['status']),
         conclusion = j['conclusion'] as String?,
         failure = j['failure'] as String?,
+        skipped = j['skipped'] == true,
+        hasKind = j.containsKey('kind'),
+        kind = j['kind'] as String?,
         createdAt = timeOf(j['created_at']),
         updatedAt = timeOf(j['updated_at']);
   final String runId;
@@ -73,6 +76,13 @@ class RunItem {
 
   /// success / failure / cancelled / definition_error
   final String? conclusion;
+
+  /// 公開（deploy）・TestFlight（testflight）のどちらか。hasKind が false の時は、Hub が種類を返していない
+  final bool hasKind;
+
+  /// 見送り（成功で終わったが、送っていない）
+  final bool skipped;
+  final String? kind;
 
   /// 何で失敗したか（Hub が作る 1 文）
   final String? failure;

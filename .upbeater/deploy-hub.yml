@@ -4,6 +4,8 @@
 # Hub の更新は .upbeater/hub-local.yml が行う。Worker に戻す時だけ手動で使う。
 # 秘密情報・Worker の Secret（ADMIN_TOKEN など）には触れない（初回の用意は hub/scripts/deploy.mjs）。
 name: deploy-hub
+# 戻し用なので、画面・MCP の手動の「公開」に含めない（Hub の公開は hub-local.yml）
+publish: false
 on:
   manual: {}
 env:

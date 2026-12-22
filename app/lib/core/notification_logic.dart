@@ -85,6 +85,8 @@ List<NotifyCandidate> detectNotifications({
     for (final r in runs) {
       final ms = r.updatedAt?.millisecondsSinceEpoch ?? 0;
       if (ms <= watermark.lastRunUpdatedMs || r.status != 'completed') continue;
+      // 見送り（送っていない実行）は、成功とは知らせない
+      if (r.skipped) continue;
       // サーバーからの通知が有効なリポジトリの、公開・TestFlight の成功は、サーバー側が知らせる（二重に鳴らさない）
       if (_coveredByServer(server, r)) continue;
       final name = repoDisplayName(r.repo);
@@ -163,7 +165,7 @@ List<NotifyCandidate> detectNotifications({
 /// サーバーが知らせる分か：公開・TestFlight の成功（設定がオンの時）と、手動・push の失敗（いつも知らせる）
 bool _coveredByServer(ServerNotifyState? server, RunItem r) {
   if (server == null || !server.deliveryConfigured) return false;
-  final kind = serverNotifyKindOf(r.workflow);
+  final kind = r.hasKind ? ServerNotifyKind.values.asNameMap()[r.kind] : serverNotifyKindOf(r.workflow);
   if (kind == null) return false;
   if (r.conclusion == 'failure') return r.event == 'manual' || r.event == 'push';
   if (r.conclusion != 'success') return false;
