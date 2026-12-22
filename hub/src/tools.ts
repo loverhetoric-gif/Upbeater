@@ -7,8 +7,9 @@ import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome, type SendOutcome } from "./coordinator";
 import { DEFAULT_TZ_MINUTES, explainRun, failureSentence, runKind } from "./failure-store";
 import { runJobs } from "./runs";
+import { deliveredSql } from "./outcome";
 import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows, type SendRequest, type SendResult } from "./send";
-import { listTimeline, progressOf } from "./timeline";
+import { listTimeline, progressOf, timelineItem } from "./timeline";
 import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
 import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRepo, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
@@ -391,13 +392,19 @@ export const TOOLS: Tool[] = [
       if (a.status) (where.push("x.status = ?"), binds.push(a.status));
       if (a.conclusion) (where.push("x.conclusion = ?"), binds.push(a.conclusion));
       const r = await ctx.env.DB.prepare(
-        `SELECT x.id AS run_id, r.full_name AS repo, x.number, x.workflow_file AS workflow, x.event, x.branch, x.sha, x.actor, x.status, x.conclusion, x.created_at, x.updated_at
+        `SELECT x.id AS run_id, r.full_name AS repo, x.number, x.workflow_file AS workflow, x.event, x.branch, x.sha, x.actor, x.status, x.conclusion, x.created_at, x.updated_at,
+           (SELECT j.spec FROM jobs j WHERE j.run_id = x.id LIMIT 1) AS spec, ${deliveredSql("x")} AS delivered
          FROM runs x JOIN repos r ON r.id = x.repo_id WHERE ${where.join(" AND ")} ORDER BY x.created_at DESC LIMIT ${(a.limit as number | undefined) ?? 20}`,
       )
         .bind(...binds)
-        .all<{ run_id: string; conclusion: string | null }>();
+        .all<{ run_id: string; workflow: string; conclusion: string | null; spec: string | null; delivered: number }>();
       const runs = [];
-      for (const x of r.results) runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
+      for (const { spec, delivered, ...row } of r.results) {
+        // skipped：見送り（成功で終わったが、送るジョブは動いていない）。kind：公開・TestFlight のどちらか（通知と同じ決め方）。アプリが、同じ事を二重に知らせないために使う
+        const kind = runKind({ workflow_file: row.workflow, workflow_name: "" }, spec ? [{ spec }] : []);
+        const x = { ...row, kind, skipped: kind !== null && row.conclusion === "success" && !delivered };
+        runs.push(x.conclusion === "failure" || x.conclusion === "definition_error" ? { ...x, failure: await reasonFor(ctx, x.run_id) } : x);
+      }
       return { ok: true, runs };
     },
   },
@@ -430,8 +437,11 @@ export const TOOLS: Tool[] = [
         parseSteps(j.steps_json)?.map((s) => ({ attempt: j.attempt, ...s })) ?? legacy.filter((s) => s.job_id === j.job_id).map(({ job_id: _j, ...s }) => s);
       const full = await runJobs(ctx.env, run.id);
       const failure = run.conclusion === "failure" || run.conclusion === "definition_error" ? await explainRun(ctx.env, run, full, { tz: (a.tz_minutes as number | undefined) ?? DEFAULT_TZ_MINUTES }) : null;
+      // 時系列と同じ行（題名と、今の状態）。アプリは、待ち・実行中・失敗のどの操作を出すかをこれで決める
+      const item = await timelineItem(ctx.env, ctx.owner_id, run, { tz: a.tz_minutes as number | undefined });
       return {
         ok: true,
+        ...(item ? { item } : {}),
         ...(failure ? { failure } : {}),
         progress: await progressOf(ctx.env, run, full),
         run: { run_id: run.id, repo: repo?.full_name, number: run.number, workflow: run.workflow_file, event: run.event, branch: run.branch, sha: run.sha, actor: run.actor, status: run.status, conclusion: run.conclusion, problems: parseJson(run.problems), created_at: run.created_at, updated_at: run.updated_at },
@@ -1126,9 +1136,14 @@ export const TOOLS: Tool[] = [
     title: "今すぐ TestFlight へ送る",
     description:
       "アプリを main の最新で TestFlight へ送る（組み立ては必ず Mac）。同じアプリの送信がすでに待ち・実行中なら 2 本目を起こさず already を返す。priority を top にすると、待っているほかの実行より先に始める（待ち中の送信は繰り上げる。枠が埋まっていれば、やり直せる検査・ビルドを中断する）。前回と同じ内容でも送り、same_as_last で知らせる",
-    inputSchema: { type: "object", properties: { repo: repoArg, priority }, required: ["repo"] },
+    inputSchema: {
+      type: "object",
+      properties: { repo: repoArg, workflows: { type: "array", description: "送る定義ファイル（例 .upbeater/testflight.yml）。省くと既定の物すべて", items: str("定義ファイルのパス", 200), maxItems: 20 }, priority },
+      required: ["repo"],
+    },
     async run(ctx, a) {
-      const r = await sendTool(ctx, a.repo as string, { kind: "testflight", ...(a.priority === "top" ? { top: Date.now() } : {}) });
+      const files = a.workflows as string[] | undefined;
+      const r = await sendTool(ctx, a.repo as string, { kind: "testflight", ...(files?.length ? { files } : {}), ...(a.priority === "top" ? { top: Date.now() } : {}) });
       const one = r.results[0];
       return { ...r.out, ...(one ? { run: one.run, run_id: one.run_id, same_as_last: one.same_as_last === true, status: one.started ? "running" : "queued" } : {}) };
     },

@@ -449,4 +449,13 @@ describe("違う物を送らない・止めない・黙って消えない", () =
     expect(op.needs_human).toBe(1);
     expect(op.reason).toMatch(/^受け付けた公開を始められませんでした：/);
   });
+
+  it("list_runs は種類と見送りを返す（アプリが二重に・「成功」と知らせないため）", async () => {
+    const { c } = await setup({ ".upbeater/deploy.yml": ANY.replace("    runs-on: macos\n", "    runs-on: macos\n    if: event == 'push'\n"), ".upbeater/check.yml": CHECK });
+    await tool(c.access, "publish_now", { repo: REPO });
+    await tool(c.access, "run_workflow", { repo: REPO, workflow: ".upbeater/check.yml" });
+    const { runs } = await tool(c.access, "list_runs", {});
+    expect(Object.fromEntries(runs.map((r: any) => [r.workflow, [r.kind, r.skipped]]))).toEqual({ ".upbeater/deploy.yml": ["deploy", true], ".upbeater/check.yml": [null, false] });
+    expect(runs[0]).not.toHaveProperty("spec");
+  });
 });

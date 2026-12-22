@@ -3,6 +3,8 @@
 # 30 秒以内に /healthz が答えなければ直前の版に戻して失敗で終わる（hub/scripts/local-service.mjs）。
 # Upbeater に登録した秘密情報のうち Hub が使う物を、macOS のキーチェーン（サービス upbeater-hub）へ入れる（値はログに出さない）。
 name: hub-local
+# 名前からは公開と分からないので、手動の「公開」に含める事をここで決める
+publish: true
 on:
   manual: {}
   push:
