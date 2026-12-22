@@ -89,10 +89,11 @@ Map<String, dynamic> progress() => {
         'skipped': '「公開」など 11 の手順は行っていません',
       },
       'failure': failure(4000, relation: '18:11 にも同じ失敗（2 回続けて）'),
+      'item': (scene()['done'] as List).first,
     };
 
 /// 呼ばれた道具と引数を記録する模擬 Hub
-ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function()? timeline, Map<String, dynamic> Function(String name)? other}) {
+ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function(String name)? other}) {
   http.Response ok(Object? id, Object p) => http.Response.bytes(utf8.encode(jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': p})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
   final hub = MockClient((req) async {
     final body = jsonDecode(req.body) as Map<String, dynamic>;
@@ -101,7 +102,7 @@ ConsoleService sceneService(List<(String, Map<String, dynamic>)> calls, {Map<Str
     final name = params['name'] as String;
     calls.add((name, (params['arguments'] as Map).cast<String, dynamic>()));
     final payload = switch (name) {
-      'list_timeline' => (timeline ?? scene)(),
+      'list_timeline' => timeline?.call((params['arguments'] as Map).cast<String, dynamic>()) ?? scene(),
       'get_run' => other?.call(name) ?? progress(),
       'get_logs' => {'ok': true, 'log': '1 行目\n2 行目', 'truncated': false},
       _ => other?.call(name) ?? {'ok': true, 'message': '先頭で送ります'},

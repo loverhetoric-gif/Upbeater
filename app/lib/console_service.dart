@@ -103,7 +103,7 @@ class ConsoleService extends ChangeNotifier {
   /// 公開・TestFlight を main の最新で送る。答えは画面に出す文
   Future<String> send(SendKind kind, String repo, {bool top = false, List<String>? files}) async => _message(await client.callTool(
         kind == SendKind.deploy ? 'publish_now' : 'send_testflight_now',
-        {'repo': repo, 'priority': top ? 'top' : 'normal', if (kind == SendKind.deploy) 'workflows': ?files},
+        {'repo': repo, 'priority': top ? 'top' : 'normal', 'workflows': ?files},
       ));
 
   /// 待っている送信を先頭にする

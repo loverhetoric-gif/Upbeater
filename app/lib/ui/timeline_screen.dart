@@ -113,12 +113,20 @@ class _TimelineScreenState extends State<TimelineScreen> with WidgetsBindingObse
       final t = await widget.service.fetchTimeline(repo: _repo);
       if (!mounted || request != _request) return;
       setState(() {
+        // 読み進めている時は、1 ページ目から押し出された行を古い分へ移す。前の 1 ページ目とつながらなければ、間が抜けるので読み直す
+        final before = _t?.done ?? const <TimelineItem>[];
+        final now = {for (final i in [...t.upcoming, ...t.running, ...t.done]) i.runId};
+        if (_older.isNotEmpty && before.any((i) => t.done.any((d) => d.runId == i.runId))) {
+          final merged = [for (final i in [...before, ..._older]) if (!now.contains(i.runId) && !i.at.isAfter(t.done.last.at)) i];
+          _older
+            ..clear()
+            ..addAll(merged);
+        } else {
+          _older.clear();
+        }
+        if (_older.isEmpty) _nextBefore = t.nextBefore;
         _t = t;
         _error = null;
-        // 読み進めた分のうち、新しく返った分より古い物だけを残す
-        final oldest = t.done.isEmpty ? null : t.done.last.at;
-        _older.removeWhere((i) => oldest == null || !i.at.isBefore(oldest) || t.done.any((d) => d.runId == i.runId));
-        if (_older.isEmpty) _nextBefore = t.nextBefore;
         for (final i in [...t.upcoming, ...t.running, ...t.done]) {
           if (i.runId == _selectedId) _selected = i;
         }
@@ -136,24 +144,34 @@ class _TimelineScreenState extends State<TimelineScreen> with WidgetsBindingObse
       _clock = null;
     }
     _refresh = Timer(Duration(seconds: active ? 10 : 60), () => unawaited(_load()));
+    _fill();
   }
 
-  Future<void> _more() async {
+  /// 1 回の答えで画面が埋まらない時（送らない実行が多いアプリ）は、続きを読む。続けて読むのは 3 回まで。その先は「続きを読む」
+  void _fill([int left = 3]) => WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || left == 0 || _nextBefore == null || !_scroll.hasClients || _scroll.position.maxScrollExtent > 0) return;
+        if (await _more()) _fill(left - 1);
+      });
+
+  /// 続きを読む。読めたら true
+  Future<bool> _more() async {
     final before = _nextBefore;
-    if (_loadingMore || before == null || !widget.service.configured) return;
+    if (_loadingMore || before == null || !widget.service.configured) return false;
     setState(() => _loadingMore = true);
     final request = _request;
     final repo = _repo;
     try {
       final t = await widget.service.fetchTimeline(repo: repo, before: before);
-      if (!mounted || repo != _repo) return;
+      if (!mounted || repo != _repo) return false;
       setState(() {
-        final seen = {...?_t?.done.map((d) => d.runId), ..._older.map((d) => d.runId)};
+        final seen = {for (final i in [...?_t?.upcoming, ...?_t?.running, ...?_t?.done]) i.runId, ..._older.map((d) => d.runId)};
         _older.addAll(t.done.where((d) => !seen.contains(d.runId)));
         _nextBefore = t.nextBefore;
       });
+      return true;
     } catch (e) {
       if (mounted && request == _request) _say('$e');
+      return false;
     } finally {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -210,7 +228,7 @@ class _TimelineScreenState extends State<TimelineScreen> with WidgetsBindingObse
       });
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RunScreen(service: widget.service, runId: runId, item: item, onAction: item == null ? null : _actions)));
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RunScreen(service: widget.service, runId: runId, item: item, onAction: _actions)));
   }
 
   void _openFromPush() {
@@ -218,7 +236,7 @@ class _TimelineScreenState extends State<TimelineScreen> with WidgetsBindingObse
     if (id == null || !mounted || !widget.service.configured) return;
     widget.opened!.value = null;
     TimelineItem? item;
-    for (final i in [...?_t?.done, ..._older]) {
+    for (final i in [...?_t?.upcoming, ...?_t?.running, ...?_t?.done, ..._older]) {
       if (i.runId == id) item = i;
     }
     _open(item, id);
@@ -375,9 +393,10 @@ class _TimelineScreenState extends State<TimelineScreen> with WidgetsBindingObse
       }
       children.add(_row(t, i, lead: clockOf(i.at), now: now));
     }
-    if (done.isEmpty && upcoming.isEmpty && running.isEmpty) {
+    if (done.isEmpty && upcoming.isEmpty && running.isEmpty && _nextBefore == null) {
       children.add(Padding(padding: const EdgeInsets.only(top: Space.l), child: Text('公開・TestFlight の記録はまだありません', style: t.textTheme.bodyMedium)));
     }
+    if (!_loadingMore && _nextBefore != null) children.add(LineButton(label: '続きを読む', onPressed: () => unawaited(_more())));
     if (_loadingMore) children.add(Padding(padding: const EdgeInsets.symmetric(vertical: Space.m), child: Text('続きを読み込んでいます', style: t.textTheme.bodySmall!.copyWith(color: t.muted))));
     // 止まっている文から行へ移るため、すべての行を組んでおく（1 回に読むのは 30 件）
     return SingleChildScrollView(

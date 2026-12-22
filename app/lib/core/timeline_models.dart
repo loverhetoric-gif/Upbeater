@@ -135,12 +135,11 @@ class TimelineApp {
 }
 
 enum SendKind {
-  deploy('公開する', '公開'),
-  testflight('TestFlight へ送る', 'TestFlight');
+  deploy('公開する'),
+  testflight('TestFlight へ送る');
 
-  const SendKind(this.action, this.noun);
+  const SendKind(this.action);
   final String action;
-  final String noun;
 }
 
 class Timeline {
@@ -188,11 +187,15 @@ class RunProgress {
         skipped = _os((j['progress'] as Map?)?['skipped']),
         failure = j['failure'] is Map<String, dynamic> ? FailureInfo.fromJson(j['failure'] as Map<String, dynamic>) : null,
         completed = (j['run'] as Map?)?['status'] == 'completed',
+        item = j['item'] is Map<String, dynamic> ? TimelineItem.fromJson(j['item'] as Map<String, dynamic>) : null,
         jobs = _list(j['jobs'], JobRef.fromJson);
   final List<ProgressEvent> events;
   final String? skipped;
   final FailureInfo? failure;
   final bool completed;
+
+  /// 時系列と同じ行の、今の状態
+  final TimelineItem? item;
   final List<JobRef> jobs;
 }
 

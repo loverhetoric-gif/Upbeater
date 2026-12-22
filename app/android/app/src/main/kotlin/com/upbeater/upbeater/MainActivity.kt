@@ -16,7 +16,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -26,8 +26,9 @@ import java.util.concurrent.Executors
 /**
  * Upbeater の Android 側：PackageInstaller のセッションで導入する。
  * Android 12 以降、Upbeater がそのアプリの導入元であれば確認なしで更新できる（USER_ACTION_NOT_REQUIRED）。
+ * 起動時の生体認証（local_auth）が FragmentActivity を要るため、FlutterFragmentActivity にする。
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val pending = HashMap<Int, MethodChannel.Result>()
     private val statusAction by lazy { "$packageName.INSTALL_STATUS" }

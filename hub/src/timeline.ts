@@ -6,7 +6,7 @@ import type { Env, JobRow, JobSpec, RunRow, SendKind } from "./env";
 import { clock, DEFAULT_TZ_MINUTES, explainRun, runKind, runProgress, type RunFailure } from "./failure-store";
 import { appName, loadAppNames, type AppNames } from "./icons";
 import { sendKind } from "./notify";
-import { deliveredSql, leafJobs } from "./outcome";
+import { delivered, deliveredSql, leafJobs } from "./outcome";
 import { PREEMPT_REASON } from "./preempt";
 import { REPLACED_REASON, SUPERSEDED_REASON } from "./runs";
 import { parseSteps, type StepState } from "./routes/runner";
@@ -520,6 +520,20 @@ export async function listTimeline(env: Env, owner: string, opts: { repoId?: str
   const name = opts.repoId ? ctx.repos.get(opts.repoId)?.full_name : undefined;
   const stopped = (await stoppedList(ctx, l.running)).filter((s) => !name || s.repo === name);
   return { now, online: l.online, apps: await appsOf(ctx), stopped, upcoming: l.upcoming, running: l.running, done: done.items, next_before: done.next };
+}
+
+/** 1 つの実行の、今の時系列の行（題名・状態・操作を決める）。見送りと成功した検査などは null */
+export async function timelineItem(env: Env, owner: string, run: RunRow, opts: { tz?: number; now?: number } = {}): Promise<TimelineItem | null> {
+  const ctx = await load(env, owner, run.repo_id, opts.now ?? Date.now(), opts.tz ?? DEFAULT_TZ_MINUTES);
+  if (run.status !== "completed") {
+    const l = await live(ctx, run.repo_id);
+    return [...l.upcoming, ...l.running].find((i) => i.run_id === run.id) ?? null;
+  }
+  if (run.conclusion === "failure" || run.conclusion === "definition_error") return failedItem(ctx, run);
+  const jobs = await ctx.jobsOf(run.id);
+  if (!runKind(run, jobs)) return null;
+  if (run.conclusion === "success") return delivered(jobs) ? base(ctx, run, jobs, "done", run.updated_at) : null;
+  return base(ctx, run, jobs, "cancelled", run.updated_at);
 }
 
 // ───────── 1 つの実行の経過 ─────────

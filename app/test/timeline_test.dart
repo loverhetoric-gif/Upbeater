@@ -21,7 +21,7 @@ Future<void> settle(WidgetTester t) async {
   }
 }
 
-Future<List<(String, Map<String, dynamic>)>> open(WidgetTester t, {Size size = phone, Brightness b = Brightness.light, double scale = 1, ValueNotifier<String?>? opened, Map<String, dynamic> Function()? timeline}) async {
+Future<List<(String, Map<String, dynamic>)>> open(WidgetTester t, {Size size = phone, Brightness b = Brightness.light, double scale = 1, ValueNotifier<String?>? opened, Map<String, dynamic> Function(Map<String, dynamic> args)? timeline, Map<String, dynamic> Function(String name)? other}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   t.platformDispatcher.textScaleFactorTestValue = scale;
@@ -30,7 +30,7 @@ Future<List<(String, Map<String, dynamic>)>> open(WidgetTester t, {Size size = p
   // 時計を動かしたまま終えない
   addTearDown(() => t.pumpWidget(const SizedBox()));
   final calls = <(String, Map<String, dynamic>)>[];
-  await t.pumpWidget(MaterialApp(theme: buildTheme(b), home: TimelineScreen(service: sceneService(calls, timeline: timeline), opened: opened)));
+  await t.pumpWidget(MaterialApp(theme: buildTheme(b), home: TimelineScreen(service: sceneService(calls, timeline: timeline, other: other), opened: opened)));
   await settle(t);
   return calls;
 }
@@ -183,6 +183,71 @@ void main() {
     expect(opened.value, isNull);
   });
 
+  testWidgets('閉じた状態から通知で開いても、題名と「最優先でやり直す」が出る', (t) async {
+    final calls = await open(t, opened: ValueNotifier('r99'));
+    expect(find.text('経過'), findsWidgets);
+    expect(find.text('Widget Pro を公開できなかった'), findsOneWidget);
+    await t.tap(find.text('最優先でやり直す'));
+    await settle(t);
+    expect(sent(calls), contains('retry_run'));
+  });
+
+  testWidgets('待ちを開いている間に始まったら、題名と操作も今の状態に変わる', (t) async {
+    await open(t, other: (name) => name == 'get_run' ? {'ok': true, 'run': {'status': 'running'}, 'jobs': [], 'item': item(13, 'running', at(18, 29), 'Widget Pro を TestFlight へ送っている')} : {'ok': true});
+    await t.tap(find.text('Widget Pro を TestFlight へ送る'));
+    await settle(t);
+    expect(find.text('Widget Pro を TestFlight へ送っている'), findsOneWidget);
+    expect(find.text('取り消す'), findsNothing);
+  });
+
+  group('読み進めた後の読み直し', () {
+    Map<String, dynamic> page(List<int> runs, int? next, {List<int> waiting = const []}) => {
+          ...scene(), 'stopped': [], 'running': [],
+          'upcoming': [for (final n in waiting) item(n, 'waiting', at(18, 0), '実行 $n')],
+          'done': [for (final n in runs) item(n, 'done', at(0, 0) + n * 60000, '実行 $n')], 'next_before': next,
+        };
+    testWidgets('新しい実行で 1 ページ目から押し出された行が消えない。やり直した行を二重に出さない', (t) async {
+      var top = page([4, 3], 3);
+      final calls = await open(t, size: const Size(390, 2400), timeline: (a) => a['before'] == null ? top : page([2, 1], null));
+      expect(calls.where((c) => c.$2['before'] == 3).length, 1); // 画面が埋まらないので、触らなくても続きを読む
+      top = page([5, 4], 4, waiting: [1]);
+      await t.pump(const Duration(seconds: 61));
+      await settle(t);
+      for (final n in [5, 4, 3, 2, 1]) {
+        expect(find.text('実行 $n'), findsOneWidget, reason: '$n');
+      }
+      expect(t.takeException(), isNull);
+    });
+    testWidgets('答えが 0 件でも続きがあれば読み、「まだありません」と書かない', (t) async {
+      var n = 0;
+      await open(t, timeline: (a) => page([], 100 - n++));
+      expect(n, 4);
+      expect(find.textContaining('まだありません'), findsNothing);
+      expect(find.text('続きを読む'), findsOneWidget);
+    });
+  });
+
+  testWidgets('絞ったアプリに定義が無ければ、ほかのアプリを並べない。送れない理由は定義が 1 つでも出す', (t) async {
+    await open(t, timeline: (a) {
+      final s = scene();
+      ((s['apps'] as List).first as Map)['deploy'] = target(null, 0, [], files: [{'file': '.upbeater/deploy.yml', 'name': 'deploy', 'default': false, 'blocked': '入力（target）が必要なため、ここからは送れません'}]);
+      return s;
+    });
+    await t.tap(find.text('Notes').first);
+    await settle(t);
+    await t.tap(find.text('TestFlight へ送る'));
+    await settle(t);
+    expect(find.text('このアプリには TestFlight の定義がありません'), findsOneWidget);
+    expect(find.byType(LinkLine), findsNothing);
+    await t.tap(find.byTooltip('閉じる'));
+    await settle(t);
+    await t.tap(find.text('Widget Pro').first);
+    await settle(t);
+    await t.tap(find.text('公開する'));
+    await settle(t);
+    expect(find.text('入力（target）が必要なため、ここからは送れません'), findsOneWidget);
+  });
+
   test('通知の番号は OS から 1 回だけ受け取る', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     const c = MethodChannel('upbeater/push_opened-test');
@@ -203,7 +268,7 @@ void main() {
 
   testWidgets('続きは下へ読み進めて読み、同じ行を重ねない', (t) async {
     var n = 0;
-    final calls = await open(t, timeline: () => {...scene(), 'next_before': n++ == 0 ? 123 : null});
+    final calls = await open(t, timeline: (a) => {...scene(), 'next_before': n++ == 0 ? 123 : null});
     await t.drag(find.byType(SingleChildScrollView).last, const Offset(0, -3000));
     await settle(t);
     expect(calls.where((c) => c.$2['before'] == 123).length, 1);

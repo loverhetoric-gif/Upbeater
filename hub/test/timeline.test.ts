@@ -3,7 +3,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { listCases } from "../src/cases";
 import { failureSentence } from "../src/failure-store";
-import { listTimeline } from "../src/timeline";
+import { listTimeline, timelineItem } from "../src/timeline";
 import { logPrefix } from "../src/routes/runner";
 import { OWNER, registerRepo } from "./helpers";
 import a1 from "./fixtures/vitest-a1.txt?raw";
@@ -108,6 +108,13 @@ describe("時系列", () => {
     expect(await env.BLOBS.get(`${logPrefix(OWNER, "j4411", 1)}failure.v1`)).not.toBeNull();
     const p2 = await listTimeline(env, OWNER, { now: NOW, limit: 3, before: p1.next_before! });
     expect([...p1.done, ...p2.done].map((d) => d.run)).toEqual([4411, 4406, 4400, 4385, 4380, 4375]);
+  });
+
+  it("1 つの実行の行は、時系列の行と同じ", async () => {
+    await scene();
+    const row = (await env.DB.prepare("SELECT * FROM runs WHERE number = 4411").first<any>())!;
+    const t = await listTimeline(env, OWNER, { now: NOW });
+    expect(await timelineItem(env, OWNER, row, { now: NOW })).toEqual(t.done[0]);
   });
 
   it("見送り（#4403 の形）は、済にも最後に送った時刻にも時系列にも入れない。list_cases でも済にしない", async () => {

@@ -74,8 +74,9 @@ class _SendSheetState extends State<_SendSheet> {
           const SizedBox(height: Space.s),
           Divider(height: 1, color: t.rule),
           if (app == null) ...[
-            if (widget.apps.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: Space.l), child: Text(widget.repo == null ? '${widget.kind.noun}の定義があるアプリがありません' : 'このアプリには${widget.kind.noun}の定義がありません')),
-            for (final a in widget.apps)
+            // 絞っている時は、ほかのアプリを出さない（違うアプリを送らないため）
+            if (widget.repo != null || widget.apps.isEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: Space.l), child: Text(widget.repo == null ? '${widget.kind == SendKind.deploy ? '公開' : 'TestFlight '}の定義があるアプリがありません' : 'このアプリには${widget.kind == SendKind.deploy ? '公開' : ' TestFlight '}の定義がありません'))
+            else for (final a in widget.apps)
               LinkLine(
                 title: a.app,
                 sub: _summary(a.of(widget.kind)!),
@@ -99,6 +100,7 @@ class _SendSheetState extends State<_SendSheet> {
       if (i.changes.isEmpty) Text(i.note ?? 'main の最新を送ります', style: t.textTheme.bodyMedium) else Text('出していない変更 ${i.unsent} 件', style: t.textTheme.bodyMedium),
       for (final c in i.changes) Padding(padding: const EdgeInsets.only(top: 6, left: Space.m), child: Text(c, style: t.textTheme.bodyMedium)),
       if (more > 0 && i.changes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6, left: Space.m), child: Text('ほか $more 件', style: t.textTheme.bodyMedium!.copyWith(color: t.muted))),
+      if (i.files.length == 1 && i.files.first.blocked != null) Padding(padding: const EdgeInsets.only(top: Space.s), child: Text(i.files.first.blocked!, style: t.textTheme.bodyMedium)),
       if (i.files.length > 1) ...[
         const SectionLine('送る物'),
         for (final f in i.files)

@@ -162,6 +162,7 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
           _message = '接続できました（リポジトリ ${repos.length} 件）';
           _messageIsError = false;
         });
+        await _loadServerNotify();
       }
     } catch (e) {
       if (mounted) {

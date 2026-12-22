@@ -33,6 +33,13 @@ class _RunViewState extends State<RunView> with Loadable {
     unawaited(_load());
   }
 
+  /// 時系列の側で状態が変わった（やり直した・始まった）時は、すぐ読み直す
+  @override
+  void didUpdateWidget(RunView old) {
+    super.didUpdateWidget(old);
+    if (widget.item != null && old.item?.state != widget.item!.state) unawaited(_load());
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -40,8 +47,10 @@ class _RunViewState extends State<RunView> with Loadable {
   }
 
   Future<void> _load() async {
+    _timer?.cancel();
     await load(() async => _p = await widget.service.fetchProgress(widget.runId));
     // 動いている間だけ、10 秒おきに読み直す
+    _timer?.cancel();
     if (mounted && _p?.completed == false) _timer = Timer(const Duration(seconds: 10), () => unawaited(_load()));
   }
 
@@ -49,7 +58,8 @@ class _RunViewState extends State<RunView> with Loadable {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final p = _p;
-    final item = widget.item;
+    // 読めた分が今の状態。まだの間だけ、開いた時の行を使う
+    final item = p?.item ?? widget.item;
     final now = DateTime.now();
     final failure = p?.failure ?? item?.failure;
     final jobs = p?.jobs ?? const <JobRef>[];
