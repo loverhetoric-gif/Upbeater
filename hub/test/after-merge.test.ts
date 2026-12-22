@@ -353,3 +353,49 @@ describe("専用の枠と最優先の送信", () => {
     expect(row.slot).toBe(row.claimed_at);
   });
 });
+
+describe("ほかのリポジトリで起こす入れ替え（HeavyWorker.・Sweeper.）", () => {
+  const YML = ".upbeater/commons-component-update.yml";
+  const DEF = `name: commons-component-update
+on:
+  manual:
+    inputs:
+      mode: { description: update }
+jobs:
+  update:
+    runs-on: linux
+    steps: [{ run: bash scripts/commons-component.sh update }]
+`;
+  const followed = async () => (await env.DB.prepare("SELECT r.actor, r.inputs FROM runs r JOIN repos p ON p.id = r.repo_id WHERE p.full_name = 'loverhetoric-gif/world-rulers.' AND r.workflow_file = ?").bind(YML).all<{ actor: string; inputs: string | null }>()).results;
+  async function setup() {
+    for (const repo of ["loverhetoric-gif/world-rulers.", "loverhetoric-gif/heavyworker.", "loverhetoric-gif/sweeper.", "loverhetoric-gif/heavyworker"]) {
+      await mockCall("seed", { repo, branch: "main", files: repo.endsWith("world-rulers.") ? { [YML]: DEF } : {}, default: true });
+      await registerRepo({ repo });
+    }
+  }
+  const merged = (repo: string, label: string, opts: { branch?: string; sender?: string } = {}) => push(commit_sha(label), { repo, ...opts });
+  const commit_sha = (label: string) => label.repeat(40).slice(0, 40);
+
+  it("2 つのリポジトリの既定の枝への push で、mode を渡さずに起こす（Upbeater 自身のコミットでも）", async () => {
+    await setup();
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "a"));
+    await webhook("push", merged("loverhetoric-gif/sweeper.", "b", { sender: "upbeater[bot]" }));
+    const got = await followed();
+    expect(got.length).toBe(2);
+    for (const r of got) {
+      expect(r.actor).toBe("hub:push");
+      expect(JSON.parse(r.inputs ?? "{}")).toEqual({});
+    }
+  });
+
+  it("ほかの枝・一覧に無いリポジトリ・同じ配信の再送では起こさない", async () => {
+    await setup();
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "c", { branch: "feature" }));
+    await webhook("push", merged("loverhetoric-gif/heavyworker", "d"));
+    expect((await followed()).length).toBe(0);
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "e"), { delivery: "same-delivery" });
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "e"), { delivery: "same-delivery" });
+    expect((await followed()).length).toBe(1);
+  });
+});
+
