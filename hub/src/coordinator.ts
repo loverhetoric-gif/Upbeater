@@ -10,7 +10,8 @@ import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, promoteRun, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
+import { sendNow, storedWorkflows, sendTargets, type SendRequest, type SendResult } from "./send";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -27,7 +28,14 @@ interface PendingEvent {
   /** 既定ブランチの定義を使う（ブランチ削除・定期・手動） */
   useDefaultBranch: boolean;
   attempt: number;
+  /** 手動の送信（GitHub に届かず後で送る分）。event の代わりに send を処理する */
+  send?: SendRequest;
 }
+
+export type SendOutcome =
+  | { status: "done"; sha: string; results: SendResult[] }
+  | { status: "queued_retry"; retry_at: number; reason: string; results: SendResult[] }
+  | { status: "failed"; reason: string; results: SendResult[] };
 
 export type AfterMergeOutcome =
   | { status: "done"; sha: string; runs: CreatedRun[]; kinds: ("mac" | "iphone")[]; missing: ("mac" | "iphone")[] }
@@ -114,6 +122,13 @@ export class RepoCoordinator extends DurableObject<Env> {
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
         return Response.json({ ok: true });
+      case "/send": {
+        const r = await this.serial(() => this.send(repo, body.send as SendRequest));
+        await flushChecks(this.env).catch(() => undefined);
+        return Response.json(r);
+      }
+      case "/promote":
+        return Response.json({ ok: true, jobs: await this.serial(() => promoteRun(this.env, repo, String(body.run_id), Number(body.top) || Date.now())) });
       case "/after-merge":
         return Response.json(await this.serial(() => this.afterMerge(repo)));
       case "/rerun":
@@ -129,7 +144,9 @@ export class RepoCoordinator extends DurableObject<Env> {
     await this.ctx.storage.put("pending", []);
     for (const p of pending) {
       const repo = await getRepo(this.env, p.repo_id);
-      if (repo) await this.serial(() => this.handleEvent(p, repo, true));
+      if (!repo) continue;
+      if (p.send) await this.serial(() => this.send(repo, p.send!, p.attempt));
+      else await this.serial(() => this.handleEvent(p, repo, true));
     }
   }
 
@@ -156,6 +173,38 @@ export class RepoCoordinator extends DurableObject<Env> {
     } catch (e) {
       return { status: "failed", reason: e instanceof Error ? e.message : "定義を読めませんでした" };
     }
+  }
+
+  /** 手動の送信。GitHub に届かない時は待ち行列に残し、届いた時に同じ処理を行う（同じ送信は 1 件にまとめる） */
+  private async send(repo: RepoRow, req: SendRequest, attempt = 0): Promise<SendOutcome> {
+    const gh = createGitHubClient(this.env);
+    const ref = parseRepo(repo.full_name);
+    let sha: string | null;
+    let files: WorkflowFile[];
+    try {
+      sha = await gh.getBranchHead(ref, repo.default_branch);
+      if (!sha) return { status: "failed", reason: "既定ブランチが見つかりません", results: [] };
+      files = await gh.listWorkflowFiles(ref, sha);
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : "GitHub に届きません";
+      if (e instanceof GitHubError && !e.retryable) return { status: "failed", reason, results: [] };
+      if (!sendTargets(await storedWorkflows(this.env, repo.id), repo.default_branch).some((t) => t.kind === req.kind)) return { status: "failed", reason, results: [] };
+      const pending = (await this.ctx.storage.get<PendingEvent[]>("pending")) ?? [];
+      const same = pending.find((p) => p.send?.kind === req.kind && JSON.stringify(p.send.files ?? null) === JSON.stringify(req.files ?? null));
+      if (same?.send) same.send.top = same.send.top ?? req.top;
+      else pending.push({ repo_id: repo.id, event: { kind: "manual", ref: null, branch: repo.default_branch, sha: null, actor: "send", isFork: false }, useDefaultBranch: true, attempt: attempt + 1, send: req });
+      await this.ctx.storage.put("pending", pending);
+      const retryAt = Date.now() + backoffDelay(attempt + 1, e instanceof GitHubError ? e.retryAfterMs : undefined);
+      const alarm = await this.ctx.storage.getAlarm();
+      if (alarm === null || alarm > retryAt) await this.ctx.storage.setAlarm(retryAt);
+      await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "fetch_definitions", status: "retry", reason, retryable: true, detail: { attempt: attempt + 1, retry_at: retryAt, send: req.kind } });
+      return { status: "queued_retry", retry_at: retryAt, reason, results: [] };
+    }
+    const workflows = files.flatMap((f) => {
+      const r = parseWorkflow(f.path, f.text);
+      return r.ok ? [r.workflow] : [];
+    });
+    return { status: "done", sha, results: await sendNow(this.env, repo, sha, workflows, req) };
   }
 
   private async handleEvent(p: PendingEvent, repo: RepoRow, fromAlarm = false): Promise<EventOutcome> {

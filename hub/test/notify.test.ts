@@ -198,12 +198,15 @@ describe("完了通知（APNs）", () => {
     expect(rows[0]!.kind).toBe("deploy");
   });
 
-  it("失敗した公開は完了通知にしない", async () => {
+  it("失敗した公開は完了通知にせず、何で失敗したかを失敗の通知で知らせる", async () => {
     await registerRepo();
     const t = await registerRunner(["linux"]);
     await webhook("push", push(await commit("b", { ".upbeater/deploy-app.yml": DEPLOY })));
     await finish(t, (await claim(t)).body, "failure");
-    expect(await events()).toHaveLength(0);
+    const rows = await events();
+    expect(rows.map((r) => r.kind)).toEqual(["deploy_failed"]);
+    const title = (await env.DB.prepare("SELECT title FROM notify_events").first<{ title: string }>())!.title;
+    expect(title).toMatch(/原因を自動で特定できませんでした/);
   });
 
   it("見送りで終わった公開の実行（送り判定が「送らない」）は完了通知にしない。送った実行は通知する", async () => {
