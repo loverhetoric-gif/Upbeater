@@ -1,6 +1,7 @@
 # Mac のローカルの Hub（docs/DESIGN.md「Hub を Mac のローカルで動かす」「Hub の更新」）を、この Mac の上で組み立てて入れ替える。
 # main の hub/ が変わった時と、手動の実行で動く。型と試験（Node.js の上）を通してから入れ替え、
 # 30 秒以内に /healthz が答えなければ直前の版に戻して失敗で終わる（hub/scripts/local-service.mjs）。
+# supersede: queued：まだ始まっていない古い実行は取り消し、最新だけを入れる（実行中の入れ替えは中断しない）。
 # Upbeater に登録した秘密情報のうち Hub が使う物を、macOS のキーチェーン（サービス upbeater-hub）へ入れる（値はログに出さない）。
 name: hub-local
 on:
@@ -10,6 +11,7 @@ on:
     paths:
       - hub/**
       - .upbeater/hub-local.yml
+supersede: queued
 jobs:
   install:
     name: Mac の Hub を入れ替え

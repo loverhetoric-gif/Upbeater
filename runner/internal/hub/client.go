@@ -231,11 +231,22 @@ func (c *Client) Claim(ctx context.Context, labels []string) (*Job, error) {
 // ClaimSlot はジョブを 1 件受け取る。heavyOK が false なら重いジョブを受け取らない（重い枠が埋まっている時）。
 // heavy_ok は false の時だけ送る（古い Hub は知らない項目を無視する）。
 func (c *Client) ClaimSlot(ctx context.Context, labels []string, heavyOK bool) (*Job, error) {
-	var j Job
 	body := map[string]any{"labels": labels}
 	if !heavyOK {
 		body["heavy_ok"] = false
 	}
+	return c.claim(ctx, body)
+}
+
+// ClaimInstall は Mac の入れ替え専用の枠のジョブを 1 件受け取る（枠や重い枠が埋まっていても入れ替えを待たせない）。
+// 古い Hub は install_only を無視するため、heavy_ok: false で重いジョブは渡させず（新しい Hub は入れ替えには適用しない）、
+// 呼ぶ側は専用の枠で同時に 1 件だけ動かす。
+func (c *Client) ClaimInstall(ctx context.Context, labels []string) (*Job, error) {
+	return c.claim(ctx, map[string]any{"labels": labels, "install_only": true, "heavy_ok": false})
+}
+
+func (c *Client) claim(ctx context.Context, body map[string]any) (*Job, error) {
+	var j Job
 	st, err := c.do(ctx, "POST", "/v1/runners/claim", "", body, &j)
 	if err != nil {
 		return nil, err
