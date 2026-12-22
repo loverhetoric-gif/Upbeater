@@ -38,11 +38,16 @@ export function isMacInstallJob(j: Pick<Job, "steps">): boolean {
   return /\/Applications\//.test(t) && COPY_TOOL.test(t) && (MAC_BUILD.test(t) || /\b(xcodebuild|flutter)\b/.test(t));
 }
 
+/** WORLD ruler. 側の、常駐の部品を入れ替える定義 */
+export const COMPONENT_UPDATE = ".upbeater/commons-component-update.yml";
+
 /**
  * この端末の Mac のアプリを入れ替えるジョブか（Runner の専用の枠に渡してよいか）。isMacInstallJob に加えて、
  * iPhone に入れるジョブと、/Applications の Xcode を指すだけのジョブは除く（枠を長く占めて、入れ替えを待たせないため）
  */
 export function isLocalMacInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
+  // 常駐の部品の入れ替え（中身はスクリプトの中で、手順の文からは分からない）
+  if (w.file === COMPONENT_UPDATE) return true;
   if (isIphoneInstallJob(w, j)) return false;
   const steps = j.steps.map((s) => (s.kind === "run" ? { ...s, run: s.run.replace(/\/Applications\/Xcode[^\s"'\/]*\.app/g, "") } : s));
   return isMacInstallJob({ steps });

@@ -378,6 +378,7 @@ main へマージした後は、Mac と iPhone の**両方**を組み立てて�
   3b. 定義が自分で定期実行（`on.schedule`）を持ち、起こすのが iPhone 用のジョブだけ → 何もしない（2026-12-16 の「まとめ送り」のための決まり。2026-12-22 に各アプリの TestFlight は push で送る形に改めたため、この形の定義は無くなる。実装は待ち時間の設定と一緒に別の変更で消す。「TestFlight は main へのマージですぐ送る」の章）
   4. それ以外（`manual` だけ・定期だけ等）→ **入れるジョブ（と、その `needs`）だけ**の実行を、event `push` で作る。定義のほかのジョブは作らない。`operations` の `created` に `after_merge`（`mac`・`iphone`）を残す。文書だけの変更でも動かす（利用者の承認 2026-12-08）
 - **時期**：マージ後すぐ。作業中のセッションは待たない（WORLD ruler. の Mac 版は入れ替えの約 1 分つながらない。失敗すれば各定義の手順で前の版に戻る）。Upbeater が起こした実行の古い物は、`supersede` を `queued` で扱う（まだ始まっていない古い入れ替えを取り消し、最新だけを入れる。実行中の入れ替えは中断しない）（利用者の承認 2026-12-08）
+- **ほかのリポジトリで起こす入れ替え**（2026-12-22 利用者の指示「Mac版はビルド後即時だ」。`hub/src/follow.ts`）：常駐の部品（`HeavyWorker.`・`Sweeper.`）の入れ替えの定義は `WORLD-rulers.` の `.upbeater/commons-component-update.yml` にある。この 2 つのリポジトリの既定の枝への push を受けたら、同じ利用者の `WORLD-rulers.` でその定義を手動の実行として起こす（固定の一覧。`actor: hub:push`、inputs は渡さない：定義は `update` として動き、手の実行の扱い（戻した後の止め・初めての登録を越える）にはならない）。WORLD ruler. の `code_merge` からの依頼（HUB.）と重なっても、後の実行は「入れ替え不要」で終わる。起こせなかった時は定義の定期実行（控え）が拾う。この定義のジョブは、Mac の入れ替え専用の枠で受け取れる
 - **失敗の知らせ**（WORLD ruler. のハブへ日本語で）
   - 起こした実行が失敗した時：今までの失敗の知らせ（`event.upbeater.run.failed`。下の「失敗の知らせ」）にそのまま乗る
   - 種類はあるのに入れる定義が無い時：マージ 1 回につき 1 回、`event.upbeater.notice`（`level: error`）の封筒を `hub_outbox` に入れて知らせる（封筒の ID は種類・コミット・リポジトリから作り、同じマージで二度送らない）。`operations` にも `kind=after_merge`・`stage=missing`・`needs_human` で残す。署名キーが無い間は `operations` だけ
