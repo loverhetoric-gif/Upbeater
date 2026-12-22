@@ -1,12 +1,14 @@
 import Cocoa
 import FlutterMacOS
 import Security
+import UserNotifications
 
 @main
 class AppDelegate: FlutterAppDelegate {
   /// 完了通知（APNs）：デバイストークン。Dart 側（push_service.dart）が MethodChannel で取りに来る
   private var pushToken: String?
   private var pushWaiters: [FlutterResult] = []
+  private let pushOpened = PushOpenedRelay()
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
     if let controller = mainFlutterWindow?.contentViewController as? FlutterViewController {
@@ -16,7 +18,10 @@ class AppDelegate: FlutterAppDelegate {
         self?.requestPushToken(result)
       }
       setUpNaturalTune(controller.engine.binaryMessenger)
+      pushOpened.connect(controller.engine.binaryMessenger)
     }
+    // 受け手（flutter_local_notifications）は登録済み。その前に入り、Hub からの通知だけを受け取る
+    pushOpened.attach(next: UNUserNotificationCenter.current().delegate)
     super.applicationDidFinishLaunching(notification)
   }
 
@@ -78,5 +83,47 @@ class AppDelegate: FlutterAppDelegate {
     let waiters = pushWaiters
     pushWaiters = []
     for w in waiters { w(FlutterError(code: "register_failed", message: error.localizedDescription, details: nil)) }
+  }
+}
+
+/// 通知を押した時に、どの実行の通知かを Dart（push_service.dart の PushOpened）へ渡す。ほかの通知は元の受け手へそのまま渡す
+final class PushOpenedRelay: NSObject, UNUserNotificationCenterDelegate {
+  private weak var next: UNUserNotificationCenterDelegate?
+  private var channel: FlutterMethodChannel?
+  private var opened: String?
+
+  func attach(next: UNUserNotificationCenterDelegate?) {
+    self.next = next
+    UNUserNotificationCenter.current().delegate = self
+  }
+
+  func connect(_ messenger: FlutterBinaryMessenger) {
+    let c = FlutterMethodChannel(name: "upbeater/push_opened", binaryMessenger: messenger)
+    channel = c
+    c.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "takeOpened" else { return result(FlutterMethodNotImplemented) }
+      result(self?.opened)
+      self?.opened = nil
+    }
+  }
+
+  private func data(_ n: UNNotification) -> [String: Any]? { n.request.content.userInfo["upb"] as? [String: Any] }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    if data(notification) != nil { return done([.banner, .list, .sound]) }
+    guard let f = next?.userNotificationCenter(_:willPresent:withCompletionHandler:) else { return done([.banner, .list, .sound]) }
+    f(center, notification, done)
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+    if let d = data(response.notification) {
+      if let id = d["run_id"] as? String {
+        opened = id
+        channel?.invokeMethod("opened", arguments: nil)
+      }
+      return done()
+    }
+    guard let f = next?.userNotificationCenter(_:didReceive:withCompletionHandler:) else { return done() }
+    f(center, response, done)
   }
 }
