@@ -489,7 +489,7 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
     }
     // TestFlight の送信の失敗はエラーとして知らせる（手動は人が待っている。main への push は定期の拾い直しが無いので、知らせないと気づけない）。
     // 定期の判定が起こした失敗は WORLD ruler. への失敗の報告だけ
-    if (conclusion === "failure" && (run.event === "manual" || run.event === "push") &&classifyWorkflow(run.workflow_file, run.workflow_name) === "testflight") {
+    if (conclusion === "failure" && (run.event === "manual" || run.event === "push") && classifyWorkflow(run.workflow_file, run.workflow_name) === "testflight") {
       await enqueueFailure(env, { repo: repo.full_name, kind: "testflight_failed", key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }
     return;
