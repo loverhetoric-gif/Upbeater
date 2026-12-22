@@ -9,9 +9,10 @@ import { autoMergeAfterRun } from "./automerge";
 import { flushChecks } from "./checks";
 import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
+import { enqueueFailure } from "./notify";
 import { recordOperation } from "./operations";
 import { advanceRun, afterJobFinished, cancelRun, createRuns, promoteRun, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
-import { sendNow, storedWorkflows, sendTargets, type SendRequest, type SendResult } from "./send";
+import { sendMessage, sendNow, storedWorkflows, sendTargets, type BrokenDefinition, type SendRequest, type SendResult } from "./send";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
 export const RETRY_BASE_MS = 30_000;
@@ -145,7 +146,7 @@ export class RepoCoordinator extends DurableObject<Env> {
     for (const p of pending) {
       const repo = await getRepo(this.env, p.repo_id);
       if (!repo) continue;
-      if (p.send) await this.serial(() => this.send(repo, p.send!, p.attempt));
+      if (p.send) await this.resend(repo, p.send, p.attempt);
       else await this.serial(() => this.handleEvent(p, repo, true));
     }
   }
@@ -175,6 +176,23 @@ export class RepoCoordinator extends DurableObject<Env> {
     }
   }
 
+  /** 受け付けた後で送る分。「つながり次第送ります」と返した後なので、送れなければ必ず知らせる */
+  private async resend(repo: RepoRow, req: SendRequest, attempt: number): Promise<void> {
+    let reason: string | null = null;
+    try {
+      const r = await this.serial(() => this.send(repo, req, attempt));
+      if (r.status === "failed") reason = r.reason;
+      else if (r.status === "done" && r.results.every((x) => x.status === "refused")) reason = sendMessage(req.kind, r.results, false, true);
+      await flushChecks(this.env).catch(() => undefined);
+    } catch (e) {
+      reason = e instanceof Error ? e.message : "送信の処理に失敗しました";
+    }
+    if (reason === null) return;
+    const text = `受け付けた${req.kind === "deploy" ? "公開" : "TestFlight への送信"}を始められませんでした：${reason}`;
+    await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "send", status: "failed", reason: text, needs_human: true });
+    await enqueueFailure(this.env, { repo: repo.full_name, kind: `${req.kind}_failed`, key: `send-${Date.now()}`, title: text });
+  }
+
   /** 手動の送信。GitHub に届かない時は待ち行列に残し、届いた時に同じ処理を行う（同じ送信は 1 件にまとめる） */
   private async send(repo: RepoRow, req: SendRequest, attempt = 0): Promise<SendOutcome> {
     const gh = createGitHubClient(this.env);
@@ -200,11 +218,15 @@ export class RepoCoordinator extends DurableObject<Env> {
       await recordOperation(this.env, { owner_id: repo.owner_id, repo_id: repo.id, kind: "event", stage: "fetch_definitions", status: "retry", reason, retryable: true, detail: { attempt: attempt + 1, retry_at: retryAt, send: req.kind } });
       return { status: "queued_retry", retry_at: retryAt, reason, results: [] };
     }
+    const broken: BrokenDefinition[] = [];
     const workflows = files.flatMap((f) => {
       const r = parseWorkflow(f.path, f.text);
-      return r.ok ? [r.workflow] : [];
+      if (r.ok) return [r.workflow];
+      const p = r.problems[0];
+      broken.push({ file: f.path, reason: p ? `${p.line} 行目：${p.message}` : "読めません" });
+      return [];
     });
-    return { status: "done", sha, results: await sendNow(this.env, repo, sha, workflows, req) };
+    return { status: "done", sha, results: await sendNow(this.env, repo, sha, workflows, req, Date.now(), broken) };
   }
 
   private async handleEvent(p: PendingEvent, repo: RepoRow, fromAlarm = false): Promise<EventOutcome> {

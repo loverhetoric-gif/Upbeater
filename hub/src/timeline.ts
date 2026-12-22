@@ -3,8 +3,7 @@
  * アプリは並べるだけにする。時刻の数値（ms）も一緒に返し、時刻の列はアプリが端末の時刻帯で書く。
  */
 import type { Env, JobRow, JobSpec, RunRow, SendKind } from "./env";
-import { clock, DEFAULT_TZ_MINUTES, explainRun, runKind, type RunFailure } from "./failure-store";
-import { publishProgress } from "./failure";
+import { clock, DEFAULT_TZ_MINUTES, explainRun, runKind, runProgress, type RunFailure } from "./failure-store";
 import { appName, loadAppNames, type AppNames } from "./icons";
 import { sendKind } from "./notify";
 import { deliveredSql, leafJobs } from "./outcome";
@@ -542,7 +541,7 @@ export async function progressOf(env: Env, run: RunRow, jobs: JobRow[]): Promise
   if (top !== undefined && top !== run.created_at) events.push({ at: top, text: "最優先にした" });
   const many = jobs.filter((j) => j.claimed_at).length > 1;
   const skipped: string[] = [];
-  let stoppedBefore = false;
+  const stoppedBefore = kind !== null && runProgress(jobs) === "before";
   for (const j of jobs) {
     const tag = many ? `${j.name}：` : "";
     const steps = parseSteps(j.steps_json ?? null) ?? [];
@@ -557,7 +556,6 @@ export async function progressOf(env: Env, run: RunRow, jobs: JobRow[]): Promise
       if (s.status === "failure" && s.finished_at) events.push({ at: s.finished_at, text: `${tag}${label === "準備" ? (s.name ?? "準備") : label}${/試験|テスト|test/i.test(label) ? "が不合格" : "に失敗"}`, failed: true });
     }
     if (j.status === "failed" && !steps.some((s) => s.status === "failure")) events.push({ at: j.finished_at ?? j.updated_at, text: `${tag}失敗`, failed: true });
-    if (j.status === "failed" && kind && publishProgress((JSON.parse(j.spec) as JobSpec).steps, steps) === "before") stoppedBefore = true;
   }
   if (run.status === "completed") {
     const verb = kind === "deploy" ? "公開" : kind === "testflight" ? "送信" : "実行";

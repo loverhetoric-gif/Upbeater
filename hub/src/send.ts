@@ -87,15 +87,32 @@ export async function lastDelivered(env: Env, repoId: string, file: string, befo
     .first();
 }
 
+type Shape = Pick<RunRow, "event" | "ref" | "branch" | "inputs">;
+
+/** 手動の送信と同じ物を送る実行か（既定の枝・既定の入力）。タグ・別の枝・入力を指定した実行は、まとめも置き換えもしない */
+export function isPlainSend(run: Shape, defaultBranch: string, defaults: Record<string, string>): boolean {
+  if (run.event === "pull_request" || run.branch !== defaultBranch || run.ref?.startsWith("refs/tags/")) return false;
+  const given = run.inputs ? (JSON.parse(run.inputs) as Record<string, unknown>) : {};
+  return Object.entries(given).every(([k, v]) => String(v) === (defaults[k] ?? ""));
+}
+
+/** 手動の入力の既定値 */
+export function defaultInputs(w: Pick<Workflow, "on"> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, i] of Object.entries(w?.on.manual?.inputs ?? {})) if (i.default !== undefined) out[k] = i.default;
+  return out;
+}
+
 const LIVE = new Set<JobRow["status"]>(["blocked", "queued", "claimed"]);
 
 /** 待ち・実行中の送信（新しい順）。定期の判定だけの実行は、送るジョブが待ち・実行中の時だけ数える */
-async function activeSends(env: Env, repo: RepoRow, file: string): Promise<{ run: RunRow; started: boolean }[]> {
+async function activeSends(env: Env, repo: RepoRow, file: string, defaults: Record<string, string>): Promise<{ run: RunRow; started: boolean }[]> {
   const runs = (
     await env.DB.prepare("SELECT * FROM runs WHERE repo_id = ? AND workflow_file = ? AND status != 'completed' AND event != 'pull_request' ORDER BY number DESC").bind(repo.id, file).all<RunRow>()
   ).results;
   const out: { run: RunRow; started: boolean }[] = [];
   for (const run of runs) {
+    if (!isPlainSend(run, repo.default_branch, defaults)) continue;
     const jobs = await runJobs(env, run.id);
     if (run.event === "schedule" && !leafJobs(jobs).some((j) => LIVE.has(j.status))) continue;
     out.push({ run, started: jobs.some((j) => j.status === "claimed" || j.claimed_at !== null) });
@@ -103,13 +120,21 @@ async function activeSends(env: Env, repo: RepoRow, file: string): Promise<{ run
   return out;
 }
 
+export interface BrokenDefinition {
+  file: string;
+  reason: string;
+}
+
 /** 最新のコミット（head）の定義で送る。RepoCoordinator の直列の処理の中だけで呼ぶ */
-export async function sendNow(env: Env, repo: RepoRow, head: string, workflows: Workflow[], req: SendRequest, now = Date.now()): Promise<SendResult[]> {
+export async function sendNow(env: Env, repo: RepoRow, head: string, workflows: Workflow[], req: SendRequest, now = Date.now(), broken: BrokenDefinition[] = []): Promise<SendResult[]> {
   const targets = sendTargets(workflows, repo.default_branch).filter((t) => t.kind === req.kind);
   const defaults = targets.filter((t) => t.default);
   const chosen: (SendTarget | string)[] = req.files ? req.files.map((f) => targets.find((t) => t.file === f) ?? f) : defaults.length ? defaults : targets;
   const out: SendResult[] = [];
+  // 誤りがあって読めない定義は、黙って除かずに誤りの場所を返す
+  for (const b of broken) if (req.files ? req.files.includes(b.file) : sendKind(b.file, "") === req.kind) out.push({ workflow: b.file, name: b.file, status: "refused", reason: `定義ファイルに誤りがあります（${b.reason}）` });
   for (const t of chosen) {
+    if (typeof t === "string" && broken.some((b) => b.file === t)) continue;
     if (typeof t === "string") {
       out.push({ workflow: t, name: t, status: "refused", reason: `${t} は${req.kind === "deploy" ? "公開" : "TestFlight"}の定義ではないか、main にありません` });
       continue;
@@ -119,7 +144,9 @@ export async function sendNow(env: Env, repo: RepoRow, head: string, workflows: 
       out.push({ ...base, status: "refused", reason: t.blocked });
       continue;
     }
-    const active = await activeSends(env, repo, t.file);
+    const wf = workflows.find((w) => w.file === t.file)!;
+    const inputs = defaultInputs(wf);
+    const active = await activeSends(env, repo, t.file, inputs);
     const same = (await lastDelivered(env, repo.id, t.file))?.sha === head;
     // 最新のコミットの送信がもうある：2 本目を作らない。最優先なら繰り上げる
     const current = active.find((a) => a.run.sha === head);
@@ -141,9 +168,6 @@ export async function sendNow(env: Env, repo: RepoRow, head: string, workflows: 
       top = top ?? (await runTop(env, w.run.id)) ?? undefined;
       await cancelRun(env, repo, w.run.id, now, SUPERSEDED_REASON);
     }
-    const wf = workflows.find((w) => w.file === t.file)!;
-    const inputs: Record<string, string> = {};
-    for (const [k, i] of Object.entries(wf.on.manual?.inputs ?? {})) if (i.default !== undefined) inputs[k] = i.default;
     const run = await createRun(
       env,
       repo,

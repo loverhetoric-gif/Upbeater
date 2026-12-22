@@ -7,7 +7,7 @@ import { cancelAutoMerge } from "./automerge";
 import { coordinatorCall, syncDefaultBranchDefinitions, type AfterMergeOutcome, type EventOutcome, type SendOutcome } from "./coordinator";
 import { DEFAULT_TZ_MINUTES, explainRun, failureSentence, runKind } from "./failure-store";
 import { runJobs } from "./runs";
-import { runnerOnline, sendMessage, type SendRequest, type SendResult } from "./send";
+import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows, type SendRequest, type SendResult } from "./send";
 import { listTimeline, progressOf } from "./timeline";
 import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
@@ -184,6 +184,15 @@ async function sendTool(ctx: ToolContext, repoName: string, req: SendRequest): P
 
 async function kindOfRun(ctx: ToolContext, run: RunRow): Promise<SendKind | null> {
   return runKind(run, await runJobs(ctx.env, run.id));
+}
+
+/** main の最新で送り直せる実行なら、そのリポジトリと種類。別の枝・タグ・入力を指定した実行は、違う物を送らないよう null */
+async function plainSend(ctx: ToolContext, run: RunRow): Promise<{ repo: string; kind: SendKind } | null> {
+  const kind = await kindOfRun(ctx, run);
+  if (!kind) return null;
+  const repo = (await ctx.env.DB.prepare("SELECT full_name, default_branch FROM repos WHERE id = ?").bind(run.repo_id).first<{ full_name: string; default_branch: string }>())!;
+  const wf = (await storedWorkflows(ctx.env, run.repo_id)).find((w) => w.file === run.workflow_file);
+  return isPlainSend(run, repo.default_branch, defaultInputs(wf)) ? { repo: repo.full_name, kind } : null;
 }
 
 /** 失敗した実行の「何で失敗したか」を 1 文で（一覧用） */
@@ -1148,12 +1157,10 @@ export const TOOLS: Tool[] = [
     async run(ctx, a) {
       const run = await ownedRun(ctx, a.run_id as string);
       if (run.status === "completed") throw new OpError("already_completed", "この実行はもう終わっています");
-      const kind = await kindOfRun(ctx, run);
-      const inputs = Object.keys((parseJson(run.inputs) as Record<string, unknown> | null) ?? {});
+      const plain = await plainSend(ctx, run);
       const top = Date.now();
-      if (kind && inputs.length === 0) {
-        const repo = await ctx.env.DB.prepare("SELECT full_name FROM repos WHERE id = ?").bind(run.repo_id).first<{ full_name: string }>();
-        const r = await sendTool(ctx, repo!.full_name, { kind, files: [run.workflow_file], top });
+      if (plain) {
+        const r = await sendTool(ctx, plain.repo, { kind: plain.kind, files: [run.workflow_file], top });
         return { ...r.out, results: r.results };
       }
       const r = await coordinatorCall<{ jobs: number }>(ctx.env, run.repo_id, "/promote", { run_id: run.id, top });
@@ -1163,16 +1170,15 @@ export const TOOLS: Tool[] = [
   {
     name: "retry_run",
     title: "最優先でやり直す",
-    description: "失敗した実行をやり直す。公開・TestFlight は、古い内容で上書きしないよう main の最新で新しく送る。それ以外は失敗したジョブを再実行する。priority の既定は top",
+    description: "失敗した実行をやり直す。公開・TestFlight は、古い内容で上書きしないよう main の最新で新しく送る。別の枝・タグ・入力を指定した実行と、それ以外の実行は失敗したジョブを再実行する。priority の既定は top",
     inputSchema: { type: "object", properties: { run_id: str("実行の ID", 36), priority }, required: ["run_id"] },
     async run(ctx, a) {
       const run = await ownedRun(ctx, a.run_id as string);
       if (run.status !== "completed") throw new OpError("not_completed", "この実行はまだ終わっていません");
       const top = a.priority === "normal" ? undefined : Date.now();
-      const kind = await kindOfRun(ctx, run);
-      if (kind) {
-        const repo = await ctx.env.DB.prepare("SELECT full_name FROM repos WHERE id = ?").bind(run.repo_id).first<{ full_name: string }>();
-        const r = await sendTool(ctx, repo!.full_name, { kind, files: [run.workflow_file], ...(top ? { top } : {}) });
+      const plain = await plainSend(ctx, run);
+      if (plain) {
+        const r = await sendTool(ctx, plain.repo, { kind: plain.kind, files: [run.workflow_file], ...(top ? { top } : {}) });
         return { ...r.out, results: r.results };
       }
       const r = await coordinatorCall<{ jobs: number }>(ctx.env, run.repo_id, "/rerun", { run_id: run.id });

@@ -171,8 +171,8 @@ export interface JobSpec {
   heavy?: boolean;
   /** プロジェクトごとの列（同じリポジトリで同じ列のジョブは 1 件ずつ受け取る）。公開・TestFlight の定義ファイルの名前 */
   lane?: string;
-  /** 公開・TestFlight の定義のジョブか（docs/DESIGN.md「手動・最優先の送信」） */
-  kind?: SendKind;
+  /** 公開・TestFlight の定義のジョブか（docs/DESIGN.md「手動・最優先の送信」）。null は、どちらでもないと決まった物。無いのは、この項目ができる前のジョブ */
+  kind?: SendKind | null;
   /** 手動の送信（publish_now・send_testflight_now）で作った実行か。実行中の公開を中断しない */
   forced?: boolean;
   /** 最優先を押した時刻。無ければ普通の順 */

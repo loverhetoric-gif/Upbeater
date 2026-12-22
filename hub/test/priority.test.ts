@@ -36,6 +36,7 @@ on: { manual: {} }
 jobs:
   migrate: { runs-on: macos, steps: [{ run: ./migrate.sh }] }
 `;
+const ANY = DEPLOY.replace(", paths: [server/**]", "");
 const REPO = "acme/app";
 const wf = (text: string, file = ".upbeater/x.yml") => {
   const r = parseWorkflow(file, text);
@@ -343,7 +344,6 @@ describe("中断しても始められない時は中断しない", () => {
 });
 
 describe("手動の送信と push が重なる時", () => {
-  const ANY = DEPLOY.replace(", paths: [server/**]", "");
   const all = () => env.DB.prepare("SELECT id, event, status, conclusion, sha FROM runs ORDER BY number").all<any>().then((r) => r.results);
 
   it("最優先で待つ間に新しい push が来たら、新しい方に置き換わり、最優先を引き継ぐ", async () => {
@@ -390,5 +390,63 @@ describe("やり直し", () => {
     expect((await runRow(r.results[0].run_id)).sha).toBe(head);
     expect(JSON.parse((await jobs(r.results[0].run_id))[0].spec).top).toBeGreaterThan(0);
     expect((await runRow(a.run_id)).conclusion).toBe("failure");
+  });
+});
+
+describe("違う物を送らない・止めない・黙って消えない", () => {
+  const CANCEL = ANY.replace("cancel-in-progress: false", "cancel-in-progress: true");
+  const INPUT = DEPLOY.replace("on: { push:", "on: { manual: { inputs: { target: { default: prod } } }, push:");
+
+  it("実行中の手動の公開は、cancel-in-progress の定義でも、後の push に中断されず順番を待たせる", async () => {
+    const { c, t } = await setup({ ".upbeater/deploy.yml": CANCEL });
+    await tool(c.access, "publish_now", { repo: REPO });
+    const x = (await claim(t)).body;
+    await webhook("push", push(await commit("newer", { ".upbeater/deploy.yml": CANCEL }, { repo: REPO }), { repo: REPO }));
+    expect((await jobCall(t, x.job.id, x.job_token, "heartbeat")).body.continue).toBe(true);
+    const newer = (await env.DB.prepare("SELECT id FROM runs WHERE event = 'push'").first<{ id: string }>())!;
+    expect((await jobs(newer.id))[0].status).toBe("blocked");
+  });
+
+  it("入力を指定した実行は、送信で置き換えず、やり直しでも main の既定の送信にすり替えない", async () => {
+    const { c, t } = await setup({ ".upbeater/deploy.yml": INPUT });
+    const s = await tool(c.access, "run_workflow", { repo: REPO, workflow: ".upbeater/deploy.yml", inputs: { target: "staging" } });
+    const old = (await env.DB.prepare("SELECT id FROM runs").first<{ id: string }>())!.id;
+    expect(s.ok).toBe(true);
+    await commit("newer", { ".upbeater/deploy.yml": INPUT }, { repo: REPO });
+    await tool(c.access, "publish_now", { repo: REPO });
+    expect((await jobs(old))[0].status).toBe("queued");
+    await finish(t, (await claim(t)).body, "failure");
+    expect((await runRow(old)).conclusion).toBe("failure");
+    const r = await tool(c.access, "retry_run", { run_id: old });
+    expect([r.run_id, r.jobs]).toEqual([old, 1]);
+  });
+
+  it("送るジョブが動かずに終わった手動の実行は、同じコミットの push を止めない", async () => {
+    const { c } = await setup({ ".upbeater/deploy.yml": ANY });
+    const only = ANY.replace("    runs-on: macos\n", "    runs-on: macos\n    if: event == 'push'\n");
+    const sha = await commit("only", { ".upbeater/deploy.yml": only }, { repo: REPO });
+    await tool(c.access, "publish_now", { repo: REPO });
+    await webhook("push", push(sha, { repo: REPO }));
+    expect((await env.DB.prepare("SELECT event, status FROM runs ORDER BY number").all()).results).toEqual([{ event: "manual", status: "completed" }, { event: "push", status: "queued" }]);
+  });
+
+  it("誤りのある定義は黙って除かず、場所を返す", async () => {
+    const { c } = await setup({ ".upbeater/deploy.yml": DEPLOY });
+    await commit("broken", { ".upbeater/deploy.yml": "name: deploy\non: { push: {} }\njobs: 3\n" }, { repo: REPO });
+    const r = await tool(c.access, "publish_now", { repo: REPO }).catch((e) => ({ reason: String(e) }));
+    expect(JSON.stringify(r)).toMatch(/定義ファイルに誤りがあります（\d+ 行目/);
+  });
+
+  it("受け付けた送信が後で送れなかった時は、要対応に残す", async () => {
+    const { c } = await setup({ ".upbeater/deploy.yml": DEPLOY });
+    await commit("changed", { ".upbeater/deploy.yml": DEPLOY.replace("on: { push:", "on: { manual: { inputs: { target: { required: true } } }, push:") }, { repo: REPO });
+    await mockCall("fail", { count: 1, status: 503, path: "/contents/" });
+    expect((await tool(c.access, "publish_now", { repo: REPO })).queued).toBe(true);
+    const { runDurableObjectAlarm } = await import("cloudflare:test");
+    const id = (await env.DB.prepare("SELECT id FROM repos").first<{ id: string }>())!.id;
+    await runDurableObjectAlarm(env.REPO_COORDINATOR.get(env.REPO_COORDINATOR.idFromName(id)) as any);
+    const op = await env.DB.prepare("SELECT reason, needs_human FROM operations WHERE stage = 'send'").first<any>();
+    expect(op.needs_human).toBe(1);
+    expect(op.reason).toMatch(/^受け付けた公開を始められませんでした：/);
   });
 });

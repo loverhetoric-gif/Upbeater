@@ -1,7 +1,7 @@
 /** 失敗の理由（docs/DESIGN.md「C. 失敗の理由」）。材料は、実際の失敗のログと同じ形にした作り物（このリポジトリは公開なので、ほかのリポジトリのログを入れない） */
 import { describe, expect, it } from "vitest";
 import { diffSentence, explainDefinition, explainFailure, publishProgress, type FailureInput } from "../src/failure";
-import { clock } from "../src/failure-store";
+import { clock, runKind, runProgress } from "../src/failure-store";
 import { cleanTitle, fixPulls, streakOf } from "../src/timeline";
 import docker from "./fixtures/docker.txt?raw";
 import flutter from "./fixtures/flutter.txt?raw";
@@ -142,5 +142,29 @@ describe("文の部品", () => {
     const list = [c(629, "fix/orders-settle", 200), c(1, "fix/orders-old", 50), c(2, "fix/other", 200), c(3, "fix/orders-x", 200, "merged")];
     expect(fixPulls(list, ["test/orders.test.ts"], 100)).toEqual([{ number: 629, title: "直す 629", draft: true }]);
     expect(fixPulls(list, ["test/a.test.ts"], 100)).toEqual([]);
+  });
+});
+
+describe("複数のジョブの実行で、公開がどこまで進んだか", () => {
+  const job = (job_key: string, status: string, steps: object[], done: string[] | null, needs: string[] = []) =>
+    ({ job_key, needs: JSON.stringify(needs), status, claimed_at: done ? 1 : null, spec: JSON.stringify({ steps }), steps_json: done ? JSON.stringify(Object.fromEntries(done.map((s, idx) => [idx, { idx, status: s }]))) : null }) as any;
+  const T = [{ name: "試験", run: "npm test" }];
+  const P = [{ name: "公開", run: "npx wrangler deploy" }];
+  it("試験のジョブで止まれば公開前。1 つ目が公開済みで 2 つ目が始まる前なら、一部だけ", () => {
+    expect(runProgress([job("test", "failed", T, ["failure"]), job("deploy", "skipped", P, null, ["test"])])).toBe("before");
+    expect(runProgress([job("test", "failed", T, ["failure"]), job("go", "skipped", [{ name: "実行", run: "./go.sh" }], null, ["test"])])).toBe("before");
+    expect(runProgress([job("a", "succeeded", P, ["success"]), job("b", "failed", [...T, ...P], ["failure", "skipped"])])).toBe("partial");
+    expect(runProgress([job("a", "succeeded", P, ["success"]), job("b", "failed", P, ["failure"])])).toBe("started");
+    expect(runProgress([job("x", "failed", [{ name: "実行", run: "./go.sh" }], ["failure"])])).toBe("unknown");
+  });
+  it("公開ではないと決まった定義は、名前が公開らしくても公開とみなさない", () => {
+    const run = { workflow_file: ".upbeater/deploy-x.yml", workflow_name: "deploy-x" };
+    expect(runKind(run, [{ spec: JSON.stringify({ steps: [], kind: null }) }])).toBeNull();
+    expect(runKind(run, [{ spec: JSON.stringify({ steps: [] }) }])).toBe("deploy");
+  });
+  it("失敗しても続ける手順ではなく、Runner が理由に書いた手順を見る", () => {
+    const steps = [{ idx: 0, name: "整形の検査", status: "failure" }, { idx: 1, name: "送る", status: "failure" }] as any;
+    const f = explainFailure({ kind: "deploy", reason: "手順 2「送る」が失敗しました（終了コード 1）", steps, log: "▶ 手順 1：整形の検査\nError: lint\n✖ 失敗（終了コード 1）\n▶ 手順 2：送る\nCannot connect to the Docker daemon\n✖ 失敗（終了コード 1）\n■ 結果：失敗\n" });
+    expect([f.step, f.rule]).toEqual(["送る", "docker"]);
   });
 });

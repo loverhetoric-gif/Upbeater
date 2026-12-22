@@ -380,9 +380,10 @@ const TEST_LABEL: Record<SendKind, string> = { deploy: "公開前の試験", tes
 /** 失敗したジョブ 1 件の理由 */
 export function explainFailure(input: FailureInput): Failure {
   const r = parseReason(input.reason);
-  const failedStep = input.steps?.find((s) => s.status === "failure") ?? null;
-  const stepNo = failedStep ? failedStep.idx + 1 : (r?.no ?? null);
-  const step = failedStep?.name ?? r?.name ?? null;
+  // 失敗しても続ける手順（continue-on-error）も failure と記録されるので、Runner が理由に書いた手順を先に見る
+  const failedStep = r ? null : (input.steps?.find((s) => s.status === "failure") ?? null);
+  const stepNo = r?.no ?? (failedStep ? failedStep.idx + 1 : null);
+  const step = r?.name ?? failedStep?.name ?? null;
   const make = (f: Found): Failure => ({
     v: FAILURE_VERSION,
     step,
@@ -462,15 +463,20 @@ const NOT_PUBLISH_NAME = /確かめ|確認(?!して)|検査|待つ|試験だけ|
 
 export type PublishProgress = "before" | "started" | "after" | "unknown";
 
-/** 公開の手順の前で止まったか。見分けられない時は unknown（反映されていないとは書かない） */
-export function publishProgress(specSteps: unknown[], steps: StepState[] | null): PublishProgress {
-  if (!steps || steps.length === 0) return "unknown";
+/** 公開の手順の位置 */
+export function publishSteps(specSteps: unknown[]): number[] {
   const defs = specSteps as { name?: string; run?: string; kind?: string }[];
-  const at = defs.flatMap((s, i) => {
+  return defs.flatMap((s, i) => {
     const name = s.name ?? "";
     const byRun = typeof s.run === "string" && PUBLISH_RUN.test(s.run);
     return byRun || (PUBLISH_NAME.test(name) && (!NOT_PUBLISH_NAME.test(name) || /公開と/.test(name))) || s.kind === "distribute" ? [i] : [];
   });
+}
+
+/** 公開の手順の前で止まったか。見分けられない時は unknown（反映されていないとは書かない） */
+export function publishProgress(specSteps: unknown[], steps: StepState[] | null): PublishProgress {
+  if (!steps || steps.length === 0) return "unknown";
+  const at = publishSteps(specSteps);
   if (at.length === 0) return "unknown";
   const states = at.map((i) => steps.find((s) => s.idx === i)?.status);
   if (states.every((s) => s === undefined || s === "skipped")) return "before";

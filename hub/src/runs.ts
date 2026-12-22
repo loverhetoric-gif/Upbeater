@@ -9,9 +9,9 @@ import { enqueueCheck } from "./checks";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "./env";
 import { TERMINAL } from "./env";
 import { queueMissingNotice } from "./hubout";
-import { failureSentence } from "./failure-store";
+import { failureSentence, runKind } from "./failure-store";
 import { classifyWorkflow, enqueueDone, enqueueFailure, sendKind } from "./notify";
-import { delivered } from "./outcome";
+import { delivered, deliveredSql } from "./outcome";
 import { isPreemptible } from "./preempt";
 import { operationStatement, recordOperation } from "./operations";
 import { comboLabel, evaluateIf, expandMatrix, parseWorkflow, topoOrder, triggerMatches, type Event, type Job, type Problem, type Supersede, type Workflow } from "./workflow";
@@ -107,9 +107,10 @@ export function concurrencyGroup(group: string, e: Pick<EventInfo, "kind" | "ref
 }
 
 /** 古い実行の自動取り消しの方式（定義で省くと、公開・TestFlight は実行中も、それ以外は始まっていないものだけ。cancel-in-progress: false を明示した定義は取り消さない） */
-export function supersedeMode(w: Pick<Workflow, "file" | "name" | "supersede" | "jobs">): Supersede {
+export function supersedeMode(w: Pick<Workflow, "file" | "name" | "supersede" | "jobs" | "publish">): Supersede {
   if (w.supersede) return w.supersede;
-  const release = classifyWorkflow(w.file, w.name) !== null;
+  // publish: true だけで公開とした定義は、実行中を中断しない（名前から公開と分かる物だけの既定）
+  const release = classifyWorkflow(w.file, w.name) !== null && sendKind(w.file, w.name, w.publish) !== null;
   // ジョブの concurrency で cancel-in-progress: false を明示した定義は、実行中のものを中断しない。
   // 公開・TestFlight は始まっていない古い実行だけ取り消し、それ以外はすべて順番に実行する
   if (w.jobs.some((j) => j.concurrency && !j.concurrency.cancelInProgress)) return release ? "queued" : "off";
@@ -171,7 +172,7 @@ export const SEND_ACTOR = "send";
 async function sentByHand(env: Env, repo: RepoRow, w: Workflow, sha: string): Promise<boolean> {
   if (!sendKind(w.file, w.name, w.publish)) return false;
   return !!(await env.DB.prepare(
-    "SELECT 1 AS x FROM runs WHERE repo_id = ? AND sha = ? AND workflow_file = ? AND event = 'manual' AND actor = ? AND (status != 'completed' OR conclusion = 'success') LIMIT 1",
+    `SELECT 1 AS x FROM runs r WHERE r.repo_id = ? AND r.sha = ? AND r.workflow_file = ? AND r.event = 'manual' AND r.actor = ? AND (r.status != 'completed' OR (r.conclusion = 'success' AND ${deliveredSql("r")})) LIMIT 1`,
   )
     .bind(repo.id, sha, w.file, SEND_ACTOR)
     .first());
@@ -364,8 +365,8 @@ export async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventIn
   ];
   let order = 0;
   // 公開・TestFlight の定義は、リポジトリ × 定義ファイルごとの列で 1 件ずつ動かす
-  const lane = classifyWorkflow(w.file, w.name) ? w.file : null;
   const kind = sendKind(w.file, w.name, w.publish);
+  const lane = kind || classifyWorkflow(w.file, w.name) ? w.file : null;
   const heavy = new Map(w.jobs.map((j) => [j.id, isHeavyJob(w, j)]));
   const only = opts.jobs ? new Set(opts.jobs) : null;
   for (const j of topoOrder(w.jobs)) {
@@ -381,7 +382,7 @@ export async function createRun(env: Env, repo: RepoRow, w: Workflow, e: EventIn
         ...(j.cache ? { cache: j.cache } : {}),
         ...(heavy.get(j.id) ? { heavy: true } : {}),
         ...(lane ? { lane } : {}),
-        ...(kind ? { kind } : {}),
+        kind,
         ...(opts.forced ? { forced: true } : {}),
         ...(opts.top ? { top: opts.top } : {}),
         ...(isPreemptible(w, j) ? { preemptible: true } : {}),
@@ -499,14 +500,14 @@ async function gate(env: Env, repo: RepoRow, run: RunRow, j: JobRow, now: number
     const mine = JSON.parse(j.spec) as JobSpec;
     for (const o of older.results) {
       const theirs = JSON.parse(o.spec) as JobSpec;
+      // 始まっている公開・TestFlight は、どちらかが手動の送信なら中断せず、終わるのを待つ
+      if (o.status === "claimed" && theirs.kind && (mine.forced || theirs.forced)) continue;
       if (theirs.top && !mine.top && o.run_id !== run.id) {
         // 置き換える相手が最優先なら、最優先を引き継ぐ
         mine.top = theirs.top;
         j.spec = JSON.stringify(mine);
         await promoteRun(env, repo, run.id, theirs.top, now);
       }
-      // 手動の送信は、実行中の公開・TestFlight を中断せず、終わるのを待つ
-      if (o.status === "claimed" && mine.forced && theirs.kind) continue;
       if (o.status === "claimed") {
         await env.DB.prepare("UPDATE jobs SET cancel_requested = 1, spec = json_remove(spec, '$.preempting'), updated_at = ? WHERE id = ? AND status = 'claimed'").bind(now, o.id).run();
       } else {
@@ -556,12 +557,12 @@ async function finishRunIfDone(env: Env, repo: RepoRow, run: RunRow, jobs: JobRo
     ]);
     // 完了通知：公開・TestFlight のワークフローの成功（pull_request の検査は対象外。送るジョブが動かなかった見送りの実行は通知しない）
     if (conclusion === "success" && run.event !== "pull_request" && delivered(fresh)) {
-      const kind = classifyWorkflow(run.workflow_file, run.workflow_name);
+      const kind = runKind(run, fresh);
       if (kind) await enqueueDone(env, { repo: repo.full_name, kind, key: run.id, title: `${run.workflow_name}（実行 #${run.number}）` }, now);
     }
     // 公開・TestFlight の送信の失敗はエラーとして知らせる（手動は人が待っている。main への push は定期の拾い直しが無いので、知らせないと気づけない）。
     // 定期の判定が起こした失敗は WORLD ruler. への失敗の報告だけ
-    const failedKind = conclusion === "failure" && (run.event === "manual" || run.event === "push") ? classifyWorkflow(run.workflow_file, run.workflow_name) : null;
+    const failedKind = conclusion === "failure" && (run.event === "manual" || run.event === "push") ? runKind(run, fresh) : null;
     if (failedKind && apnsConfigured(env)) {
       await enqueueFailure(env, { repo: repo.full_name, kind: `${failedKind}_failed`, key: run.id, title: await failureSentence(env, run, fresh) }, now);
     }
@@ -633,7 +634,7 @@ export async function rerunFailed(env: Env, repo: RepoRow, runId: string, now = 
   const targets = jobs.filter((j) => keys.has(j.job_key));
   for (const j of targets) {
     await env.DB.prepare(
-      "UPDATE jobs SET status = 'waiting', reason = NULL, runner_id = NULL, job_token_hash = NULL, cancel_requested = 0, claimed_at = NULL, heartbeat_at = NULL, finished_at = NULL, updated_at = ? WHERE id = ?",
+      "UPDATE jobs SET status = 'waiting', reason = NULL, runner_id = NULL, job_token_hash = NULL, cancel_requested = 0, claimed_at = NULL, heartbeat_at = NULL, finished_at = NULL, spec = json_remove(spec, '$.top', '$.preempting'), updated_at = ? WHERE id = ?",
     )
       .bind(now, j.id)
       .run();
