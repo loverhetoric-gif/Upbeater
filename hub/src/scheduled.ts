@@ -13,6 +13,7 @@ import type { Env, JobRow, JobSpec, RepoRow } from "./env";
 import { createGitHubClient, parseRepo, type GitHubClient } from "./github";
 import { operationStatement, recordOperation } from "./operations";
 import { HEARTBEAT_TIMEOUT_MS, MAX_ATTEMPTS, RUNNER_ONLINE_MS } from "./routes/runner";
+import { HAS_WAITER } from "./runs";
 import { latestDue, parseCron, type Workflow } from "./workflow";
 
 /** 実行の上限を過ぎてから打ち切るまでの猶予（Runner 自身の打ち切りを待つ） */
@@ -114,13 +115,13 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
 }
 
 /**
- * 受け取りの待ちの上限：queued のまま QUEUE_LIMIT_MS を過ぎたジョブを取り消し、後続と concurrency の次のジョブを進める。
- * 受け取られないジョブが同じ group を塞ぎ続けない（2026-12-20、受け取る Runner のいない install-mac のジョブが 3 日 group を塞いだ）。
+ * 受け取りの待ちの上限：queued のまま QUEUE_LIMIT_MS を過ぎ、同じ concurrency の組の後ろで待っているジョブがある物を取り消し、後続と次のジョブを進める。
+ * 後ろで待っている物が無いジョブは残す（Mac が長く止まっていても、戻った後に実行する）。受け取られないジョブが同じ group を塞ぎ続けない（2026-12-20、受け取る Runner のいない install-mac のジョブが 3 日 group を塞いだ）。
  * 待ちの起点は queued になった時刻（updated_at）。blocked の順番待ちの間は数えない。
  * あわせて、先頭の無くなった組（blocked だけが残る）を見つけて次のジョブを進める。
  */
 export async function expireQueuedJobs(env: Env, now = Date.now()): Promise<number> {
-  const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ?").bind(now - QUEUE_LIMIT_MS).all<JobRow>();
+  const rows = await env.DB.prepare(`SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ? AND ${HAS_WAITER}`).bind(now - QUEUE_LIMIT_MS).all<JobRow>();
   let expired = 0;
   const hours = Math.round(QUEUE_LIMIT_MS / 3_600_000);
   for (const j of rows.results) {

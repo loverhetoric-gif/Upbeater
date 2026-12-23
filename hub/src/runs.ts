@@ -597,13 +597,16 @@ export async function afterJobFinished(env: Env, repo: RepoRow, jobId: string, n
   }
 }
 
+/** 同じ concurrency の組に順番待ちのジョブがある（jobs の行に対する条件）。受け取りの待ちの上限は、後ろを塞いでいるジョブだけを取り消す */
+export const HAS_WAITER = `concurrency_group IS NOT NULL AND EXISTS (SELECT 1 FROM jobs b WHERE b.repo_id = jobs.repo_id AND b.concurrency_group = jobs.concurrency_group AND b.status = 'blocked')`;
+
 /**
  * 受け取りの待ちの上限を過ぎたジョブを取り消し、後続と concurrency の次のジョブを進める（Coordinator の直列の処理の中で呼ぶ）。
  * 取り消しと後続の処理を同じ直列の処理で行うので、呼び出しが届かなければ何も変わらず、次の定期処理でやり直す。
  */
 export async function expireQueuedJob(env: Env, repo: RepoRow, jobId: string, reason: string, now = Date.now()): Promise<boolean> {
-  // 取り消しの間に受け取られた物は変えない
-  const r = await env.DB.prepare("UPDATE jobs SET status = 'cancelled', reason = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued'")
+  // 取り消しの間に受け取られた物と、後ろの順番待ちが無くなった物は変えない
+  const r = await env.DB.prepare(`UPDATE jobs SET status = 'cancelled', reason = ?, finished_at = ?, updated_at = ? WHERE id = ? AND status = 'queued' AND ${HAS_WAITER}`)
     .bind(reason, now, now, jobId)
     .run();
   if ((r.meta.changes ?? 0) !== 1) return false;

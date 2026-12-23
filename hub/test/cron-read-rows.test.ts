@@ -1,6 +1,7 @@
 // 定期処理（5 分ごと）の D1 読み取り行数（meta.rows_read）を測る。全件走査に戻ったらここで気づく
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { HAS_WAITER } from "../src/runs";
 
 const DAY = 86_400_000;
 
@@ -44,7 +45,7 @@ async function seed(now: number) {
 
 const Q = (now: number): Record<string, { sql: string; binds: unknown[]; limit: number }> => ({
   "sweepJobs: claimed": { sql: "SELECT * FROM jobs WHERE status = 'claimed'", binds: [], limit: 3 },
-  "expireQueuedJobs: queued": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ?", binds: [now - DAY], limit: 6 },
+  "expireQueuedJobs: queued": { sql: `SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ? AND ${HAS_WAITER}`, binds: [now - DAY], limit: 6 },
   "noticeWaitingJobs: queued": { sql: "SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?", binds: [now], limit: 6 },
   "dispatchCloudRunners: queued": {
     sql: `SELECT j.* FROM jobs j WHERE j.status = 'queued' AND j.updated_at < ? AND (j.cloud_dispatched_at IS NULL OR j.cloud_dispatched_at < ?)
