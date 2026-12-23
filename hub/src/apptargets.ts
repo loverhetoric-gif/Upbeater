@@ -53,6 +53,16 @@ export function isLocalMacInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick
   return isMacInstallJob({ steps });
 }
 
+/**
+ * 手順がスクリプトの中にあり、手順の文からは Mac の入れ替えと分からないジョブ（固定の一覧。リポジトリ・定義・ジョブで指定する）。
+ * 専用の枠の見分けだけに使う（マージ後に起こすものを決める isMacInstallJob は変えない）
+ */
+const SCRIPT_MAC_INSTALLS = new Set([
+  "loverhetoric-gif/upbeater .upbeater/hub-local.yml install",
+  "loverhetoric-gif/lovers-factory. .upbeater/update.yml update",
+]);
+export const isScriptMacInstallJob = (repo: string, file: string, jobKey: string): boolean => SCRIPT_MAC_INSTALLS.has(`${repo} ${file} ${jobKey}`);
+
 /** iPhone に入れるジョブか：TestFlight の定義のジョブ、または組み込みアクション install-ios */
 export function isIphoneInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
   if (classifyWorkflow(w.file, w.name) === "testflight") return true;

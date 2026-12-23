@@ -4,7 +4,7 @@
  */
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { planAfterMerge, isLocalMacInstallJob, isMacInstallJob } from "../src/apptargets";
+import { planAfterMerge, isLocalMacInstallJob, isScriptMacInstallJob, isMacInstallJob } from "../src/apptargets";
 import type { Env } from "../src/env";
 import { queueMissingNotice, runHubOut } from "../src/hubout";
 import { parseWorkflow, type Workflow } from "../src/workflow";
@@ -322,6 +322,75 @@ describe("Mac の入れ替え専用の枠（install_only の受け取り）", ()
     const ok = job("flutter build macos\nditto build/App.app /Applications/App.app") as any;
     expect(isLocalMacInstallJob(w, ok)).toBe(true);
     expect(isLocalMacInstallJob({ file: ".upbeater/testflight.yml", name: "testflight" }, ok)).toBe(false);
+  });
+});
+
+describe("専用の枠：組の先頭と、スクリプトで入れ替えるジョブ", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return r.status === 204 ? null : ((await r.json()) as any);
+  };
+  const grouped = (name: string, job: string, run: string) => `name: ${name}
+on: { push: { branches: [main] } }
+jobs:
+  ${job}:
+    runs-on: linux
+    concurrency: { group: component, cancel-in-progress: false }
+    steps: [{ run: "${run}" }]
+`;
+  const INSTALL_RUN = "xcodebuild -scheme A build && ditto build/A.app /Applications/A.app";
+
+  it("後ろに入れ替えを待たせている見張りを渡し、続けて入れ替えを渡す。見張りだけなら渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    expect(await claimInstall(t)).toBeNull();
+    await pushAndRun("b", { ".upbeater/put.yml": grouped("put", "put", INSTALL_RUN) });
+    const watch = await claimInstall(t);
+    expect(watch.job.job_key).toBe("watch");
+    await finish(t, watch);
+    expect((await claimInstall(t)).job.job_key).toBe("put");
+  });
+
+  it("組の後ろが入れ替えでなければ渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    await pushAndRun("b", { ".upbeater/other.yml": grouped("other", "other", "make") });
+    expect(await claimInstall(t)).toBeNull();
+  });
+
+  it("入れ替えのジョブがあれば、古い組の先頭より先に渡す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    await pushAndRun("b", { ".upbeater/put.yml": grouped("put", "put", INSTALL_RUN) });
+    await pushAndRun("c", { ".upbeater/direct.yml": grouped("direct", "direct", INSTALL_RUN).replace("group: component", "group: direct") });
+    expect((await claimInstall(t)).job.job_key).toBe("direct");
+  });
+
+  it("固定の一覧のジョブは、同じ定義の別のジョブが受け取り済みでも渡す", async () => {
+    const repo = "loverhetoric-gif/lovers-factory.";
+    await registerRepo({ repo });
+    const t = await registerRunner(["linux"]);
+    const files = { ".upbeater/update.yml": "name: update\non: { push: { branches: [main] } }\njobs:\n  check:\n    runs-on: linux\n    steps: [{ run: make }]\n  update:\n    runs-on: linux\n    steps: [{ run: bash scripts/install-mac.sh }]\n" };
+    const merged = async (label: string) => {
+      const s = await commit(label, files, { repo });
+      await webhook("push", push(s, { repo }));
+    };
+    await merged("a");
+    const first = [(await claim(t)).body, (await claim(t)).body];
+    await finish(t, first.find((c) => c.job.job_key === "update"));
+    // 前の実行の check は受け取り済みのまま、次の実行の update を渡す
+    await merged("b");
+    expect((await claimInstall(t)).job.job_key).toBe("update");
+  });
+
+  it("固定の一覧はリポジトリ・定義・ジョブがそろった時だけ", () => {
+    expect(isScriptMacInstallJob("loverhetoric-gif/upbeater", ".upbeater/hub-local.yml", "install")).toBe(true);
+    expect(isScriptMacInstallJob("loverhetoric-gif/lovers-factory.", ".upbeater/update.yml", "update")).toBe(true);
+    expect(isScriptMacInstallJob("loverhetoric-gif/lovers-factory.", ".upbeater/update.yml", "check")).toBe(false);
+    expect(isScriptMacInstallJob("acme/widget", ".upbeater/update.yml", "update")).toBe(false);
   });
 });
 
