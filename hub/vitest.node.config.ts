@@ -18,7 +18,8 @@ export default defineConfig(async () => ({
   },
   test: {
     environment: "node",
-    setupFiles: ["./test/setup.ts"],
+    // Mac が混んでいる時に、中身は正しい試験が既定の 5 秒で時間切れになり、Hub の入れ替えが止まった（2026-12-24）。上限だけを長くする
+    setupFiles: ["./test/setup.ts"], testTimeout: 60_000, hookTimeout: 60_000,
     include: ["test/**/*.test.ts"],
     exclude: ["test/read-rows.test.ts", "test/write-rows.test.ts", "test/cron-read-rows.test.ts", "**/node_modules/**"],
     provide: { bindings: await testBindings() },
