@@ -11,7 +11,7 @@ import type { Env, RepoRow } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient, type WorkflowFile } from "./github";
 import { enqueueFailure } from "./notify";
 import { recordOperation } from "./operations";
-import { advanceRun, afterJobFinished, cancelRun, createRuns, promoteRun, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
+import { advanceRun, afterJobFinished, cancelRun, createRuns, expireQueuedJob, releaseGroup, promoteRun, dispatchAfterMerge, loadNamedBranchFiles, needsNamedBranchCheck, rerunFailed, skipEventForLocalChecks, SUPERSEDE_WINDOW_MS, type CreatedRun, type EventInfo } from "./runs";
 import { sendMessage, sendNow, storedWorkflows, sendTargets, type BrokenDefinition, type SendRequest, type SendResult } from "./send";
 import { latestDue, parseCron, parseWorkflow } from "./workflow";
 
@@ -118,6 +118,15 @@ export class RepoCoordinator extends DurableObject<Env> {
         await this.serial(() => advanceRun(this.env, repo, String(body.run_id)));
         await flushChecks(this.env).catch(() => undefined);
         await autoMergeAfterRun(this.env, createGitHubClient(this.env), repo.id, { run_id: String(body.run_id) }).catch(() => undefined);
+        return Response.json({ ok: true });
+      case "/expire-queued": {
+        const expired = await this.serial(() => expireQueuedJob(this.env, repo, String(body.job_id), String(body.reason), Number(body.now) || Date.now()));
+        await flushChecks(this.env).catch(() => undefined);
+        return Response.json({ ok: true, expired });
+      }
+      case "/release-group":
+        await this.serial(() => releaseGroup(this.env, repo, String(body.group)));
+        await flushChecks(this.env).catch(() => undefined);
         return Response.json({ ok: true });
       case "/cancel":
         await this.serial(() => cancelRun(this.env, repo, String(body.run_id)));

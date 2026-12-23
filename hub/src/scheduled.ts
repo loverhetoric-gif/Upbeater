@@ -20,6 +20,8 @@ export const TIMEOUT_GRACE_MS = 60_000;
 /** この時間、受け取る Runner がいなければ通知する */
 export const NO_RUNNER_NOTICE_MS = 30 * 60_000;
 export const RECONCILE_INTERVAL_MS = 10 * 60_000;
+/** Runner が受け取らないまま待てる上限（GitHub Actions のセルフホスト Runner の待ちの上限と同じ 24 時間）。過ぎたら取り消して concurrency の組を空ける */
+export const QUEUE_LIMIT_MS = 24 * 60 * 60_000;
 
 /** 定義ファイルの schedule を評価する。抜けた回（Hub の停止中など）は、何回分抜けても一度だけ実行する */
 export async function runSchedules(env: Env, now = Date.now()): Promise<number> {
@@ -111,6 +113,44 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
   return { lost, timedOut };
 }
 
+/**
+ * 受け取りの待ちの上限：queued のまま QUEUE_LIMIT_MS を過ぎたジョブを取り消し、後続と concurrency の次のジョブを進める。
+ * 受け取られないジョブが同じ group を塞ぎ続けない（2026-12-20、受け取る Runner のいない install-mac のジョブが 3 日 group を塞いだ）。
+ * 待ちの起点は queued になった時刻（updated_at）。blocked の順番待ちの間は数えない。
+ * あわせて、先頭の無くなった組（blocked だけが残る）を見つけて次のジョブを進める。
+ */
+export async function expireQueuedJobs(env: Env, now = Date.now()): Promise<number> {
+  const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND updated_at < ?").bind(now - QUEUE_LIMIT_MS).all<JobRow>();
+  let expired = 0;
+  const hours = Math.round(QUEUE_LIMIT_MS / 3_600_000);
+  for (const j of rows.results) {
+    const reason = `Runner が ${hours} 時間受け取らなかったため取り消しました（ラベル ${(JSON.parse(j.runs_on) as string[]).join("・")}）`;
+    // 取り消しと後続・concurrency の次のジョブの開放は、Coordinator の直列の処理で一度に行う（届かなければ何も変えず、次の回でやり直す）
+    let done = false;
+    try {
+      done = (await coordinatorCall<{ expired?: boolean }>(env, j.repo_id, "/expire-queued", { job_id: j.id, reason, now })).expired === true;
+    } catch {
+      console.error("待ちの上限を過ぎたジョブを取り消せませんでした。次の回でやり直します", j.id);
+      continue;
+    }
+    if (!done) continue;
+    expired++;
+    await recordOperation(env, { owner_id: j.owner_id, repo_id: j.repo_id, run_id: j.run_id, job_id: j.id, kind: "job", stage: "queue_expired", status: "failed", reason, needs_human: true });
+  }
+  // 先頭の無くなった組（順番待ちだけが残り、待ち行列・実行中のジョブが無い）は次のジョブを進める。
+  // 取り消しの後の処理が途中で失敗した時もここで直る（releaseGroup は何度呼んでも同じ結果になる）
+  const stuck = await env.DB.prepare(
+    `SELECT DISTINCT b.repo_id, b.concurrency_group FROM jobs b WHERE b.status = 'blocked' AND b.concurrency_group IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.repo_id = b.repo_id AND a.concurrency_group = b.concurrency_group AND a.status IN ('queued', 'claimed'))`,
+  ).all<{ repo_id: string; concurrency_group: string }>();
+  for (const g of stuck.results) {
+    await coordinatorCall(env, g.repo_id, "/release-group", { group: g.concurrency_group }).catch(() =>
+      console.error("先頭の無くなった組を進められませんでした。次の回でやり直します", g.concurrency_group),
+    );
+  }
+  return expired;
+}
+
 /** 受け取る Runner がいないまま待っているジョブを一度だけ通知する（Linux はクラウド Runner が受け取る。macOS 専用などは復帰を待つ） */
 export async function noticeWaitingJobs(env: Env, now = Date.now()): Promise<number> {
   const rows = await env.DB.prepare("SELECT * FROM jobs WHERE status = 'queued' AND waiting_notified = 0 AND created_at < ?").bind(now - NO_RUNNER_NOTICE_MS).all<JobRow>();
@@ -174,6 +214,8 @@ export async function runCron(env: Env, now = Date.now()): Promise<void> {
     ["schedules", () => runSchedules(env, now)],
     ["sweep", () => sweepJobs(env, now)],
     ["notice", () => noticeWaitingJobs(env, now)],
+    // 受け取られないまま 24 時間を過ぎたジョブを取り消し、concurrency の組を空ける
+    ["queue-limit", () => expireQueuedJobs(env, now)],
     // 自動マージの予約（DB の検査結果がそろったものだけ GitHub を読む。定期の問い合わせはしない）
     ["auto-merge", () => sweepAutoMerges(env, createGitHubClient(env), now)],
     // 取りこぼしの照合は GitHub を 10 分ごとに読むので、既定では動かさない（RECONCILE_GITHUB="1" のときだけ）。

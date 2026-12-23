@@ -1,7 +1,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, HEARTBEAT_WRITE_INTERVAL_MS, MAX_ATTEMPTS, RUNNER_ONLINE_MS, RUNNER_SEEN_INTERVAL_MS } from "../src/routes/runner";
-import { noticeWaitingJobs, sweepJobs } from "../src/scheduled";
+import { expireQueuedJobs, noticeWaitingJobs, QUEUE_LIMIT_MS, sweepJobs } from "../src/scheduled";
 import { claim, finish, jobCall, jobsOf, ORIGIN, pushAndRun, registerRepo, registerRunner } from "./helpers";
 
 const one = (extra = "") => `on: { push: { branches: [main] } }\njobs:\n  build:\n    runs-on: linux\n${extra}    steps: [{ run: make }]\n`;
@@ -193,5 +193,80 @@ describe("心拍の途絶と時間超過", () => {
     expect(op).toMatchObject({ needs_human: 1, reason: expect.stringContaining("macos") });
     const mac = await registerRunner(["macos"]);
     expect((await claim(mac)).status).toBe(200); // 復帰したら受け取れる
+  });
+});
+
+describe("受け取りの待ちの上限（受け取られないジョブが concurrency の組を塞ぎ続けない）", () => {
+  const mac = `on: { push: { branches: [main] } }\njobs:\n  mac:\n    runs-on: macos\n    concurrency: { group: install-mac, cancel-in-progress: false }\n    steps: [{ run: install }]\n`;
+  const st = async () => (await jobsOf()).map((j) => j.status);
+
+  it("上限は GitHub Actions のセルフホスト Runner と同じ 24 時間", () => {
+    expect(QUEUE_LIMIT_MS).toBe(24 * 60 * 60_000);
+  });
+
+  it("受け取る Runner のいないまま 24 時間を過ぎた先頭は取り消し、同じ group の次を待ち行列に進める", async () => {
+    await registerRepo();
+    await pushAndRun("a", { ".upbeater/install.yml": mac });
+    await pushAndRun("b", { ".upbeater/install.yml": mac });
+    await pushAndRun("c", { ".upbeater/install.yml": mac });
+    expect(await st()).toEqual(["queued", "blocked", "blocked"]);
+    // 上限の前は何もしない
+    expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS - 60_000)).toBe(0);
+    expect(await st()).toEqual(["queued", "blocked", "blocked"]);
+    // 上限を過ぎた先頭だけを取り消す。順番待ち（blocked）の間は数えない
+    const later = Date.now() + QUEUE_LIMIT_MS + 60_000;
+    expect(await expireQueuedJobs(env, later)).toBe(1);
+    const [a] = await jobsOf();
+    expect(a).toMatchObject({ status: "cancelled", reason: expect.stringContaining("24 時間受け取らなかった") });
+    expect(await st()).toEqual(["cancelled", "queued", "blocked"]);
+    const op = await env.DB.prepare("SELECT needs_human FROM operations WHERE stage = 'queue_expired'").first<{ needs_human: number }>();
+    expect(op?.needs_human).toBe(1);
+    // 進めたばかりの次のジョブは、待ち行列に入った時から数え直す（開放は実際の時刻で行われる）
+    expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS - 60_000)).toBe(0);
+    expect(await st()).toEqual(["cancelled", "queued", "blocked"]);
+    // Runner が戻れば次のジョブを受け取れる
+    const t = await registerRunner(["macos"]);
+    const c = (await claim(t)).body;
+    expect(c.job.run_number).toBe(2);
+    expect(await st()).toEqual(["cancelled", "claimed", "blocked"]);
+  });
+
+  it("先頭の無くなった組（取り消しの後の処理が途中で止まった時など）は、次の回で次のジョブを進める", async () => {
+    await registerRepo();
+    await pushAndRun("a", { ".upbeater/install.yml": mac });
+    await pushAndRun("b", { ".upbeater/install.yml": mac });
+    // 後続の処理を通さずに先頭だけが取り消された状態
+    const [a] = await jobsOf();
+    await env.DB.prepare("UPDATE jobs SET status = 'cancelled' WHERE id = ?").bind(a.id).run();
+    expect(await st()).toEqual(["cancelled", "blocked"]);
+    expect(await expireQueuedJobs(env)).toBe(0);
+    expect(await st()).toEqual(["cancelled", "queued"]);
+  });
+
+  it("受け取られた（実行中の）ジョブは待ちの上限で取り消さない（時間超過・心拍の途絶の扱いのまま）", async () => {
+    await registerRepo();
+    const t = await registerRunner(["macos"]);
+    await pushAndRun("a", { ".upbeater/install.yml": mac });
+    const c = (await claim(t)).body;
+    await env.DB.prepare("UPDATE jobs SET updated_at = 0").run();
+    expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS + 60_000)).toBe(0);
+    expect(await st()).toEqual(["claimed"]);
+    expect((await finish(t, c)).status).toBe(200);
+  });
+
+  it("心拍の途絶で待ち行列に戻ったジョブは、戻った時から数え直す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["macos"]);
+    await pushAndRun("a", { ".upbeater/install.yml": mac });
+    await claim(t);
+    // 受け取りから 23 時間後に心拍が途絶えた（時間超過にはならない長さの定義と見なすため、上限を延ばす）
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.timeout', 100000)").run();
+    const lostAt = Date.now() + QUEUE_LIMIT_MS - 60 * 60_000;
+    await env.DB.prepare("UPDATE jobs SET heartbeat_at = ?").bind(lostAt - 3 * 60_000).run();
+    expect(await sweepJobs(env, lostAt)).toMatchObject({ lost: 1 });
+    expect(await st()).toEqual(["queued"]);
+    // 最初に作られてから 24 時間を過ぎても、待ち行列に戻ってからは 24 時間たっていない
+    expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS + 60_000)).toBe(0);
+    expect(await expireQueuedJobs(env, lostAt + QUEUE_LIMIT_MS + 60_000)).toBe(1);
   });
 });
