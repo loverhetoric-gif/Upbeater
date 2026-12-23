@@ -177,7 +177,7 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 
 ### 承認後のマージのエンドポイントと削除の手段
 
-- **WORLD ruler. はもう使わない（2026-12-05 から Mac の gh でマージ）**。WORLD ruler. は作業場所での試験の通過を確かめてから、利用者の Mac の `gh` で PR をマージする。このエンドポイント・`merge_pr`・自動マージは消さずに残す（WORLD ruler. 以外の経路と、元に戻す時のため）
+- **WORLD ruler. はもう使わない（2026-12-05 から Mac の gh でマージ）**。WORLD ruler. は作業場所での試験の通過を確かめてから、利用者の Mac の `gh` で PR をマージする。このエンドポイント・`merge_pr`・自動マージは消さずに残す（対象でないリポジトリと、元に戻す時のため）。WORLD ruler. だけに任せるリポジトリでは断る（下の「マージを WORLD ruler. だけに任せるリポジトリ」）
 - `POST /v1/release-merge`：外部の承認の仕組み（WORLD ruler. の release）が、利用者の承認の後にマージを依頼するエンドポイント。認証は `/mcp` と同じ（接続用トークン `upb_m_`、または OAuth の `upb_at_`）。本体は `{repo, number, request_id}`（`request_id` は必須）。未登録のリポジトリは自動登録して、`mergePrOp` に `request_id` を付けて実行する。同じ `request_id` の再依頼は、完了済みなら完了済みの結果を返す（二重にマージしない）。同じ `request_id` で別の内容は拒否する。答えは `{ok:true, merged:true, note?}` か `{ok:false, merged:false, reason, code, retryable, needs_human}`（`reason` は日本語。値・トークンは出さない）。認証の失敗は 401、入力の誤りは 400、マージの失敗は 200 で `ok:false`
 - **マージを断る時の文面（全経路で共通。`hub/src/refusal.ts`）**：`merge_pr`・`ship_change`・`/v1/release-merge`・自動マージの予約と評価など、マージを断る・止める・待たせる全ての経路は、理由が何であっても、次の 4 点を日本語の 1 つの文章で返す。状態（例：「下書きです」）を言うだけで終わらせない。
   1. 何を止めたか：リポジトリ名と PR 番号・題名（題名は 60 文字まで）
@@ -193,7 +193,23 @@ Hub に MCP サーバー（`/mcp`）を持たせ、claude.ai のコネクタと�
 
 claude.ai の GitHub コネクタでは、PR 作成時の確認画面が読み込めず作業が止まる事象が起きた。Upbeater は自前の GitHub App で、ブランチ作成 → コミット → PR → マージを一続きで実行する。失敗しても止まらず、フェーズ・理由・再試行の可否を返す。操作できるリポジトリは、既存の認証（`ALLOWED_GITHUB_USERS`）と GitHub App が届くものすべてで、`register_repo` による事前の登録は要らない（未登録のリポジトリは、操作の時にその場で自動登録する：行の作成と既定ブランチの定義・定期実行の写しの読み込み。登録の作業は利用者に見せない）。GitHub App が届かないリポジトリは `app_not_installed`（日本語の理由）で断る。`register_repo` は互換のために残し、登録済みなら定義を読み直すだけ。リポジトリを指定するすべての道具が、未登録なら自動登録する（読むだけ・消すだけの道具も含む）。main への直接書き込みは禁止する。
 
+## マージを WORLD ruler. だけに任せるリポジトリ（2026-12-24）
+
+WORLD ruler. の検査（作業場所での試験・根拠・不具合の直しの洗い出し）を通らずに main に入る道を減らすため、設定に書いたリポジトリでは、Upbeater からのマージを理由付きで断る（world-rulers/SPEC-747 の（3）。`hub/src/mergegate.ts`）。Upbeater の公開・ビルド・PR の作成は変えない。
+
+- **設定**：`hub/wrangler.jsonc` の vars。どちらかが空なら何も断らない
+  - `MERGE_GATE_REPOS`：対象（カンマ区切り。`owner/name` か、持ち主の全部の `owner/*`。大文字小文字と末尾のピリオドの違いは同じとみなす）。GitHub の古い名前からも届くため、持ち主の単位で書く
+  - `MERGE_GATE_ENTRIES`：断る口（`auto_merge`・`merge_pr`・`ship_change`）。`/v1/release-merge` は `merge_pr` に含む
+- **戻し方**：戻す口を `MERGE_GATE_ENTRIES` から外して main に入れる（空にすると全部戻る）。hub-local が Hub を入れ替えて効く。リポジトリごとの自動マージの設定（`auto_merge_enabled`）は変えていないので、戻す値は無い
+- **切り替えの置き場**：main に入る変更だけ。MCP のツールと管理 API には切り替えを置かない（AI が自分で切り替えて抜けられないようにする）。`list_repos` の `merge_gate` で、断る口が見える
+- **`merge_pr`・`ship_change`**：code `merge_gate` で断る。`ship_change` は PR まで作り、`details` に番号とアドレスを返す。PR は下書きにしない（WORLD ruler. の見回りは下書きを拾わないため）
+- **断らない物**：マージ済み・閉じた PR、既定のブランチに入らない PR（積み上げの PR。main に入る時に WORLD ruler. の検査を通る）
+- **自動マージ**：`auto_merge: true` は PR だけ作って予約を断る。下書きでない PR が開いた時は、断った記録を `auto_merges`・operations に残し（code `merge_gate`）、マージはしない
+- **残った PR を黙って止めない**：断ってから 60 分（`GATE_NOTICE_MS`）たっても下書きでないまま開いていれば、WORLD ruler. の流れに乗っていないとみなし、要対応に 1 度出す（`merge_gate_left`）。WORLD ruler. の見回りが拾わない PR（検査の定義が無い・見回りの始めから開いている・開いている PR が 100 件を超える・Mac に作業コピーが無い）もここで分かる。60 分は、見回りの間隔（5 分）と担当の起動の順番待ちより長く取った。別のリポジトリから出た PR は、前から自動ではマージしない。流れに乗せる方法は断りの文に書く
+
 ## 検査通過後の自動マージ
+
+（「マージを WORLD ruler. だけに任せるリポジトリ」で `auto_merge` を断っている間は、この章のマージは行わない）
 
 AI のセッションが `merge_pr` を呼ぶと、利用者側の自動の安全判定で止められる。利用者の設定（許可リスト）を変えさせる作りは採らない。代わりに「マージを AI が行う」のをやめ、「持ち主が事前に有効にした規則に従って、Upbeater 自身がマージする」（GitHub の auto-merge と同じ考え方）。
 

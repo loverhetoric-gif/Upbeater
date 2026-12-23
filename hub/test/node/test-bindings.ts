@@ -50,5 +50,8 @@ export async function testBindings(): Promise<Record<string, string>> {
     LIFELIVE_EVENTS_URL: "",
     // 既存の試験は今まで通りの動き（検査を Upbeater で動かす）で確かめる。オンの動きは test/local-checks.test.ts で確かめる
     LOCAL_CHECKS: "0",
+    // マージの口はどれも断らない状態で確かめる。断る動きは test/merge-gate.test.ts で確かめる
+    MERGE_GATE_REPOS: "",
+    MERGE_GATE_ENTRIES: "",
   };
 }

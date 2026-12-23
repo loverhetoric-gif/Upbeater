@@ -42,6 +42,10 @@
     // 検査は手元で行う（既定オン。"0" で今まで通り PR・枝の push でも検査を動かす）。オンの間は PR と既定の枝以外への push で実行を作らず、
     // 既定の枝への push では枝の指定の無い push の定義（すべての push で動く検査）だけを動かさない。docs/DESIGN.md「検査は手元で行う」
     "LOCAL_CHECKS": "1",
+    // マージを WORLD ruler. だけに任せるリポジトリと、断る口（auto_merge・merge_pr・ship_change のカンマ区切り。merge_pr は /v1/release-merge を含む）。
+    // 元に戻す時は、戻す口を MERGE_GATE_ENTRIES から外して main に入れる（空にすると全部戻る）。docs/DESIGN.md「マージを WORLD ruler. だけに任せるリポジトリ」
+    "MERGE_GATE_REPOS": "loverhetoric-gif/*",
+    "MERGE_GATE_ENTRIES": "auto_merge",
     // HUB の受け口（hubin.ts の POST /hub）を受けるホスト名（カンマ区切り）。Mac の Hub の Cloudflare Tunnel の公開のホスト名で、
     // WORLD ruler. の中継の UPBEATER_RESOLVE と同じ値。内部の住所（upbeater.internal）は書かなくても受ける。ほかのホスト名は 404
     "HUB_IN_HOSTS": "upbeater-local.loverhetoric.com",

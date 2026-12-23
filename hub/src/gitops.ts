@@ -12,6 +12,7 @@ import type { Env } from "./env";
 import { GitHubError, parseRepo, type GitHubClient, type PullRequest, type RepoRef, type TreeEntry } from "./github";
 import { evaluateAutoMerge, reserveAutoMerge, type MergeMethod } from "./automerge";
 import type { RepoRow } from "./env";
+import { mergeGated, type MergeEntry } from "./mergegate";
 import { recordOperation } from "./operations";
 import { syncDefaultBranchDefinitions } from "./coordinator";
 import { refusalParts, refusalText, REFUSALS, type RefusalBody, type RefusalTarget } from "./refusal";
@@ -369,7 +370,22 @@ async function stagePull(ctx: OpContext, r: Stages, repo: RepoRef, head: string,
   return pr;
 }
 
-async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase"): Promise<string> {
+/**
+ * マージを WORLD ruler. だけに任せるリポジトリ（mergegate.ts）で、既定のブランチへのマージを断る。
+ * マージ済み・閉じた PR と、既定のブランチに入らない PR（積み上げの PR。後で既定のブランチへ出す時に WORLD ruler. の検査を通る）は今までどおり
+ */
+async function refuseGated(ctx: OpContext, repo: RepoRef, n: number, entry: MergeEntry, target: () => RefusalTarget, setTitle: (t: string) => void): Promise<void> {
+  const full = `${repo.owner}/${repo.name}`;
+  if (!mergeGated(ctx.env, entry, full)) return;
+  const pr = await ctx.gh.getPull(repo, n);
+  if (pr.title) setTitle(pr.title);
+  if (pr.merged || pr.state !== "open") return;
+  const row = await ctx.env.DB.prepare("SELECT default_branch FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ default_branch: string }>();
+  if (row && pr.base_ref !== row.default_branch) return;
+  throw refuse("merge_gate", target(), REFUSALS.gated("PR は残してあります。マージも公開もまだ行われていません"), { details: { entry, pr_number: n, pr_url: pr.html_url } });
+}
+
+async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase", entry: MergeEntry): Promise<string> {
   r.stage = "merge_pr";
   if (typeof r.state.merged_sha === "string") return r.state.merged_sha;
   const full = `${repo.owner}/${repo.name}`;
@@ -377,6 +393,7 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
   let title: string | undefined;
   const target = (): RefusalTarget => ({ repo: full, number: n, title });
   try {
+    await refuseGated(ctx, repo, n, entry, target, (t) => (title = t));
     return await mergeLoop(ctx, r, repo, n, method, target, (t) => (title = t));
   } catch (e) {
     // GitHub の失敗も、理由と進め方つきで返す（OpError はすでに 4 点が入っている）
@@ -464,6 +481,17 @@ async function mergeLoop(ctx: OpContext, r: Stages, repo: RepoRef, n: number, me
 /** 自動マージを予約する（冪等）。予約したらすぐ 1 度評価する（検査が済んでいる PR はそのままマージされる） */
 async function stageAutoMerge(ctx: OpContext, r: Stages, repo: RepoRef, pr: PullRequest, method: MergeMethod | undefined): Promise<Record<string, unknown>> {
   r.stage = "auto_merge";
+  const full = `${repo.owner}/${repo.name}`;
+  if (mergeGated(ctx.env, "auto_merge", full)) {
+    // PR は今までどおり作り、予約だけを断る。断った記録は operations に残す
+    const reason = refusalText({ repo: full, number: pr.number, title: pr.title }, REFUSALS.gated("PR は作ってあります。自動マージの予約はしていません"), "auto_merge");
+    if (!r.state.auto_merge_refused) {
+      const id = await ctx.env.DB.prepare("SELECT id FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ id: string }>();
+      await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id?.id ?? null, kind: "auto_merge", stage: "refused", status: "ok", reason, detail: { code: "merge_gate", pr_number: pr.number, request_id: r.request_id } });
+      await r.done("auto_merge_refused", { auto_merge_refused: true });
+    }
+    return { reserved: false, code: "merge_gate", reason };
+  }
   const row = await assertAutoMergeEnabled(ctx, repo);
   if (!r.state.auto_merge_reserved) {
     const fresh = await ctx.gh.getPull(repo, pr.number);
@@ -514,7 +542,7 @@ export async function openPrOp(
     checkBranchName(a.head);
     if (a.base) checkBranchName(a.base);
     await assertAllowed(ctx, repo);
-    if (a.auto_merge) await assertAutoMergeEnabled(ctx, repo);
+    if (a.auto_merge && !mergeGated(ctx.env, "auto_merge", `${repo.owner}/${repo.name}`)) await assertAutoMergeEnabled(ctx, repo);
     const pr = await stagePull(ctx, r, repo, a.head, a.base, a.title, a.body ?? "");
     const out: Record<string, unknown> = { number: pr.number, url: pr.html_url, base: r.state.base_branch };
     if (a.auto_merge) out.auto_merge = await stageAutoMerge(ctx, r, repo, pr, a.method);
@@ -544,7 +572,7 @@ async function refuseMergeSetup(ctx: OpContext, repoName: string, n: number): Pr
 export async function mergePrOp(ctx: OpContext, a: { repo: string; number: number; method?: "merge" | "squash" | "rebase"; request_id?: string }): Promise<OpResult> {
   return runRequest(ctx, "merge_pr", a.request_id, { repo: a.repo.toLowerCase(), number: a.number, method: a.method }, async (r) => {
     const repo = await refuseMergeSetup(ctx, a.repo, a.number);
-    const sha = await stageMerge(ctx, r, repo, a.number, a.method ?? "squash");
+    const sha = await stageMerge(ctx, r, repo, a.number, a.method ?? "squash", "merge_pr");
     return { number: a.number, merged: true, merge_commit_sha: sha };
   });
 }
@@ -584,7 +612,7 @@ export async function shipChangeOp(ctx: OpContext, a: ShipInput, tool = "ship_ch
       );
     }
     await assertAllowed(ctx, repo);
-    if (a.auto_merge) await assertAutoMergeEnabled(ctx, repo);
+    if (a.auto_merge && !mergeGated(ctx.env, "auto_merge", `${repo.owner}/${repo.name}`)) await assertAutoMergeEnabled(ctx, repo);
     await stageBranch(ctx, r, repo, a.branch, a.base);
     await stageCommit(ctx, r, repo, a.branch, a.message ?? a.title, a.files);
     const pr = await stagePull(ctx, r, repo, a.branch, a.base, a.title, a.body ?? "");
@@ -593,7 +621,7 @@ export async function shipChangeOp(ctx: OpContext, a: ShipInput, tool = "ship_ch
       out.auto_merge = await stageAutoMerge(ctx, r, repo, pr, a.method);
       out.merged = false;
     } else if (a.merge !== false) {
-      out.merge_commit_sha = await stageMerge(ctx, r, repo, pr.number, a.method ?? "squash");
+      out.merge_commit_sha = await stageMerge(ctx, r, repo, pr.number, a.method ?? "squash", "ship_change");
       out.merged = true;
     }
     return out;

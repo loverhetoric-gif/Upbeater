@@ -32,6 +32,9 @@ export interface Env {
    * オンの間は、PR と既定の枝以外への push では実行を作らず、既定の枝への push では枝の指定の無い push の定義だけを動かさない
    */
   LOCAL_CHECKS?: string;
+  /** マージを WORLD ruler. だけに任せるリポジトリ（カンマ区切り。owner/name か owner/*）と、断る口（auto_merge・merge_pr・ship_change）。どちらかが空なら断らない。mergegate.ts */
+  MERGE_GATE_REPOS?: string;
+  MERGE_GATE_ENTRIES?: string;
   /** HUB の受け口（hubin.ts）を受けるホスト名（カンマ区切り。内部の住所の upbeater.internal は書かなくても受ける） */
   HUB_IN_HOSTS?: string;
   /** テスト用：Google の API への接続口と URL */

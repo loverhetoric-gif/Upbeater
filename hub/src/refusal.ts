@@ -164,6 +164,18 @@ export const REFUSALS = {
       next: "持ち主が自動マージを有効に戻すと続きます。急ぐ場合は、自動マージを使わずにマージの承認を求めてください",
     };
   },
+  /** マージを WORLD ruler. だけに任せるリポジトリ（mergegate.ts）。state は口ごとに変える */
+  gated(state?: string): RefusalBody {
+    return {
+      reason:
+        "このリポジトリのマージは、WORLD ruler. の検査（試験の記録・根拠・不具合の直しの洗い出し）を通った PR だけに限る決まりです。Upbeater からマージすると、検査を通っていない変更が main に入り公開されるため止めています",
+      ...(state ? { state } : {}),
+      next:
+        "作業した Claude Code が、下書きの PR で test_run を通し、commons_note の report.pr に PR の番号を渡してください。マージは WORLD ruler. が行います。" +
+        "WORLD ruler. につながっていない場所で作った PR は、下書きを外して開いておくと、見回りが拾って検査に乗せます。" +
+        "見回りが拾わない PR（.upbeater に検査の定義が無い・別のリポジトリから出た・開いている PR が 100 件を超える・Mac の ~/Developer に作業コピーが無い）は、Mac の Claude Code が、同じリポジトリのブランチの下書きの PR にし、定義や作業コピーが無ければ足してから、同じように report.pr に渡してください",
+    };
+  },
   noRuns(): RefusalBody {
     return {
       reason: "このコミットの検査（.upbeater の実行）が始まっていません。検査の結果がない変更は、通ったかどうか分からないため自動ではマージしません",

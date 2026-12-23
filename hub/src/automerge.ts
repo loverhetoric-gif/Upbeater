@@ -8,6 +8,7 @@
 import { refusalText, REFUSALS, AUTO_STATE_STOPPED, AUTO_STATE_WAITING, type RefusalBody } from "./refusal";
 import type { Env, RepoRow } from "./env";
 import { GitHubError, parseRepo, type GitHubClient, type PullRequest } from "./github";
+import { mergeGated } from "./mergegate";
 import { recordOperation } from "./operations";
 import { localChecksEnabled } from "./runs";
 
@@ -52,6 +53,12 @@ export const QUIET_MS = 30 * MIN;
 /** 自動マージどうしの間隔（全リポジトリ合わせて）。GitHub に連続マージと見なされないため */
 export const MERGE_SPACING_MS = 5 * MIN;
 /** merging のまま止まった予約を待機に戻すまでの時間 */
+/**
+ * WORLD ruler. だけがマージするリポジトリ（mergegate.ts）で、下書きでないまま開いている PR を要対応として知らせるまでの時間。
+ * 見回り（5 分ごと）が拾って下書きに戻すまでと、担当の起動の順番待ちより長くする
+ */
+export const GATE_NOTICE_MS = 60 * MIN;
+const GATE_STATE = "Upbeater はマージせず、PR が閉じるまで見守ります。マージも公開もまだ行われていません";
 const MERGING_LEASE_MS = 5 * MIN;
 
 const backoff = (attempts: number) => Math.min(5 * MIN * 2 ** Math.max(0, attempts), 60 * MIN);
@@ -170,6 +177,10 @@ export async function reserveAutoMerge(env: Env, a: ReserveInput, now = Date.now
     .bind(a.owner_id, a.repo.id, a.pr.number, a.method ?? null, a.request_id, a.pr.head_sha, now, now, now, now, a.pr.title || null)
     .run();
   const row = (await getRow(env, a.repo.id, a.pr.number))!;
+  if (mergeGated(env, "auto_merge", a.repo.full_name)) {
+    await gateWait(env, a.repo, row, now);
+    return (await getRow(env, a.repo.id, a.pr.number))!;
+  }
   await record(env, row, { stage: "reserved", status: "ok", reason: "検査が通ったら Upbeater がマージします", detail: { method: a.method ?? a.repo.auto_merge_method } });
   return row;
 }
@@ -195,12 +206,44 @@ function why(repo: RepoRow, row: Pick<AutoMergeRow, "pr_number" | "title">, body
   return refusalText({ repo: repo.full_name, number: row.pr_number, title: title ?? row.title }, { state, ...body }, "auto_merge");
 }
 
+/** 自動マージを断った記録を残し、下書きでないまま残っていないかを後で 1 度確かめる */
+const gateWait = (env: Env, repo: RepoRow, row: AutoMergeRow, now: number): Promise<string> =>
+  wait(env, row, "merge_gate", why(repo, row, REFUSALS.gated(GATE_STATE), GATE_STATE), now, { next_in: GATE_NOTICE_MS });
+
+/**
+ * WORLD ruler. だけがマージするリポジトリの予約：マージはしない。
+ * WORLD ruler. の流れに乗った PR は下書きに戻る。時間がたっても下書きでないまま開いていれば、どこからもマージされないので要対応として 1 度知らせる
+ */
+async function evaluateGated(env: Env, gh: GitHubClient, repo: RepoRow, row: AutoMergeRow, now: number): Promise<string> {
+  if (!row.code?.startsWith("merge_gate")) return gateWait(env, repo, row, now);
+  if (now < row.next_check_at) return row.code;
+  let pr: PullRequest;
+  try {
+    pr = await gh.getPull(parseRepo(repo.full_name), row.pr_number);
+  } catch (e) {
+    // 読めない時は次の回に回す（5 分ごとに問い合わせ続けない）
+    await patchRow(env, row, { next_check_at: now + GATE_NOTICE_MS }, now, "waiting");
+    console.error("マージを任せた PR の状態を読めませんでした", e instanceof Error ? e.message.slice(0, 200) : "");
+    return "error";
+  }
+  if (pr.merged || pr.state !== "open") {
+    const p: Patch = pr.merged ? { status: "merged", code: "merged", reason: "PR がマージされました", merge_commit_sha: pr.merge_commit_sha } : { status: "closed", code: "closed", reason: "PR が閉じられたため、予約を終えました" };
+    if (await patchRow(env, row, p, now, "waiting")) await record(env, row, { stage: p.status!, status: "ok", reason: p.reason ?? undefined });
+    return p.status!;
+  }
+  if (pr.mergeable_state === "draft") return wait(env, row, "merge_gate_draft", "下書きの PR です。マージは WORLD ruler. が行います", now, { next_in: GATE_NOTICE_MS });
+  const left = `下書きでないまま ${GATE_NOTICE_MS / MIN} 分以上開いていて、まだ WORLD ruler. の流れに乗っていません。このままでは、どこからもマージされません`;
+  return wait(env, row, "merge_gate_left", why(repo, row, REFUSALS.gated(left), left, pr.title), now, { needs_human: true, next_in: GATE_NOTICE_MS, detail: { pr_url: pr.html_url } });
+}
+
 /** 予約 1 件を評価し、条件がそろっていればマージする。戻り値は結果の種類（試験・記録用） */
 export async function evaluateAutoMerge(env: Env, gh: GitHubClient, repoId: string, n: number, now = Date.now()): Promise<string> {
   const row = await getRow(env, repoId, n);
   if (!row || row.status !== "waiting") return "skipped";
   const repo = await getRepo(env, repoId);
   if (!repo) return "skipped";
+
+  if (mergeGated(env, "auto_merge", repo.full_name)) return evaluateGated(env, gh, repo, row, now);
 
   // ① 持ち主の設定（予約の後に無効にされた時も止める）
   if (repo.auto_merge_enabled !== 1) {
@@ -408,7 +451,9 @@ async function autoReserve(env: Env, repoId: string, n: number, p: PullEventPayl
   if (!base || (pr.head?.repo?.full_name ?? "").toLowerCase() !== base) return null;
   if (!trustedAuthor(env, pr.user)) return null;
   const repo = await getRepo(env, repoId);
-  if (!repo || repo.auto_merge_enabled !== 1 || repo.full_name !== base) return null;
+  if (!repo || repo.full_name !== base) return null;
+  // WORLD ruler. だけがマージするリポジトリでは、設定が無効でも、断った記録と残っていないかの確かめのために予約を作る
+  if (repo.auto_merge_enabled !== 1 && !mergeGated(env, "auto_merge", repo.full_name)) return null;
   if (pr.base?.ref && pr.base.ref !== repo.default_branch) return null;
   return reserveAutoMerge(env, { owner_id: repo.owner_id, repo, pr: { number: n, head_sha: sha, title: pr.title ?? "" } as PullRequest, request_id: `auto:pr${n}` }, now);
 }
@@ -450,6 +495,14 @@ export async function onPullRequestEvent(env: Env, gh: GitHubClient, repoId: str
       await record(env, row, { stage: merged ? "merged" : "closed", status: "ok", reason: patch.reason ?? undefined });
     }
     return;
+  }
+  if (action === "ready_for_review" && row.code?.startsWith("merge_gate")) {
+    // WORLD ruler. はマージの直前に下書きを外す。ここから数え直し、すぐには問い合わせない
+    const repo = await getRepo(env, repoId);
+    if (repo && row.status === "waiting" && mergeGated(env, "auto_merge", repo.full_name)) {
+      await gateWait(env, repo, row, now);
+      return;
+    }
   }
   if (action === "ready_for_review") await evaluateAutoMerge(env, gh, repoId, n, now);
 }
