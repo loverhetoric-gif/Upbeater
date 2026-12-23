@@ -184,6 +184,8 @@ type Job struct {
 		Rerunnable     bool           `json:"rerunnable"`
 		// Heavy は重いジョブ（Runner の重い枠を使う）。古い Hub は送らない（nil）。その時 Runner はそのジョブだけを動かす
 		Heavy *bool `json:"heavy"`
+		// InstallLane は専用の枠で受け取った時の種類（light・heavy）。通常の受け取りと古い Hub は空
+		InstallLane string `json:"install_lane,omitempty"`
 	} `json:"job"`
 	JobToken string `json:"job_token"`
 	Repo     struct {
@@ -238,11 +240,18 @@ func (c *Client) ClaimSlot(ctx context.Context, labels []string, heavyOK bool) (
 	return c.claim(ctx, body)
 }
 
+// Mac の入れ替え専用の枠の種類。
+const (
+	InstallLight = "light"
+	InstallHeavy = "heavy"
+)
+
 // ClaimInstall は Mac の入れ替え専用の枠のジョブを 1 件受け取る（枠や重い枠が埋まっていても入れ替えを待たせない）。
-// 古い Hub は install_only を無視するため、heavy_ok: false で重いジョブは渡させず（新しい Hub は入れ替えには適用しない）、
-// 呼ぶ側は専用の枠で同時に 1 件だけ動かす。
-func (c *Client) ClaimInstall(ctx context.Context, labels []string) (*Job, error) {
-	return c.claim(ctx, map[string]any{"labels": labels, "install_only": true, "heavy_ok": false})
+// free は空いている種類。新しい Hub は渡したジョブの種類を install_lane で返す。
+// 古い Hub は install_lanes（さらに古い物は install_only も）を無視して install_lane を返さないため、
+// heavy_ok: false を付け（新しい Hub は入れ替えには適用しない）、呼ぶ側はそのジョブの実行中はほかの専用の枠を使わない。
+func (c *Client) ClaimInstall(ctx context.Context, labels, free []string) (*Job, error) {
+	return c.claim(ctx, map[string]any{"labels": labels, "install_only": true, "install_lanes": free, "heavy_ok": false})
 }
 
 func (c *Client) claim(ctx context.Context, body map[string]any) (*Job, error) {

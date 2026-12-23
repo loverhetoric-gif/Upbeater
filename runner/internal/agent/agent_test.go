@@ -265,3 +265,76 @@ func TestInstallLaneDoesNotWaitForSlots(t *testing.T) {
 		t.Fatalf("通常の枠 1 件と専用の枠 1 件の 2 件までのはず：%d\n%s", maxRunning, logs.String())
 	}
 }
+
+// 専用の枠の種類を扱う Hub：重い入れ替えが専用の枠を使っていても、重くない物と別の重い物はすぐ動く。重い 3 件目は待つ
+func TestInstallLanesByKind(t *testing.T) {
+	h := fakehub.New()
+	t.Cleanup(h.Close)
+	h.InstallLanes = true
+	for _, n := range []string{"MAX_JOBS", "MAX_HEAVY_JOBS", "MAX_LIGHT_INSTALL_JOBS", "MAX_HEAVY_INSTALL_JOBS"} {
+		t.Setenv("UPBEATER_RUNNER_"+n, "")
+	}
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"macos"}, Isolation: "dir", StateDir: t.TempDir(), MaxJobs: 1, MaxHeavyJobs: 1}
+	remote, sha := gitRepo(t)
+	marks := t.TempDir()
+	// 各ジョブは目印を置き、並んで動くはずのジョブの目印がそろうまで終わらない
+	enqueue := func(id string, heavy bool, waitFor ...string) {
+		j := &hub.Job{}
+		j.Job.ID = id
+		j.Job.TimeoutMinutes = 5
+		j.Job.Heavy = &heavy
+		j.Repo.CloneURL, j.Repo.SHA = remote, sha
+		cond := "true"
+		for _, w := range waitFor {
+			cond += " && [ -f " + marks + "/" + w + " ]"
+		}
+		j.Steps = []hub.Step{{Kind: "run", Run: "touch " + marks + "/" + id + "; for i in $(seq 150); do " + cond + " && sleep 1 && exit 0; sleep 0.2; done; exit 1"}}
+		j.HeartbeatIntervalMS = 200
+		h.MacInstall[id] = id != "normal"
+		h.Enqueue(j)
+	}
+	all := []string{"normal", "h1", "h2", "h3", "l1", "l2", "l3"}
+	together := []string{"normal", "h1", "h2", "l1", "l2", "l3"}
+	enqueue("normal", true, together...)
+	enqueue("h1", true, together...)
+	enqueue("h2", true, together...)
+	enqueue("h3", true)
+	enqueue("l1", false, together...)
+	enqueue("l2", false, together...)
+	enqueue("l3", false, together...)
+	var logs bytes.Buffer
+	a := New(cfg, "test", log.New(&logs, "", 0))
+	a.PollInterval = 50 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+	for ctx.Err() == nil {
+		done := 0
+		for _, id := range all {
+			if h.State(id).Conclusion != "" {
+				done++
+			}
+		}
+		if done == len(all) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range all {
+		if st := h.State(id); st.Conclusion != "success" {
+			t.Fatalf("%s が成功していない：%+v\n%s", id, st, logs.String())
+		}
+	}
+	// 通常の枠 1・重い専用 2・重くない専用 3。重い 3 件目は重ならない
+	if _, maxRunning, maxHeavy := h.Stats(); maxRunning != 6 || maxHeavy != 3 {
+		t.Fatalf("同時の数が違う：全体 %d・重い %d\n%s", maxRunning, maxHeavy, logs.String())
+	}
+	if !strings.Contains(logs.String(), "重くない物は 3 件まで・重い物は 2 件まで") {
+		t.Fatalf("専用の枠の数をログに出していない：%s", logs.String())
+	}
+}

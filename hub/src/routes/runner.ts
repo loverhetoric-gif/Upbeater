@@ -8,7 +8,7 @@
  * - POST /v1/runners/jobs/:id/complete    終了の報告（手順の状態を含む）
  * ジョブごとの報告は、受け取った時に渡したジョブトークンが必要（再実行に移った古い実行の報告は受け付けない）。
  */
-import { isIphoneInstallJob, isLocalMacInstallJob, isScriptMacInstallJob } from "../apptargets";
+import { isInstallPrecheck, isIphoneInstallJob, isLocalMacInstallJob, isScriptMacInstallJob } from "../apptargets";
 import { settleReleases } from "../distribute";
 import { coordinatorCall } from "../coordinator";
 import { normalizeCode, randomToken, sha256Hex } from "../crypto";
@@ -17,6 +17,7 @@ import { createGitHubTokenProvider, GitHubError, parseRepo } from "../github";
 import type { Job } from "../workflow";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { operationStatement } from "../operations";
+import { isHeavyJob } from "../runs";
 import { PREEMPT_REASON, preemptOnHeartbeat, requeuePreempted } from "../preempt";
 import { Masker, resolveSecrets } from "../secrets";
 
@@ -115,6 +116,9 @@ export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, jo
        AND status = 'queued'
      RETURNING *`;
 
+/** Mac の入れ替え専用の枠の種類（重くない・重い） */
+type InstallLane = "light" | "heavy";
+
 /**
  * Mac の入れ替え専用の枠で渡すジョブ：待ち行列の中の 1 件（最優先が先。同じ中では入れ替えのジョブを先に、古い順）。
  * - この Mac のアプリを置き換えるジョブ（見分けは isLocalMacInstallJob と固定の一覧 isScriptMacInstallJob）
@@ -122,10 +126,13 @@ export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, jo
  *   組は 1 件ずつ順に動くので、これが通常の枠を待つと、後ろの入れ替えは専用の枠があっても始められない。重いジョブと iPhone に入れるジョブは除く
  * 同じリポジトリ・同じ定義の別の実行の、同じジョブが受け取り済みの間は選ばない（同じアプリを同時に入れ替えない）。
  * 公開の定義（lane あり）はどのジョブが受け取り済みでも選ばない（受け取りの SQL が断る 1 件が、後ろの入れ替えを止めないため）
+ *
+ * free は Runner の専用の枠の空き。空いていない種類は飛ばして、後ろの空いている種類のジョブを選ぶ。
+ * null は種類を送らない古い Runner（専用の枠は 1 件だけ）で、種類を分けず、入れ替えの前段の検査も渡さない
  */
-async function nextMacInstallJob(env: Env, ownerId: string, labels: string[]): Promise<string | null> {
-  type Row = Pick<JobRow, "id" | "repo_id" | "job_key" | "runs_on" | "spec" | "concurrency_group"> & Pick<RunRow, "workflow_file" | "workflow_name"> & Pick<RepoRow, "full_name">;
-  const select = `SELECT j.id, j.repo_id, j.job_key, j.runs_on, j.spec, j.concurrency_group, r.workflow_file, r.workflow_name, p.full_name
+async function nextMacInstallJob(env: Env, ownerId: string, labels: string[], free: Set<InstallLane> | null): Promise<{ id: string; lane: InstallLane } | null> {
+  type Row = Pick<JobRow, "id" | "repo_id" | "job_key" | "runs_on" | "spec" | "concurrency_group"> & Pick<RunRow, "workflow_file" | "workflow_name" | "event" | "branch"> & Pick<RepoRow, "full_name" | "default_branch">;
+  const select = `SELECT j.id, j.repo_id, j.job_key, j.runs_on, j.spec, j.concurrency_group, r.workflow_file, r.workflow_name, r.event, r.branch, p.full_name, p.default_branch
      FROM jobs j JOIN runs r ON r.id = j.run_id JOIN repos p ON p.id = j.repo_id`;
   const fits = (r: Row) => (JSON.parse(r.runs_on) as string[]).every((l) => labels.includes(l));
   const installs = (r: Row) =>
@@ -138,19 +145,28 @@ async function nextMacInstallJob(env: Env, ownerId: string, labels: string[]): P
            AND (c.job_key = j.job_key OR json_extract(j.spec, '$.lane') IS NOT NULL))
      ORDER BY json_extract(j.spec, '$.top') IS NULL, json_extract(j.spec, '$.top'), j.created_at, j.id`,
   ).bind(ownerId).all<Row>();
-  let head: string | null = null;
+  // 入れ替えのジョブが無い時に渡すもの（組の先頭・入れ替えの前段の検査）
+  let fallback: { id: string; lane: InstallLane } | null = null;
   for (const r of rows.results) {
     if (!fits(r)) continue;
     const spec = JSON.parse(r.spec) as JobSpec & Pick<Job, "steps">;
+    // 専用の枠の重さは手順の中身で決める。定義の heavy: false は通常の重い枠を待たないための指定で、
+    // xcodebuild・flutter build を重くない枠に数えると、重い組み立てがその数だけ重なる
+    const lane: InstallLane = spec.heavy || isHeavyJob({ file: r.workflow_file, name: r.workflow_name }, { steps: spec.steps }) ? "heavy" : "light";
+    if (free && !free.has(lane)) continue;
     // 入れ替えのジョブが見つかれば渡す（最優先の行は並びの先頭にある）
-    if (installs(r)) return r.id;
-    if (head || !r.concurrency_group || spec.heavy || isIphoneInstallJob({ file: r.workflow_file, name: r.workflow_name }, spec)) continue;
-    const behind = await env.DB.prepare(`${select} WHERE j.repo_id = ? AND j.concurrency_group = ? AND j.status = 'blocked'`).bind(r.repo_id, r.concurrency_group).all<Row>();
-    if (!behind.results.some(installs)) continue;
-    if (spec.top) return r.id;
-    head = r.id;
+    if (installs(r)) return { id: r.id, lane };
+    if (fallback) continue;
+    const precheck = free !== null && r.event === "push" && r.branch === r.default_branch && isInstallPrecheck(r.full_name, r.workflow_file, r.job_key);
+    if (!precheck) {
+      if (!r.concurrency_group || spec.heavy || isIphoneInstallJob({ file: r.workflow_file, name: r.workflow_name }, spec)) continue;
+      const behind = await env.DB.prepare(`${select} WHERE j.repo_id = ? AND j.concurrency_group = ? AND j.status = 'blocked'`).bind(r.repo_id, r.concurrency_group).all<Row>();
+      if (!behind.results.some(installs)) continue;
+    }
+    if (spec.top) return { id: r.id, lane };
+    fallback = { id: r.id, lane };
   }
-  return head;
+  return fallback;
 }
 
 export async function handleClaim(req: Request, env: Env): Promise<Response> {
@@ -163,10 +179,14 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   let heavyOk = b.heavy_ok === false ? 0 : 1;
   // install_only: true は Mac の入れ替え専用の枠からの受け取り。Mac の入れ替えのジョブだけを、重い枠に数えずに渡す
   let jobId = runner.job_id;
+  // install_lanes は専用の枠の空いている種類（付けない古い Runner は 1 件だけの枠）
+  const free = Array.isArray(b.install_lanes) ? new Set(b.install_lanes.filter((l): l is InstallLane => l === "light" || l === "heavy")) : null;
+  let installLane: InstallLane | undefined;
   if (b.install_only === true) {
-    const id = runner.job_id ? null : await nextMacInstallJob(env, runner.owner_id, labels);
-    if (!id) return new Response(null, { status: 204 });
-    jobId = id;
+    const next = runner.job_id ? null : await nextMacInstallJob(env, runner.owner_id, labels, free);
+    if (!next) return new Response(null, { status: 204 });
+    jobId = next.id;
+    if (free) installLane = next.lane;
     heavyOk = 1;
   }
   const token = randomToken("upb_j_");
@@ -227,6 +247,8 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
       rerunnable: job.rerunnable === 1,
       // Runner が重い枠を数えるのに使う
       heavy: spec.heavy === true,
+      // 専用の枠で渡した時の種類。Runner はこの種類の枠に数える
+      ...(installLane ? { install_lane: installLane } : {}),
     },
     job_token: token,
     repo: { full_name: repo.full_name, clone_url: `${web}/${repo.full_name}.git`, sha: run.sha, ref: run.ref, auth_header: authHeader },

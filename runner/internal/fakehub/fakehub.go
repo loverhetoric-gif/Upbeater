@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -71,6 +72,8 @@ type Hub struct {
 	MaxRunning      int
 	MaxHeavyRunning int
 	heavy           map[string]bool
+	// InstallLanes が true なら、専用の枠の種類を扱う新しい Hub（空いている種類だけを渡し、install_lane を返す）
+	InstallLanes bool
 	// MacInstall は Mac の入れ替えのジョブ（install_only の受け取りで渡す）
 	MacInstall map[string]bool
 }
@@ -223,14 +226,18 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if p == "/v1/runners/claim" {
 		var b struct {
-			HeavyOK     *bool `json:"heavy_ok"`
-			InstallOnly bool  `json:"install_only"`
+			HeavyOK     *bool    `json:"heavy_ok"`
+			InstallOnly bool     `json:"install_only"`
+			Lanes       []string `json:"install_lanes"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		// 重い枠が埋まっている Runner には重いジョブを渡さない
 		idx := -1
 		for i, q := range h.queue {
 			if b.InstallOnly && !h.MacInstall[q.Job.ID] {
+				continue
+			}
+			if b.InstallOnly && h.InstallLanes && !slices.Contains(b.Lanes, lane(q)) {
 				continue
 			}
 			if !b.InstallOnly && q.Job.Heavy != nil && *q.Job.Heavy && b.HeavyOK != nil && !*b.HeavyOK {
@@ -244,6 +251,9 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		j := h.queue[idx]
+		if b.InstallOnly && h.InstallLanes {
+			j.Job.InstallLane = lane(j)
+		}
 		h.queue = append(h.queue[:idx:idx], h.queue[idx+1:]...)
 		h.jobs[j.Job.ID].Status = "claimed"
 		h.Claims++
@@ -406,4 +416,12 @@ func (h *Hub) missing(st *JobState, upTo int) (int, []int) {
 		}
 	}
 	return contig, missing
+}
+
+// lane は専用の枠の種類。
+func lane(j *hub.Job) string {
+	if j.Job.Heavy != nil && *j.Job.Heavy {
+		return hub.InstallHeavy
+	}
+	return hub.InstallLight
 }

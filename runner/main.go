@@ -88,6 +88,8 @@ func cmdRegister(args []string) error {
 	engine := fs.String("engine", "", "コンテナエンジン（docker・podman。空なら自動）")
 	maxJobs := fs.Int("max-jobs", 0, "同時に動かすジョブの数（0 なら物理メモリと CPU から自動）")
 	maxHeavy := fs.Int("max-heavy-jobs", 0, "同時に動かす重いジョブ（xcodebuild など）の数（0 なら 1）")
+	maxLightInstall := fs.Int("max-light-install-jobs", 0, "Mac の入れ替え専用の枠のうち重くない物の数（0 なら 3）")
+	maxHeavyInstall := fs.Int("max-heavy-install-jobs", 0, "Mac の入れ替え専用の枠のうち重い物の数（0 なら 2）")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -113,7 +115,7 @@ func cmdRegister(args []string) error {
 	if err != nil {
 		return fmt.Errorf("登録できません：%w", err)
 	}
-	cfg := &config.Config{HubURL: base, RunnerID: res.RunnerID, Token: res.Token, Name: *name, Labels: res.Labels, Isolation: *isolation, ContainerImage: *image, ContainerEngine: *engine, MaxJobs: *maxJobs, MaxHeavyJobs: *maxHeavy}
+	cfg := &config.Config{HubURL: base, RunnerID: res.RunnerID, Token: res.Token, Name: *name, Labels: res.Labels, Isolation: *isolation, ContainerImage: *image, ContainerEngine: *engine, MaxJobs: *maxJobs, MaxHeavyJobs: *maxHeavy, MaxLightInstallJobs: *maxLightInstall, MaxHeavyInstallJobs: *maxHeavyInstall}
 	if err := config.Save(*cfgPath, cfg); err != nil {
 		return fmt.Errorf("設定を保存できません：%w", err)
 	}
