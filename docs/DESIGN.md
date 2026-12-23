@@ -466,7 +466,7 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 - イベントの処理と状態の遷移は、リポジトリごとの Durable Object（`RepoCoordinator`）で直列に行う。GitHub の障害時はイベントを DO の待ち行列に残して再試行する
 - ジョブの状態：`waiting`（needs 待ち）→ `blocked`（concurrency の順番待ち）→ `queued` → `claimed` → `succeeded`・`failed`・`cancelled`・`skipped`
 - concurrency：同じ group で同時に動くのは常に 1 つ。`cancel-in-progress`（既定 true）なら古いものを取り消し、実行中のものには心拍の応答で中断を指示する
-- 受け取りの待ちの上限：`queued` のまま Runner が 24 時間（`QUEUE_LIMIT_MS`。GitHub Actions のセルフホスト Runner の待ちの上限と同じ）受け取らなかったジョブは、理由を付けて `cancelled` にし、後続と concurrency の次のジョブを進める（受け取られないジョブが group を塞ぎ続けない。2026-12-20、退役した Worker の D1 で受け取る Runner のいない `install-mac` のジョブが 3 日 group を塞いだため）。待ちの起点は `queued` になった時刻（`updated_at`。順番待ち `blocked` の間は数えない。心拍の途絶で待ち行列に戻った時は数え直す）。取り消しと後続の処理は Coordinator の直列の処理で一度に行い、届かなければ次の回でやり直す。あわせて定期処理で、先頭の無くなった組（`blocked` だけが残り、`queued`・`claimed` が無い）を見つけて次のジョブを進める
+- 受け取りの待ちの上限：`queued` のまま Runner が 24 時間（`QUEUE_LIMIT_MS`。GitHub Actions のセルフホスト Runner の待ちの上限と同じ）受け取らず、同じ group の後ろで順番待ち（`blocked`）のジョブがあるものは、理由を付けて `cancelled` にし、後続と concurrency の次のジョブを進める。後ろで待つジョブが無いもの（group の無いジョブを含む）は取り消さずに残す（Mac が長く止まっていても、戻った後に実行する）（受け取られないジョブが group を塞ぎ続けない。2026-12-20、退役した Worker の D1 で受け取る Runner のいない `install-mac` のジョブが 3 日 group を塞いだため）。待ちの起点は `queued` になった時刻（`updated_at`。順番待ち `blocked` の間は数えない。心拍の途絶で待ち行列に戻った時は数え直す）。取り消しと後続の処理は Coordinator の直列の処理で一度に行い、届かなければ次の回でやり直す。あわせて定期処理で、先頭の無くなった組（`blocked` だけが残り、`queued`・`claimed` が無い）を見つけて次のジョブを進める
 - Runner はジョブを受け取る時にジョブトークンを受け取り、以後の報告に付ける。心拍の途絶で再実行に移ったジョブの古い実行の報告は受け付けない（二重実行の防止）
 - 秘密情報は AES-GCM で暗号化し、ジョブの `secrets` に書かれた分だけ渡す。ログは受け取った時と、つないだ時の両方で伏せる
 - 自分のコミット：送り主が `UPBEATER_BOT_LOGIN` のものは、リポジトリの設定（`trigger_on_own_commits`）が無い限りイベントとして扱わない

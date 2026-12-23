@@ -224,11 +224,23 @@ describe("受け取りの待ちの上限（受け取られないジョブが con
     // 進めたばかりの次のジョブは、待ち行列に入った時から数え直す（開放は実際の時刻で行われる）
     expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS - 60_000)).toBe(0);
     expect(await st()).toEqual(["cancelled", "queued", "blocked"]);
-    // Runner が戻れば次のジョブを受け取れる
+    // 次のジョブも後ろを塞げば取り消し、後ろに何も無い最後のジョブは残す
+    expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS + 60_000)).toBe(1);
+    expect(await st()).toEqual(["cancelled", "cancelled", "queued"]);
+    expect(await expireQueuedJobs(env, Date.now() + 10 * QUEUE_LIMIT_MS)).toBe(0);
+    expect(await st()).toEqual(["cancelled", "cancelled", "queued"]);
+    // Runner が戻れば残ったジョブを受け取れる
     const t = await registerRunner(["macos"]);
     const c = (await claim(t)).body;
-    expect(c.job.run_number).toBe(2);
-    expect(await st()).toEqual(["cancelled", "claimed", "blocked"]);
+    expect(c.job.run_number).toBe(3);
+    expect(await st()).toEqual(["cancelled", "cancelled", "claimed"]);
+  });
+
+  it("後ろで待っているジョブが無ければ、24 時間を過ぎても取り消さない（Mac が戻った後に実行する）", async () => {
+    await registerRepo();
+    await pushAndRun("a", { ".upbeater/install.yml": mac, ".upbeater/ci.yml": one() });
+    expect(await expireQueuedJobs(env, Date.now() + 10 * QUEUE_LIMIT_MS)).toBe(0);
+    expect(await st()).toEqual(["queued", "queued"]);
   });
 
   it("先頭の無くなった組（取り消しの後の処理が途中で止まった時など）は、次の回で次のジョブを進める", async () => {
@@ -259,12 +271,13 @@ describe("受け取りの待ちの上限（受け取られないジョブが con
     const t = await registerRunner(["macos"]);
     await pushAndRun("a", { ".upbeater/install.yml": mac });
     await claim(t);
+    await pushAndRun("b", { ".upbeater/install.yml": mac });
     // 受け取りから 23 時間後に心拍が途絶えた（時間超過にはならない長さの定義と見なすため、上限を延ばす）
     await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.timeout', 100000)").run();
     const lostAt = Date.now() + QUEUE_LIMIT_MS - 60 * 60_000;
     await env.DB.prepare("UPDATE jobs SET heartbeat_at = ?").bind(lostAt - 3 * 60_000).run();
     expect(await sweepJobs(env, lostAt)).toMatchObject({ lost: 1 });
-    expect(await st()).toEqual(["queued"]);
+    expect(await st()).toEqual(["queued", "blocked"]);
     // 最初に作られてから 24 時間を過ぎても、待ち行列に戻ってからは 24 時間たっていない
     expect(await expireQueuedJobs(env, Date.now() + QUEUE_LIMIT_MS + 60_000)).toBe(0);
     expect(await expireQueuedJobs(env, lostAt + QUEUE_LIMIT_MS + 60_000)).toBe(1);
