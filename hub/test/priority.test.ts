@@ -129,6 +129,14 @@ describe("手動の送信", () => {
     expect(b.message).toContain("前回と同じ内容です");
   });
 
+  it("TestFlight の送信が待ち・実行中なら 2 本目を起こさず、同じ実行を返す", async () => {
+    const { c } = await setup({ ".upbeater/testflight.yml": TF });
+    const a = await tool(c.access, "send_testflight_now", { repo: REPO });
+    expect(a).toMatchObject({ ok: true, already: false });
+    const b = await tool(c.access, "send_testflight_now", { repo: REPO });
+    expect(b).toMatchObject({ ok: true, already: true, run: a.run });
+  });
+
   it("定期の判定が見送った実行は、最後に送った物に数えず、待ち中の判定は 2 本目とみなさない", async () => {
     const { c, t } = await setup({ ".upbeater/testflight.yml": TF });
     await runCronAt(Date.now() + 11 * 60_000);

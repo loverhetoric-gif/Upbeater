@@ -42,7 +42,7 @@ export function oneLine(v: string | null | undefined, max: number): string {
 /** ワークフローが TestFlight か公開（デプロイ）かを、名前の語で見分ける（TestFlight を先に見る） */
 export function classifyWorkflow(file: string, name: string): "testflight" | "deploy" | null {
   const s = `${file} ${name}`.toLowerCase().replace(/[-_\s]/g, "");
-  if (s.includes("testflightsettings")) return null; // 待ち時間の設定の反映は、TestFlight への送信ではない（完了・失敗の通知を出さない）
+  if (s.includes("testflightsettings")) return null; // 廃止した待ち時間の設定の定義。残っている過去の実行の記録を、TestFlight への送信と数えない
   if (s.includes("testflight")) return "testflight";
   if (/(deploy|release|publish|公開|配信|デプロイ)/.test(s)) return "deploy";
   return null;

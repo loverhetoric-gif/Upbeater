@@ -10,8 +10,6 @@ export interface Env {
   GITHUB_API_BASE?: string;
   GITHUB_WEB_BASE?: string;
   GITHUB_APP_ID?: string;
-  /** TestFlight の待ち時間の設定を Mac へ渡す定義（.upbeater/testflight-settings.yml）を置くリポジトリ（owner/name） */
-  TESTFLIGHT_SETTINGS_REPO?: string;
   /** Upbeater 自身（GitHub App）のログイン名。自分のコミットをイベントとして扱わないために使う */
   UPBEATER_BOT_LOGIN?: string;
   MANIFEST_REVOKED_GENERATIONS?: string;
