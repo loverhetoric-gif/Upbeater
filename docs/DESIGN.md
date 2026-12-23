@@ -654,4 +654,4 @@ D1 の書き込みはアカウント全体で 1 日 10 万行が上限（無料�
 - **組み立ては必ずこの Mac で行う**（2026-12-19「クラウドを外して、ローカル一本化」）：Mac 以外へ送る道は無い
 - **ビルド番号**：`upbeater-testflight build-number`（`runner/scripts/upbeater-testflight.mjs`。`runner/install.sh` が Runner の Mac の `~/.upbeater/tools/testflight/bin/upbeater-testflight` に、`.mjs` を呼ぶ入口として入れる）は、**日時の番号（UTC の yyyyMMddHHmm）と、App Store Connect にある最新のビルド番号＋1 の大きい方**を返す。バンドル ID は環境 `UPBEATER_BUNDLE_ID` で渡す（無ければ・読めない時は日時の番号）。番号の衝突で TestFlight に弾かれない
 - **「見送り」**：Runner は、手順の終了コードが 78 の時、残りの手順を動かさずジョブを `skipped`（見送り）で終える（Hub の完了の受け口も `skipped` を受ける）。全ジョブが見送りの実行は成功で終わり、完了通知は出さない。送り判定のほかの定義でも使える汎用の決まりとして残す
-- **手動の送信**：画面の「TestFlight へ送る」と MCP の `send_testflight_now`。各アプリの `.upbeater/testflight.yml` を manual で実行する。同じアプリの送信が待ち・実行中なら 2 本目を起こさない。前回と同じ版でも送り、「前回と同じ版です」と添える
+- **手動の送信**：画面の「TestFlight へ送る」と MCP の `send_testflight_now`。各アプリの `.upbeater/testflight.yml` を manual で実行する。同じアプリの送信が待ち・実行中なら 2 本目を起こさない。前回と同じ内容でも送り、「前回と同じ内容です」と添える
