@@ -52,13 +52,13 @@ export const RESERVATION_TTL_MS = 7 * 24 * 60 * MIN;
 export const QUIET_MS = 30 * MIN;
 /** 自動マージどうしの間隔（全リポジトリ合わせて）。GitHub に連続マージと見なされないため */
 export const MERGE_SPACING_MS = 5 * MIN;
-/** merging のまま止まった予約を待機に戻すまでの時間 */
 /**
  * WORLD ruler. だけがマージするリポジトリ（mergegate.ts）で、下書きでないまま開いている PR を要対応として知らせるまでの時間。
  * 見回り（5 分ごと）が拾って下書きに戻すまでと、担当の起動の順番待ちより長くする
  */
 export const GATE_NOTICE_MS = 60 * MIN;
 const GATE_STATE = "Upbeater はマージせず、PR が閉じるまで見守ります。マージも公開もまだ行われていません";
+/** merging のまま止まった予約を待機に戻すまでの時間 */
 const MERGING_LEASE_MS = 5 * MIN;
 
 const backoff = (attempts: number) => Math.min(5 * MIN * 2 ** Math.max(0, attempts), 60 * MIN);
