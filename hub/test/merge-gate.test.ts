@@ -170,6 +170,18 @@ describe("自動マージ", () => {
     expect(await left()).toEqual([]);
   });
 
+  it("PR を読めない時は要対応を出して止め、7 日たっても残す", async () => {
+    const { access: t } = await connectWithRepo(REPO);
+    const n = await open(t);
+    await event("opened", n);
+    await env.DB.prepare("UPDATE repos SET full_name = 'acme/gone'").run(); // GitHub に無い名前にして 404 を起こす
+    await runCronAt(Date.now() + 65 * MIN);
+    expect(await state(n)).toMatchObject({ status: "stopped", code: "merge_gate_unreadable" });
+    await runCronAt(Date.now() + 8 * DAY);
+    expect((await state(n)).status).toBe("stopped");
+    expect(await left()).toHaveLength(1);
+  });
+
   it("下書きだった PR の準備完了の Webhook がまだの時は、すぐには要対応を出さない", async () => {
     const { access: t } = await connectWithRepo(REPO);
     const n = await open(t);

@@ -210,7 +210,7 @@ function why(repo: RepoRow, row: Pick<AutoMergeRow, "pr_number" | "title">, body
 }
 
 // ───────── マージを任せたリポジトリ（mergegate.ts）の見守り ─────────
-// 状態は code で持つ：merge_gate＝下書きでない（断った。時間を数えている）／merge_gate_draft＝下書き／merge_gate_left＝時間が過ぎても下書きでない（要対応を出した）
+// 状態は code で持つ：merge_gate＝下書きでない（断った。時間を数えている）／merge_gate_draft＝下書き／merge_gate_left＝時間が過ぎても下書きでない（要対応を出した）／merge_gate_unreadable＝GitHub で PR を読めず止めた（要対応を出した）
 // 下書きへの切り替え・準備完了・クローズは Webhook で反映する。GitHub に確かめるのは、要対応を出す前と、GATE_RECHECK_MS ごと（Webhook の取りこぼしのため）だけ
 
 const isGateRow = (row: AutoMergeRow): boolean => row.code?.startsWith("merge_gate") === true;
@@ -242,7 +242,7 @@ async function evaluateGated(env: Env, gh: GitHubClient, repo: RepoRow, row: Aut
     if ((e instanceof GitHubError && !e.retryable) || attempts >= MAX_DEFER) {
       const b = e instanceof GitHubError ? REFUSALS.github(e.status, e.message.slice(0, 200)) : REFUSALS.githubBusy();
       if ((await getRow(env, repo.id, row.pr_number))?.status !== "waiting") return "skipped";
-      return stop(env, row, "github_error", why(repo, row, b, AUTO_STATE_STOPPED), now);
+      return stop(env, row, "merge_gate_unreadable", why(repo, row, b, AUTO_STATE_STOPPED), now);
     }
     await patchRow(env, row, { attempts, next_check_at: now + backoff(attempts) }, now, "waiting");
     return "error";
@@ -542,7 +542,7 @@ export async function onPullRequestEvent(env: Env, gh: GitHubClient, repoId: str
 /** マージを任せたリポジトリの見守りは、PR が閉じるまで期限で終えない。期限の来た予約を評価する（GitHub へは、DB の run がすべて成功した予約だけ問い合わせる）。止まった merging を戻し、古い予約を閉じる */
 export async function sweepAutoMerges(env: Env, gh: GitHubClient, now = Date.now()): Promise<number> {
   await env.DB.prepare("UPDATE auto_merges SET status = 'waiting', next_check_at = ?, updated_at = ? WHERE status = 'merging' AND updated_at < ?").bind(now, now, now - MERGING_LEASE_MS).run();
-  const old = await env.DB.prepare("SELECT * FROM auto_merges WHERE status IN ('waiting', 'stopped') AND created_at < ? AND NOT (status = 'waiting' AND COALESCE(code, '') LIKE 'merge_gate%') LIMIT 50").bind(now - RESERVATION_TTL_MS).all<AutoMergeRow>();
+  const old = await env.DB.prepare("SELECT * FROM auto_merges WHERE status IN ('waiting', 'stopped') AND created_at < ? AND COALESCE(code, '') NOT LIKE 'merge_gate%' LIMIT 50").bind(now - RESERVATION_TTL_MS).all<AutoMergeRow>();
   for (const r of old.results) {
     if (await patchRow(env, r, { status: "closed", code: "expired", reason: "予約の期限（7 日）が過ぎたため終えました" }, now, r.status)) {
       await record(env, r, { stage: "closed", status: "ok", reason: "予約の期限（7 日）が過ぎたため終えました", detail: { code: "expired" } });
