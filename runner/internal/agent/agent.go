@@ -129,8 +129,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.Log.Printf("同時に %d 件まで実行します（重いジョブは %d 件まで）", maxJobs, maxHeavy)
 	// Mac の入れ替え専用の枠は、常駐の macOS の Runner だけが持つ
 	hasLane := !a.Once && slices.Contains(cfg.Labels, "macos")
+	maxLight, maxHeavyInstall := cfg.InstallSlots()
 	if hasLane {
-		a.Log.Printf("このほかに、Mac の入れ替えのジョブを専用の枠で 1 件実行します")
+		a.Log.Printf("このほかに、Mac の入れ替えのジョブを専用の枠で実行します（重くない物は %d 件まで・重い物は %d 件まで）", maxLight, maxHeavyInstall)
 	}
 
 	var (
@@ -140,8 +141,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		heavyRunning int
 		// 重さが分からないジョブ（古い Hub）の実行中は、ほかを受け取らない（重いジョブを並べないため）
 		exclusive int
-		// Mac の入れ替え専用の枠が使用中か（枠・重い枠の数には入れない）
-		installing bool
+		// Mac の入れ替え専用の枠で実行中の数（種類ごと。枠・重い枠の数には入れない）。
+		// 空の種類は、種類を返さない古い Hub のジョブ。その実行中は専用の枠をほかに使わない
+		installing = map[string]int{}
 		wg         sync.WaitGroup
 	)
 	// ジョブが終わって枠が空いた知らせ
@@ -168,7 +170,16 @@ func (a *Agent) Run(ctx context.Context) error {
 		mu.Lock()
 		full := running >= maxJobs || exclusive > 0
 		heavyOK := heavyRunning < maxHeavy
-		laneFree := hasLane && !installing && exclusive == 0
+		var free []string
+		if hasLane && exclusive == 0 && installing[""] == 0 {
+			if installing[hub.InstallLight] < maxLight {
+				free = append(free, hub.InstallLight)
+			}
+			if installing[hub.InstallHeavy] < maxHeavyInstall {
+				free = append(free, hub.InstallHeavy)
+			}
+		}
+		laneFree := len(free) > 0
 		mu.Unlock()
 		if full && !laneFree {
 			// 枠が空くまで受け取りに行かない（問い合わせを増やさない）
@@ -187,7 +198,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		// 通常の枠で受け取れない（枠か重い枠が埋まっている）時は、Mac の入れ替えだけを専用の枠で受け取る
 		if err == nil && j == nil && laneFree && (full || !heavyOK) {
-			j, err = a.Client.ClaimInstall(cctx, cfg.Labels)
+			j, err = a.Client.ClaimInstall(cctx, cfg.Labels, free)
 			lane = j != nil
 			laneFailed = err != nil
 		}
@@ -228,8 +239,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		unknown := j.Job.Heavy == nil
 		name := logship.SpoolName(j.Job.ID, j.Job.Attempt)
 		mu.Lock()
+		kind := j.Job.InstallLane
 		if lane {
-			installing = true
+			installing[kind]++
 		} else {
 			running++
 			if heavy {
@@ -247,7 +259,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.runOne(ctx, j, spoolDir)
 			mu.Lock()
 			if lane {
-				installing = false
+				installing[kind]--
 			} else {
 				running--
 				if heavy {

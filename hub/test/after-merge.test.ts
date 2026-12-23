@@ -394,6 +394,70 @@ jobs:
   });
 });
 
+describe("専用の枠：種類（重くない・重い）と、入れ替えの前段の検査", () => {
+  const claimInstall = async (token: string, lanes?: string[]) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true, install_lanes: lanes }) });
+    return r.status === 204 ? null : ((await r.json()) as any);
+  };
+  const install = (name: string, heavy: string) => `name: ${name}
+on: { push: { branches: [main] } }
+jobs:
+  ${name}:
+    runs-on: linux
+${heavy}    steps: [{ run: "xcodebuild -scheme A build && ditto build/A.app /Applications/A.app" }]
+`;
+  const LF = "loverhetoric-gif/lovers-factory.";
+  const UPDATE = `name: update
+on: { push: { branches: [main] }, pull_request: {} }
+jobs:
+  check:
+    runs-on: linux
+    steps: [{ run: make }]
+  update:
+    needs: check
+    if: event != 'pull_request'
+    runs-on: linux
+    steps: [{ run: bash scripts/install-mac.sh }]
+`;
+
+  it("heavy: false でも xcodebuild の入れ替えは重い枠。空いていない種類は飛ばして、後ろの軽い入れ替えを渡す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/big.yml": install("big", "    heavy: false\n") });
+    await pushAndRun("b", { ".upbeater/small.yml": "name: small\non: { push: { branches: [main] } }\njobs:\n  small:\n    runs-on: linux\n    steps: [{ run: \"ditto A.app /Applications/A.app\" }]\n" });
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.top', 1) WHERE job_key = 'big'").run();
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.steps', json(?)) WHERE job_key = 'small'").bind(JSON.stringify([{ kind: "distribute", platform: "macos" }])).run();
+    const small = await claimInstall(t, ["light"]);
+    expect(small.job).toMatchObject({ job_key: "small", install_lane: "light" });
+    expect(await claimInstall(t, ["light"])).toBeNull();
+    const big = await claimInstall(t, ["light", "heavy"]);
+    expect(big.job).toMatchObject({ job_key: "big", install_lane: "heavy", heavy: false });
+  });
+
+  it("種類を送らない古い Runner には、今までどおり渡して install_lane を付けない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/big.yml": install("big", "") });
+    const c = await claimInstall(t);
+    expect(c.job.job_key).toBe("big");
+    expect(c.job.install_lane).toBeUndefined();
+  });
+
+  it("Lovers-Factory. の check は、push の実行だけを、種類を送る Runner の重くない枠に渡す", async () => {
+    await registerRepo({ repo: LF });
+    const t = await registerRunner(["linux"]);
+    const s = await commit("a", { ".upbeater/update.yml": UPDATE }, { repo: LF });
+    await webhook("push", push(s, { repo: LF }));
+    expect(await claimInstall(t)).toBeNull();
+    expect(await claimInstall(t, ["heavy"])).toBeNull();
+    await env.DB.prepare("UPDATE runs SET event = 'pull_request'").run();
+    expect(await claimInstall(t, ["light", "heavy"])).toBeNull();
+    await env.DB.prepare("UPDATE runs SET event = 'push'").run();
+    const check = await claimInstall(t, ["light", "heavy"]);
+    expect(check.job).toMatchObject({ job_key: "check", install_lane: "light" });
+  });
+});
+
 describe("専用の枠と最優先の送信", () => {
   const claimInstall = async (token: string) => {
     const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });

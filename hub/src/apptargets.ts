@@ -63,6 +63,13 @@ const SCRIPT_MAC_INSTALLS = new Set([
 ]);
 export const isScriptMacInstallJob = (repo: string, file: string, jobKey: string): boolean => SCRIPT_MAC_INSTALLS.has(`${repo} ${file} ${jobKey}`);
 
+/**
+ * 入れ替えの前段の検査（固定の一覧）。Mac の入れ替え専用の重くない枠に空きがある時だけ、その枠でも渡す。
+ * 既定の枝への push で起きた実行だけが対象（pull_request の検査は渡さない）
+ */
+const INSTALL_PRECHECKS = new Set(["loverhetoric-gif/lovers-factory. .upbeater/update.yml check"]);
+export const isInstallPrecheck = (repo: string, file: string, jobKey: string): boolean => INSTALL_PRECHECKS.has(`${repo} ${file} ${jobKey}`);
+
 /** iPhone に入れるジョブか：TestFlight の定義のジョブ、または組み込みアクション install-ios */
 export function isIphoneInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
   if (classifyWorkflow(w.file, w.name) === "testflight") return true;
