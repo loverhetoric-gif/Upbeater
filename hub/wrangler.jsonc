@@ -46,6 +46,9 @@
     // 元に戻す時は、戻す口を MERGE_GATE_ENTRIES から外して main に入れる（空にすると全部戻る）。docs/DESIGN.md「マージを WORLD ruler. だけに任せるリポジトリ」
     "MERGE_GATE_REPOS": "loverhetoric-gif/*",
     "MERGE_GATE_ENTRIES": "auto_merge",
+    // 断る文に書く、任せた先の名前と、代わりの出し方
+    "MERGE_GATE_BY": "WORLD ruler.",
+    "MERGE_GATE_GUIDE": "作業した Claude Code が、下書きの PR で test_run を通し、commons_note の report.pr に PR の番号を渡してください。マージは WORLD ruler. が行います。WORLD ruler. につながっていない場所で作った PR は、下書きを外して開いておくと、見回りが拾って検査に乗せます。見回りが拾わない PR（.upbeater に検査の定義が無い・別のリポジトリから出た・既定のブランチに向いていない・開いている PR が 100 件を超える・Mac の ~/Developer に作業コピーが無い）は、Mac の Claude Code が、同じリポジトリのブランチの下書きの PR にし、定義や作業コピーが無ければ足してから、同じように report.pr に渡してください",
     // HUB の受け口（hubin.ts の POST /hub）を受けるホスト名（カンマ区切り）。Mac の Hub の Cloudflare Tunnel の公開のホスト名で、
     // WORLD ruler. の中継の UPBEATER_RESOLVE と同じ値。内部の住所（upbeater.internal）は書かなくても受ける。ほかのホスト名は 404
     "HUB_IN_HOSTS": "upbeater-local.loverhetoric.com",

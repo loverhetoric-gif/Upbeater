@@ -31,6 +31,8 @@ const event = async (action: string, n: number, draft = false) =>
       base: { ref: "main", repo: { full_name: REPO } },
     },
   });
+const left = async () => (await ops("auto_merge")).filter((o) => o.needs_human === 1);
+const DAY = 24 * 60 * MIN;
 const open = async (t: string, extra: Record<string, unknown> = {}) => (await tool(t, "ship_change", { repo: REPO, branch: "feat/x", title: "試し", files, merge: false, ...extra })).result.pr_number as number;
 
 beforeEach(() => {
@@ -90,6 +92,13 @@ describe("merge_pr・ship_change", () => {
     expect(await tool(t, "ship_change", { repo: REPO, branch: "feat/x", title: "試し", files })).toMatchObject({ ok: true, result: { merged: true } });
   });
 
+  it("登録した既定ブランチの名前が古くても、GitHub の今の既定ブランチへのマージを断る", async () => {
+    const { access: t } = await connectWithRepo(REPO);
+    const n = await open(t);
+    await env.DB.prepare("UPDATE repos SET default_branch = 'old-name'").run();
+    expect(await tool(t, "merge_pr", { repo: REPO, number: n })).toMatchObject({ ok: false, code: "merge_gate" });
+  });
+
   it("既定のブランチに入らない PR（積み上げの PR）は断らない", async () => {
     const { access: t } = await connectWithRepo(REPO);
     await tool(t, "create_branch", { repo: REPO, branch: "feat/base" });
@@ -123,7 +132,7 @@ describe("自動マージ", () => {
     expect((await ops("auto_merge")).filter((o) => o.needs_human === 1)).toMatchObject([{ reason: expect.stringContaining("どこからもマージされません") }]);
     env.MERGE_GATE_ENTRIES = "auto_merge";
     await tool(t, "merge_pr", { repo: REPO, number: n });
-    await runCronAt(t0 + 200 * MIN);
+    await runCronAt(t0 + 65 * MIN + 6 * 60 * MIN + MIN);
     expect((await state(n)).status).toBe("merged");
     expect((await ops("auto_merge")).at(-1)).toMatchObject({ stage: "merged", status: "ok" });
   });
@@ -139,6 +148,50 @@ describe("自動マージ", () => {
     await event("ready_for_review", n);
     expect(await state(n)).toMatchObject({ status: "waiting", code: "merge_gate" });
     expect((await state(n)).next_check_at).toBeGreaterThan(Date.now() + 55 * MIN);
-    expect((await ops("auto_merge")).some((o) => o.needs_human === 1)).toBe(false);
+    expect(await left()).toEqual([]);
+  });
+
+  it("push が続いても時間を数え直さず、出した要対応は 7 日たっても残り、下書きに戻ると外れる", async () => {
+    const { access: t } = await connectWithRepo(REPO);
+    const n = await open(t);
+    await event("opened", n);
+    const t0 = Date.now();
+    await tool(t, "commit_files", { repo: REPO, branch: "feat/x", message: "追い", files: [{ path: "more.md", content: "y\n" }] });
+    await event("synchronize", n);
+    expect(await state(n)).toMatchObject({ code: "merge_gate", head_sha: (await mockCall("tree", { repo: REPO, branch: "feat/x" })).sha });
+    await runCronAt(t0 + 62 * MIN);
+    expect(await left()).toHaveLength(1);
+    await runCronAt(t0 + 8 * DAY);
+    expect((await state(n)).status).toBe("waiting");
+    expect(await left()).toHaveLength(1);
+    await mockCall("draft", { repo: REPO, number: n, draft: true });
+    await event("converted_to_draft", n, true);
+    expect(await state(n)).toMatchObject({ status: "waiting", code: "merge_gate_draft" });
+    expect(await left()).toEqual([]);
+  });
+
+  it("下書きだった PR の準備完了の Webhook がまだの時は、すぐには要対応を出さない", async () => {
+    const { access: t } = await connectWithRepo(REPO);
+    const n = await open(t);
+    await event("opened", n);
+    await event("converted_to_draft", n, true);
+    await runCronAt(Date.now() + 7 * 60 * MIN);
+    expect(await state(n)).toMatchObject({ code: "merge_gate" });
+    expect(await left()).toEqual([]);
+  });
+
+  it("任せるのをやめると、自動マージが有効ならマージし、無効なら要対応を出さずに終える", async () => {
+    const { access: t } = await connectWithRepo(REPO);
+    const n = await open(t);
+    await tool(t, "set_auto_merge", { repo: REPO, enabled: false });
+    await event("opened", n);
+    env.MERGE_GATE_ENTRIES = "";
+    await runCronAt(Date.now() + 65 * MIN);
+    expect((await state(n)).status).toBe("closed");
+    expect(await left()).toEqual([]);
+    await env.DB.prepare("UPDATE repos SET auto_merge_enabled = 1").run();
+    await env.DB.prepare("UPDATE auto_merges SET status = 'waiting', code = 'merge_gate', next_check_at = 0").run();
+    await runCronAt(Date.now() + 65 * MIN);
+    expect((await prs())[0].merged).toBe(true);
   });
 });

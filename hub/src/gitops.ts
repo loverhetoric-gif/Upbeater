@@ -370,21 +370,6 @@ async function stagePull(ctx: OpContext, r: Stages, repo: RepoRef, head: string,
   return pr;
 }
 
-/**
- * マージを WORLD ruler. だけに任せるリポジトリ（mergegate.ts）で、既定のブランチへのマージを断る。
- * マージ済み・閉じた PR と、既定のブランチに入らない PR（積み上げの PR。後で既定のブランチへ出す時に WORLD ruler. の検査を通る）は今までどおり
- */
-async function refuseGated(ctx: OpContext, repo: RepoRef, n: number, entry: MergeEntry, target: () => RefusalTarget, setTitle: (t: string) => void): Promise<void> {
-  const full = `${repo.owner}/${repo.name}`;
-  if (!mergeGated(ctx.env, entry, full)) return;
-  const pr = await ctx.gh.getPull(repo, n);
-  if (pr.title) setTitle(pr.title);
-  if (pr.merged || pr.state !== "open") return;
-  const row = await ctx.env.DB.prepare("SELECT default_branch FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ default_branch: string }>();
-  if (row && pr.base_ref !== row.default_branch) return;
-  throw refuse("merge_gate", target(), REFUSALS.gated("PR は残してあります。マージも公開もまだ行われていません"), { details: { entry, pr_number: n, pr_url: pr.html_url } });
-}
-
 async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase", entry: MergeEntry): Promise<string> {
   r.stage = "merge_pr";
   if (typeof r.state.merged_sha === "string") return r.state.merged_sha;
@@ -393,8 +378,7 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
   let title: string | undefined;
   const target = (): RefusalTarget => ({ repo: full, number: n, title });
   try {
-    await refuseGated(ctx, repo, n, entry, target, (t) => (title = t));
-    return await mergeLoop(ctx, r, repo, n, method, target, (t) => (title = t));
+    return await mergeLoop(ctx, r, repo, n, method, entry, target, (t) => (title = t));
   } catch (e) {
     // GitHub の失敗も、理由と進め方つきで返す（OpError はすでに 4 点が入っている）
     if (e instanceof GitHubError) {
@@ -406,7 +390,7 @@ async function stageMerge(ctx: OpContext, r: Stages, repo: RepoRef, n: number, m
   }
 }
 
-async function mergeLoop(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase", target: () => RefusalTarget, setTitle: (t: string) => void): Promise<string> {
+async function mergeLoop(ctx: OpContext, r: Stages, repo: RepoRef, n: number, method: "merge" | "squash" | "rebase", entry: MergeEntry, target: () => RefusalTarget, setTitle: (t: string) => void): Promise<string> {
   const sleep = ctx.sleep ?? ((ms: number) => new Promise((res) => setTimeout(res, ms)));
   // GitHub に短い間隔で問い合わせ続けない（2026-11 に自動の連続アクセスでアカウントが止められた）。5 秒・10 秒…と間をあける
   const poll = Number(ctx.env.GITHUB_POLL_MS ?? "5000") || 5000;
@@ -422,6 +406,11 @@ async function mergeLoop(ctx: OpContext, r: Stages, repo: RepoRef, n: number, me
       return pr.merge_commit_sha ?? "";
     }
     if (pr.state !== "open") throw refuse("pr_closed", target(), REFUSALS.closed(false), { needsHuman: true, details: { pr_url: pr.html_url } });
+    // マージを任せたリポジトリ（mergegate.ts）では、既定のブランチへのマージを断る。向き先は待っている間に変わりうるので、読むたびに GitHub の今の値で確かめる。
+    // 既定のブランチに入らない PR（積み上げの PR）は、後で既定のブランチへ出す時に検査を通るので断らない
+    if (mergeGated(ctx.env, entry, `${repo.owner}/${repo.name}`) && pr.base_ref === (pr.base_default ?? (await ctx.gh.getDefaultBranch(repo)))) {
+      throw refuse("merge_gate", target(), REFUSALS.gated(ctx.env, "PR は残してあります。マージも公開もまだ行われていません"), { details: { entry, pr_number: n, pr_url: pr.html_url } });
+    }
     if (pr.mergeable === null || pr.mergeable_state === "unknown") {
       await sleep(poll * attempt); // GitHub が判定を計算中
       continue;
@@ -484,7 +473,7 @@ async function stageAutoMerge(ctx: OpContext, r: Stages, repo: RepoRef, pr: Pull
   const full = `${repo.owner}/${repo.name}`;
   if (mergeGated(ctx.env, "auto_merge", full)) {
     // PR は今までどおり作り、予約だけを断る。断った記録は operations に残す
-    const reason = refusalText({ repo: full, number: pr.number, title: pr.title }, REFUSALS.gated("PR は作ってあります。自動マージの予約はしていません"), "auto_merge");
+    const reason = refusalText({ repo: full, number: pr.number, title: pr.title }, REFUSALS.gated(ctx.env, "PR は作ってあります。自動マージの予約はしていません"), "auto_merge");
     if (!r.state.auto_merge_refused) {
       const id = await ctx.env.DB.prepare("SELECT id FROM repos WHERE owner_id = ? AND full_name = ?").bind(ctx.owner_id, full).first<{ id: string }>();
       await recordOperation(ctx.env, { owner_id: ctx.owner_id, repo_id: id?.id ?? null, kind: "auto_merge", stage: "refused", status: "ok", reason, detail: { code: "merge_gate", pr_number: pr.number, request_id: r.request_id } });

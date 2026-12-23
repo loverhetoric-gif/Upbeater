@@ -53,5 +53,7 @@ export async function testBindings(): Promise<Record<string, string>> {
     // マージの口はどれも断らない状態で確かめる。断る動きは test/merge-gate.test.ts で確かめる
     MERGE_GATE_REPOS: "",
     MERGE_GATE_ENTRIES: "",
+    MERGE_GATE_BY: "WORLD ruler.",
+    MERGE_GATE_GUIDE: "下書きの PR を report.pr に渡してください",
   };
 }

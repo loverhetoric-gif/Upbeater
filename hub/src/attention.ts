@@ -215,6 +215,11 @@ export async function sweepAttention(env: Env, now = Date.now()): Promise<number
   return n;
 }
 
+/** 自動マージの、この PR・この理由（detail.code）の要対応を外す */
+export async function resolveAutoMergeCode(env: Env, ownerId: string, repoId: string, pr: number, code: string, reason: string, now = Date.now()): Promise<number> {
+  return resolveWhere(env, ownerId, "kind = 'auto_merge' AND repo_id = ?4 AND json_extract(detail, '$.pr_number') = ?5 AND json_extract(detail, '$.code') = ?6", [repoId, pr, code], reason, now);
+}
+
 /** 手で外す：id の指定、または「この id 以下をすべて（除く物を指定）」。dry_run なら数えるだけ */
 export async function resolveOperations(
   env: Env,
