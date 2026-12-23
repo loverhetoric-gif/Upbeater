@@ -1,5 +1,10 @@
 # 変更履歴
 
+## 2026-12-23 Mac の入れ替えの枠待ちを減らす
+
+- 同じ組の順番待ちの先頭（入れ替えの後の見張りなど）が通常の枠を待つ間、後ろの入れ替えが始められなかった。先頭のジョブも Mac の入れ替え専用の枠で受け取る
+- 手順がスクリプトの中にある入れ替え（Upbeater の Hub、Lover'sFactory の更新）も専用の枠で受け取る
+
 ## 2026-12-23 TestFlight の定期の送り判定と待ち時間の設定を消す
 
 - 全アプリの TestFlight が main へのマージですぐ送る形になったため、使われなくなった物を消した：`upbeater-testflight` の `decide`・`mark-sent`・`settings`・`status`、MCP の `get_testflight_settings`・`set_testflight_settings`、`.upbeater/testflight-settings.yml`、定期実行を持つ TestFlight をマージの後に起こさない決まり

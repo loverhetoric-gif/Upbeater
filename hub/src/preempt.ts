@@ -39,7 +39,8 @@ const WAITING_TOP = `SELECT json_extract(j.spec, '$.heavy') AS heavy FROM jobs j
 export async function preemptOnHeartbeat(env: Env, runner: { id: string; labels: string; job_id: string | null }, job: JobRow, now: number): Promise<boolean> {
   if (runner.job_id || job.cancel_requested) return false;
   const spec = JSON.parse(job.spec) as JobSpec;
-  if (!spec.preemptible || spec.top) return false;
+  // Mac の入れ替え専用の枠のジョブは中断しない（中断しても通常の枠は空かない）
+  if (!spec.preemptible || spec.top || spec.install_slot === job.claimed_at) return false;
   const top = await env.DB.prepare(WAITING_TOP).bind(job.owner_id, runner.labels, now - PREEMPT_WAIT_MS).first<{ heavy: number | null }>();
   if (!top) return false;
   // 重いジョブのために軽いジョブを止めても、重い枠が埋まっていれば始められない

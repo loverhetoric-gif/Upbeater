@@ -8,7 +8,7 @@
  * - POST /v1/runners/jobs/:id/complete    終了の報告（手順の状態を含む）
  * ジョブごとの報告は、受け取った時に渡したジョブトークンが必要（再実行に移った古い実行の報告は受け付けない）。
  */
-import { isLocalMacInstallJob } from "../apptargets";
+import { isIphoneInstallJob, isLocalMacInstallJob, isScriptMacInstallJob } from "../apptargets";
 import { settleReleases } from "../distribute";
 import { coordinatorCall } from "../coordinator";
 import { normalizeCode, randomToken, sha256Hex } from "../crypto";
@@ -116,21 +116,41 @@ export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, jo
      RETURNING *`;
 
 /**
- * Mac の入れ替え専用の枠で渡すジョブ：待ち行列の中の、この Mac のアプリを置き換えるジョブの古い順の 1 件（見分けは isLocalMacInstallJob）。
- * 同じリポジトリ・同じ定義の別の実行が受け取り済みの間は選ばない（同じアプリを同時に入れ替えない。公開の定義の列で断られる 1 件が、後ろの入れ替えを止めないためでもある）
+ * Mac の入れ替え専用の枠で渡すジョブ：待ち行列の中の 1 件（最優先が先。同じ中では入れ替えのジョブを先に、古い順）。
+ * - この Mac のアプリを置き換えるジョブ（見分けは isLocalMacInstallJob と固定の一覧 isScriptMacInstallJob）
+ * - 同じ concurrency の組で、そういうジョブを後ろに待たせているジョブ（例：入れ替えの後の見張り）。
+ *   組は 1 件ずつ順に動くので、これが通常の枠を待つと、後ろの入れ替えは専用の枠があっても始められない。重いジョブと iPhone に入れるジョブは除く
+ * 同じリポジトリ・同じ定義の別の実行の、同じジョブが受け取り済みの間は選ばない（同じアプリを同時に入れ替えない）。
+ * 公開の定義（lane あり）はどのジョブが受け取り済みでも選ばない（受け取りの SQL が断る 1 件が、後ろの入れ替えを止めないため）
  */
 async function nextMacInstallJob(env: Env, ownerId: string, labels: string[]): Promise<string | null> {
+  type Row = Pick<JobRow, "id" | "repo_id" | "job_key" | "runs_on" | "spec" | "concurrency_group"> & Pick<RunRow, "workflow_file" | "workflow_name"> & Pick<RepoRow, "full_name">;
+  const select = `SELECT j.id, j.repo_id, j.job_key, j.runs_on, j.spec, j.concurrency_group, r.workflow_file, r.workflow_name, p.full_name
+     FROM jobs j JOIN runs r ON r.id = j.run_id JOIN repos p ON p.id = j.repo_id`;
+  const fits = (r: Row) => (JSON.parse(r.runs_on) as string[]).every((l) => labels.includes(l));
+  const installs = (r: Row) =>
+    fits(r) && (isScriptMacInstallJob(r.full_name, r.workflow_file, r.job_key) || isLocalMacInstallJob({ file: r.workflow_file, name: r.workflow_name }, JSON.parse(r.spec) as Pick<Job, "steps">));
   const rows = await env.DB.prepare(
-    `SELECT j.id, j.runs_on, j.spec, r.workflow_file, r.workflow_name FROM jobs j JOIN runs r ON r.id = j.run_id
+    `${select}
      WHERE j.owner_id = ? AND j.status = 'queued'
        AND NOT EXISTS (SELECT 1 FROM jobs c JOIN runs cr ON cr.id = c.run_id
-         WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id AND cr.workflow_file = r.workflow_file)
+         WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id AND cr.workflow_file = r.workflow_file
+           AND (c.job_key = j.job_key OR json_extract(j.spec, '$.lane') IS NOT NULL))
      ORDER BY json_extract(j.spec, '$.top') IS NULL, json_extract(j.spec, '$.top'), j.created_at, j.id`,
-  ).bind(ownerId).all<Pick<JobRow, "id" | "runs_on" | "spec"> & Pick<RunRow, "workflow_file" | "workflow_name">>();
-  const found = rows.results.find(
-    (r) => (JSON.parse(r.runs_on) as string[]).every((l) => labels.includes(l)) && isLocalMacInstallJob({ file: r.workflow_file, name: r.workflow_name }, JSON.parse(r.spec) as Pick<Job, "steps">),
-  );
-  return found?.id ?? null;
+  ).bind(ownerId).all<Row>();
+  let head: string | null = null;
+  for (const r of rows.results) {
+    if (!fits(r)) continue;
+    const spec = JSON.parse(r.spec) as JobSpec & Pick<Job, "steps">;
+    // 入れ替えのジョブが見つかれば渡す（最優先の行は並びの先頭にある）
+    if (installs(r)) return r.id;
+    if (head || !r.concurrency_group || spec.heavy || isIphoneInstallJob({ file: r.workflow_file, name: r.workflow_name }, spec)) continue;
+    const behind = await env.DB.prepare(`${select} WHERE j.repo_id = ? AND j.concurrency_group = ? AND j.status = 'blocked'`).bind(r.repo_id, r.concurrency_group).all<Row>();
+    if (!behind.results.some(installs)) continue;
+    if (spec.top) return r.id;
+    head = r.id;
+  }
+  return head;
 }
 
 export async function handleClaim(req: Request, env: Env): Promise<Response> {
