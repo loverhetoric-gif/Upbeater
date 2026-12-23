@@ -324,8 +324,6 @@ export async function dispatchAfterMerge(
     const inst = { file, kind: g.kinds.join("+"), jobs: w.jobs.map((j) => j.id).filter((id) => g.jobs.includes(id)) };
     // この push で、その定義の実行を作った（二重に動かさない）
     if (already.some((c) => c.workflow === inst.file)) continue;
-    // 自分で定期実行を持つ iPhone 用の定義（TestFlight のまとめ送り）は、マージごとには起こさない（定期実行の送り判定が、まとまってから送る）
-    if (w.on.schedule?.length && g.kinds.length > 0 && g.kinds.every((k) => k === "iphone") && classifyWorkflow(w.file, w.name) === "testflight") continue;
     // 既定の枝への push を聞く定義は、その paths に従う（外れたなら動かさない）
     // （「検査は手元で行う」で動かさない、枝の指定の無い push の定義は聞いていないとみなす）
     const skippedUnnamed = localChecksEnabled(env) && isUnnamedPush(w);

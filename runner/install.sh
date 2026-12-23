@@ -66,14 +66,16 @@ else
   say "Hub に登録しました（ラベル：$LABEL）"
 fi
 
-# 3.5 共通の道具：TestFlight の送り判定（各アプリの testflight.yml が ~/.upbeater/tools/testflight/bin/upbeater-testflight を呼ぶ）
+# 3.5 共通の道具：TestFlight のビルド番号（各アプリの testflight.yml が ~/.upbeater/tools/testflight/bin/upbeater-testflight を呼ぶ）
 mkdir -p "$HOME/.upbeater/tools/testflight/bin"
 cp "$DIR/scripts/upbeater-testflight.mjs" "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight.mjs"
 # 拡張子の無いファイルでは ES モジュールとして読めない Node があるため、.mjs を呼ぶ薄い入口を置く
 printf '#!/bin/sh\nexec node "$(dirname "$0")/upbeater-testflight.mjs" "$@"\n' > "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
 chmod 755 "$HOME/.upbeater/tools/testflight/bin/upbeater-testflight"
-mkdir -p "$HOME/.upbeater/testflight"
-say "TestFlight の送り判定を入れました"
+# 廃止した送り判定（2026-12-22）の記録と待ち時間の設定を消す
+rm -f "$HOME/.upbeater/testflight/"*.json
+rmdir "$HOME/.upbeater/testflight" 2>/dev/null || true
+say "TestFlight のビルド番号の道具を入れました"
 
 # 4. 常駐（ログイン時に起動し、落ちたら起動し直す）
 #    Runner 専用のツール（~/.upbeater/tools/<名前>/）があれば、その bin を Runner の PATH の先頭に足す

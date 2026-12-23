@@ -36,8 +36,6 @@
     "GITHUB_WEB_BASE": "https://github.com",
     // GitHub App（upbeater-loverhetoric）の ID。秘密情報ではない
     "GITHUB_APP_ID": "5623766",
-    // TestFlight の待ち時間の設定を Runner の Mac へ渡す定義（.upbeater/testflight-settings.yml）を置くリポジトリ
-    "TESTFLIGHT_SETTINGS_REPO": "loverhetoric-gif/upbeater",
     // GitHub App の名前に [bot] を付けたもの。自分のコミットをイベントとして扱わないために使う
     "UPBEATER_BOT_LOGIN": "upbeater-loverhetoric[bot]",
     "MANIFEST_REVOKED_GENERATIONS": "",

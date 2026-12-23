@@ -1,5 +1,10 @@
 # 変更履歴
 
+## 2026-12-23 TestFlight の定期の送り判定と待ち時間の設定を消す
+
+- 全アプリの TestFlight が main へのマージですぐ送る形になったため、使われなくなった物を消した：`upbeater-testflight` の `decide`・`mark-sent`・`settings`・`status`、MCP の `get_testflight_settings`・`set_testflight_settings`、`.upbeater/testflight-settings.yml`、定期実行を持つ TestFlight をマージの後に起こさない決まり
+- `upbeater-testflight build-number`（ビルド番号）と、手動の送信（`send_testflight_now`）は残る
+
 ## 2026-12-22 HeavyWorker. と Sweeper. のマージで、常駐の部品をすぐ入れ替える
 
 - 2 つのリポジトリの既定の枝へ push されたら、WORLD ruler. の `commons-component-update.yml` をその場で起こす（GitHub の画面で直接マージした時も、15 分ごとの控えを待たない）

@@ -154,16 +154,6 @@ describe("マージ後に Upbeater が Mac と iPhone の両方を起こす", ()
     expect(f[".upbeater/testflight.yml"]).toEqual({ n: 1, jobs: [["iphone"]] });
   });
 
-  it("自分で定期実行を持つ TestFlight（まとめ送り）は、マージごとには起こさない。Mac の入れ替えは今までどおり", async () => {
-    await registerRepo();
-    await merge("m3", { ".upbeater/install.yml": INSTALL, ".upbeater/testflight.yml": TESTFLIGHT('{ schedule: ["*/30 * * * *"], manual: {} }') });
-    const f = await byFile();
-    expect(f[".upbeater/install.yml"]).toEqual({ n: 1, jobs: [["mac"]] });
-    expect(f[".upbeater/testflight.yml"]).toBeUndefined();
-    // 入れる定義が無い扱いにもしない（知らせを出さない）
-    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM operations WHERE stage = 'missing'").first<{ n: number }>())!.n).toBe(0);
-  });
-
   it("push で既に動いた定義は重ねて起こさない（install.yml が push を聞いていれば全体が 1 件だけ）", async () => {
     await registerRepo();
     await merge("m3", { ".upbeater/install.yml": INSTALL.replace("  manual: {}", "  manual: {}\n  push: { branches: [main] }"), ".upbeater/testflight.yml": TESTFLIGHT() });
