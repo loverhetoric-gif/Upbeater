@@ -164,6 +164,15 @@ export const REFUSALS = {
       next: "持ち主が自動マージを有効に戻すと続きます。急ぐ場合は、自動マージを使わずにマージの承認を求めてください",
     };
   },
+  /** マージを任せたリポジトリ（mergegate.ts）。任せた先の名前と代わりの出し方は、設定から渡す。state は口ごとに変える */
+  gated(env: { MERGE_GATE_BY?: string; MERGE_GATE_GUIDE?: string }, state?: string): RefusalBody {
+    const by = env.MERGE_GATE_BY || "決められた検査の仕組み";
+    return {
+      reason: `このリポジトリのマージは、${by} の検査を通った PR だけに限る決まりです。Upbeater からマージすると、検査を通っていない変更が main に入り公開されるため止めています`,
+      ...(state ? { state } : {}),
+      next: env.MERGE_GATE_GUIDE || `下書きの PR を作り、${by} の検査に渡してください。マージは ${by} が行います`,
+    };
+  },
   noRuns(): RefusalBody {
     return {
       reason: "このコミットの検査（.upbeater の実行）が始まっていません。検査の結果がない変更は、通ったかどうか分からないため自動ではマージしません",

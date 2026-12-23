@@ -12,6 +12,7 @@ import { defaultInputs, isPlainSend, runnerOnline, sendMessage, storedWorkflows,
 import { listTimeline, progressOf, timelineItem } from "./timeline";
 import type { Env, JobRow, RepoRow, RunRow, SendKind } from "./env";
 import { createGitHubClient, GitHubError, parseRepo, type GitHubClient } from "./github";
+import { gatedEntries } from "./mergegate";
 import { checkBranchName, checkRepoName, commitFilesOp, createBranchOp, ensureRepo, mergePrOp, openPrOp, OpError, shipChangeOp, type FileChange, type OpContext, type OpResult } from "./gitops";
 import { HttpError } from "./http";
 import { operationStatement, recordOperation } from "./operations";
@@ -231,7 +232,7 @@ export const TOOLS: Tool[] = [
   {
     name: "list_repos",
     title: "リポジトリの一覧",
-    description: "Upbeater に登録したリポジトリ。既定ブランチ、一時停止の有無、最後の実行（番号・状態・結果）を返す",
+    description: "Upbeater に登録したリポジトリ。既定ブランチ、一時停止の有無、最後の実行（番号・状態・結果）を返す。merge_gate は、マージをほかの仕組みに任せるため Upbeater が断るマージの口",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
     async run(ctx) {
@@ -242,11 +243,12 @@ export const TOOLS: Tool[] = [
          FROM repos r WHERE r.owner_id = ? ORDER BY r.full_name`,
       )
         .bind(ctx.owner_id)
-        .all<{ paused: number; trigger_on_own_commits: number; auto_merge_enabled: number; auto_merge_method: string; last_run: string | null }>();
+        .all<{ repo: string; paused: number; trigger_on_own_commits: number; auto_merge_enabled: number; auto_merge_method: string; last_run: string | null }>();
       return {
         ok: true,
         repos: r.results.map(({ auto_merge_enabled, auto_merge_method, ...x }) => ({
           ...x,
+          ...(gatedEntries(ctx.env, x.repo).length ? { merge_gate: gatedEntries(ctx.env, x.repo) } : {}),
           paused: x.paused === 1,
           trigger_on_own_commits: x.trigger_on_own_commits === 1,
           auto_merge: { enabled: auto_merge_enabled === 1, method: auto_merge_method },
@@ -928,7 +930,7 @@ export const TOOLS: Tool[] = [
     name: "open_pr",
     title: "PR の作成",
     description:
-      "PR を作る（同じブランチの PR が既にあればそれを返す）。auto_merge: true で、検査が通ったら Upbeater 自身がマージするよう予約できる（持ち主がリポジトリで自動マージを有効にしている時だけ。AI は有効にできない）",
+      "PR を作る（同じブランチの PR が既にあればそれを返す）。auto_merge: true で、検査が通ったら Upbeater 自身がマージするよう予約できる（持ち主がリポジトリで自動マージを有効にしている時だけ。AI は有効にできない）。list_repos の merge_gate に auto_merge があるリポジトリでは、PR だけ作り、予約は断る",
     inputSchema: {
       type: "object",
       properties: {
@@ -951,7 +953,7 @@ export const TOOLS: Tool[] = [
     name: "merge_pr",
     title: "PR のマージ",
     description:
-      "マージ前に衝突を確認し、衝突していれば main を取り込んで再試行する。解消できなければ PR を残し、衝突しうるファイルを返す。ブランチ保護・必須の検査で止まる場合は満たせない条件を返す。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
+      "list_repos の merge_gate に merge_pr があるリポジトリでは、既定ブランチへのマージを断る。マージ前に衝突を確認し、衝突していれば main を取り込んで再試行する。解消できなければ PR を残し、衝突しうるファイルを返す。ブランチ保護・必須の検査で止まる場合は満たせない条件を返す。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
     inputSchema: { type: "object", properties: { repo: repoArg, number: int("PR の番号", 1), method: mergeMethod, request_id: requestId }, required: ["repo", "number"] },
     annotations: { destructiveHint: true },
     async run(ctx, a) {
@@ -962,7 +964,7 @@ export const TOOLS: Tool[] = [
     name: "ship_change",
     title: "変更を一続きで反映",
     description:
-      "ブランチ作成 → コミット → PR → マージを一続きで行う。失敗した場合はフェーズ・理由・再試行の可否を返し、同じ request_id で呼び直すと失敗したフェーズから続ける。マージ後は .upbeater の定義に従って自動処理が始まる。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
+      "ブランチ作成 → コミット → PR → マージを一続きで行う。list_repos の merge_gate に ship_change があるリポジトリでは、PR まで作ってマージを断る。失敗した場合はフェーズ・理由・再試行の可否を返し、同じ request_id で呼び直すと失敗したフェーズから続ける。マージ後は .upbeater の定義に従って自動処理が始まる。短い時間に何度も呼ばない：変更は手元でテストを通してからまとめて 1 回にする（PR を作って数秒でマージ、を繰り返すと GitHub に自動の連続操作と見なされる）。",
     inputSchema: {
       type: "object",
       properties: {

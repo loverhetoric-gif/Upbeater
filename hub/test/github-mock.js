@@ -111,7 +111,7 @@ function prJson(repo, pr) {
     mergeable_state: state,
     draft: !!pr.draft,
     head: { ref: pr.head, sha: head },
-    base: { ref: pr.base, sha: base },
+    base: { ref: pr.base, sha: base, repo: { default_branch: S.defaults.get(repo) ?? "main" } },
     html_url: `https://github.com/${repo}/pull/${pr.number}`,
     merge_commit_sha: pr.merge_commit_sha ?? null,
     title: pr.title ?? "",
