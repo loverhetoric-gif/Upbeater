@@ -71,6 +71,8 @@ export interface PullRequest {
   head_ref: string;
   head_sha: string;
   base_ref: string;
+  /** 取り込み先のリポジトリの、今の既定ブランチ（答えに無ければ null） */
+  base_default: string | null;
   html_url: string;
   merge_commit_sha: string | null;
   /** PR の題名（マージを断る時に利用者へ見せる） */
@@ -136,7 +138,7 @@ function toPull(v: unknown): PullRequest {
     mergeable_state?: string;
     draft?: boolean;
     head: { ref: string; sha: string };
-    base: { ref: string };
+    base: { ref: string; repo?: { default_branch?: string } };
     html_url: string;
     merge_commit_sha?: string | null;
     title?: string;
@@ -151,6 +153,7 @@ function toPull(v: unknown): PullRequest {
     head_ref: p.head.ref,
     head_sha: p.head.sha,
     base_ref: p.base.ref,
+    base_default: p.base.repo?.default_branch ?? null,
     html_url: p.html_url,
     merge_commit_sha: p.merge_commit_sha ?? null,
     title: typeof p.title === "string" ? p.title : "",

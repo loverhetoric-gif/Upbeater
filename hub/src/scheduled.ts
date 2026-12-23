@@ -1,6 +1,7 @@
 /**
  * Cron（5 分ごと）：定期実行・心拍の途絶と時間超過の検知・結果表示の再試行・Runner 不在の通知（Webhook の取りこぼしの照合は RECONCILE_GITHUB="1" のときだけ）
  */
+import { requeuePreempted } from "./preempt";
 import { noteNoRunner, sweepAttention } from "./attention";
 import { sweepAutoMerges } from "./automerge";
 import { dispatchCloudRunners } from "./cloud";
@@ -75,7 +76,12 @@ export async function sweepJobs(env: Env, now = Date.now()): Promise<{ lost: num
     }
     if ((j.heartbeat_at ?? 0) < now - HEARTBEAT_TIMEOUT_MS) {
       lost++;
-      const retry = j.rerunnable === 1 && j.attempt < MAX_ATTEMPTS && j.cancel_requested === 0;
+      // 最優先のための中断の途中で途絶えた：待ち行列へ戻す（失敗にしない）
+      if (await requeuePreempted(env, j.id, now)) {
+        await coordinatorCall(env, j.repo_id, "/advance", { job_id: j.id });
+        continue;
+      }
+      const retry = j.rerunnable === 1 && j.attempt - (spec.preempted ?? 0) < MAX_ATTEMPTS && j.cancel_requested === 0;
       // 心拍が途絶えた：失敗として扱い、再実行してよいジョブは待ち行列に戻す（古い実行の報告は受け付けなくなる）
       const r = await env.DB.prepare(
         retry

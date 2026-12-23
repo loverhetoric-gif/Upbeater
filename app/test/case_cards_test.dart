@@ -1,4 +1,4 @@
-// 実行タブの案件カード（5 段のメーター）・履歴の「終わった案件」・要対応の「解決済みにする」の試験
+// 案件カード（5 段のメーター）・履歴の「終わった案件」・要対応の「解決済みにする」の試験
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -11,9 +11,9 @@ import 'package:upbeater/core/console_models.dart';
 import 'package:upbeater/core/mcp_client.dart';
 import 'package:upbeater/core/state.dart';
 import 'package:upbeater/ui/case_card.dart';
+import 'package:upbeater/ui/case_home.dart';
 import 'package:upbeater/ui/console_attention_screen.dart';
 import 'package:upbeater/ui/console_history_screen.dart';
-import 'package:upbeater/ui/console_runs_screen.dart';
 import 'package:upbeater/ui/theme.dart';
 
 http.Response _json(Object? payload) => http.Response.bytes(utf8.encode(jsonEncode(payload)), 200, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -92,15 +92,18 @@ void main() {
       expect(caseStateTone('na'), 'neutral');
     });
 
-    test('実行中は経過時間、済は相対時刻を出す', () {
+    test('実行中は経過時間、済・失敗は「20:18」の形の時刻を出す', () {
       final now = DateTime(2026, 12, 4, 12);
       expect(caseStageCaption(CaseStage(key: 'pr', state: 'running', startedAt: now.subtract(const Duration(minutes: 3, seconds: 12))), now: now), '3分12秒');
-      expect(caseStageCaption(CaseStage(key: 'merge', state: 'done', at: now.subtract(const Duration(minutes: 5))), now: now), '5分前');
+      expect(caseStageCaption(CaseStage(key: 'merge', state: 'done', at: now.subtract(const Duration(minutes: 5))), now: now), '11:55');
+      expect(caseStageCaption(CaseStage(key: 'merge', state: 'done', at: DateTime(2026, 12, 3, 20, 18)), now: now), '12/3 20:18');
+      expect(caseStageCaption(CaseStage(key: 'deploy', state: 'failed', at: DateTime(2026, 12, 4, 9, 5)), now: now), '失敗 9:05');
+      expect(caseStageCaption(CaseStage(key: 'deploy', state: 'running', queued: true, startedAt: now), now: now), '待ち');
       expect(caseStageCaption(const CaseStage(key: 'deploy', state: 'na'), now: now), '対象外');
       expect(caseStageCaption(const CaseStage(key: 'deploy', state: 'waiting'), now: now), '待ち');
     });
 
-    test('並び：失敗 → 実行中 → 待ち → 済、同じ中では新しい順', () {
+    test('並び：実行中 → 未解消の失敗 → 待ち → 終わった物、同じ中では新しい順', () {
       final list = sortCases([
         item(caseJson(id: 1, finished: true, stages: {for (final k in caseStageKeys) k: 'done'})),
         item(caseJson(id: 2, stages: {'push': 'done', 'pr': 'running'})),
@@ -108,7 +111,7 @@ void main() {
         item(caseJson(id: 4, stages: {'push': 'done', 'pr': 'failed'})),
         item(caseJson(id: 5, stages: {'push': 'done'}, updatedAgoMs: 99999)),
       ]);
-      expect(list.map((c) => c.id).toList(), [4, 2, 3, 5, 1]);
+      expect(list.map((c) => c.id).toList(), [2, 4, 3, 5, 1]);
     });
 
     test('集計：失敗のある案件は失敗に、実行中は実行中に数え、履歴に移した物は数えない', () {
@@ -147,18 +150,19 @@ void main() {
   };
 
   for (final (name, size) in [('スマホ', const Size(390, 844)), ('タブレット', const Size(1024, 1366)), ('Mac', const Size(1600, 1000))]) {
-    testWidgets('実行タブ（$name）：進行中の案件だけを失敗から並べ、はみ出さない', (t) async {
+    testWidgets('最初の画面（$name）：進行中の案件だけを実行中から並べ、はみ出さない', (t) async {
       t.view.physicalSize = size;
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
-      final s = serviceWith({...{'list_cases': cases}, 'list_runs': {'ok': true, 'runs': []}});
-      await t.pumpWidget(MaterialApp(theme: buildConsoleTheme(), home: Scaffold(body: ConsoleRunsScreen(service: s))));
+      final s = serviceWith({'list_cases': cases, 'list_timeline': {'ok': true}});
+      await t.pumpWidget(MaterialApp(theme: buildConsoleTheme(), home: CaseHome(service: s)));
+      addTearDown(() => t.pumpWidget(const SizedBox()));
       await t.pumpAndSettle();
       expect(find.byType(CaseCard), findsNWidgets(2));
       expect(find.text('昨日終わった案件'), findsNothing);
-      // 失敗の案件が上
-      expect(t.getTopLeft(find.text('失敗した案件')).dy, lessThanOrEqualTo(t.getTopLeft(find.text('実行中の案件')).dy));
-      if (name == 'スマホ') expect(t.getTopLeft(find.text('失敗した案件')).dy, lessThan(t.getTopLeft(find.text('実行中の案件')).dy));
+      // 実行中の案件が先
+      final (running, failed) = (t.getTopLeft(find.text('実行中の案件')), t.getTopLeft(find.text('失敗した案件')));
+      expect(name == 'スマホ' ? running.dy < failed.dy : running.dx < failed.dx, isTrue);
       // 実行中の段は経過時間（2分5秒前後）
       expect(find.textContaining('2分'), findsWidgets);
       expect(t.takeException(), isNull);
@@ -180,7 +184,7 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('履歴タブ：終わって 1 日たった案件が「終わった案件」に出る', (t) async {
+  testWidgets('履歴：終わって 1 日たった案件が「終わった案件」に出る', (t) async {
     t.view.physicalSize = const Size(390, 1400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -193,7 +197,7 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('要対応タブ：未解決の総数を出し、「解決済みにする」で外せる', (t) async {
+  testWidgets('要対応：未解決の総数を出し、「解決済みにする」で外せる', (t) async {
     t.view.physicalSize = const Size(390, 1200);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);

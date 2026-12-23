@@ -38,6 +38,38 @@ export function isMacInstallJob(j: Pick<Job, "steps">): boolean {
   return /\/Applications\//.test(t) && COPY_TOOL.test(t) && (MAC_BUILD.test(t) || /\b(xcodebuild|flutter)\b/.test(t));
 }
 
+/** WORLD ruler. 側の、常駐の部品を入れ替える定義 */
+export const COMPONENT_UPDATE = ".upbeater/commons-component-update.yml";
+
+/**
+ * この端末の Mac のアプリを入れ替えるジョブか（Runner の専用の枠に渡してよいか）。isMacInstallJob に加えて、
+ * iPhone に入れるジョブと、/Applications の Xcode を指すだけのジョブは除く（枠を長く占めて、入れ替えを待たせないため）
+ */
+export function isLocalMacInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
+  // 常駐の部品の入れ替え（中身はスクリプトの中で、手順の文からは分からない）
+  if (w.file === COMPONENT_UPDATE) return true;
+  if (isIphoneInstallJob(w, j)) return false;
+  const steps = j.steps.map((s) => (s.kind === "run" ? { ...s, run: s.run.replace(/\/Applications\/Xcode[^\s"'\/]*\.app/g, "") } : s));
+  return isMacInstallJob({ steps });
+}
+
+/**
+ * 手順がスクリプトの中にあり、手順の文からは Mac の入れ替えと分からないジョブ（固定の一覧。リポジトリ・定義・ジョブで指定する）。
+ * 専用の枠の見分けだけに使う（マージ後に起こすものを決める isMacInstallJob は変えない）
+ */
+const SCRIPT_MAC_INSTALLS = new Set([
+  "loverhetoric-gif/upbeater .upbeater/hub-local.yml install",
+  "loverhetoric-gif/lovers-factory. .upbeater/update.yml update",
+]);
+export const isScriptMacInstallJob = (repo: string, file: string, jobKey: string): boolean => SCRIPT_MAC_INSTALLS.has(`${repo} ${file} ${jobKey}`);
+
+/**
+ * 入れ替えの前段の検査（固定の一覧）。Mac の入れ替え専用の重くない枠に空きがある時だけ、その枠でも渡す。
+ * 既定の枝への push で起きた実行だけが対象（pull_request の検査は渡さない）
+ */
+const INSTALL_PRECHECKS = new Set(["loverhetoric-gif/lovers-factory. .upbeater/update.yml check"]);
+export const isInstallPrecheck = (repo: string, file: string, jobKey: string): boolean => INSTALL_PRECHECKS.has(`${repo} ${file} ${jobKey}`);
+
 /** iPhone に入れるジョブか：TestFlight の定義のジョブ、または組み込みアクション install-ios */
 export function isIphoneInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick<Job, "steps">): boolean {
   if (classifyWorkflow(w.file, w.name) === "testflight") return true;

@@ -4,11 +4,11 @@ import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/operation_labels.dart';
 import 'app_badge.dart';
+import 'case_card.dart';
 import 'console_common.dart';
-import 'console_run_detail_screen.dart';
-import 'console_runs_screen.dart';
+import 'run_view.dart';
 
-/// 管理：履歴（操作の記録）。いつ・どのアプリで・何があったかを具体的に出す。
+/// 履歴（右上から開く）。終わった案件と、操作の記録。いつ・どのアプリで・何があったかを具体的に出す。
 /// マージ、TestFlight 送信、手動実行、配布、導入などを日付ごとに時系列で並べる
 class ConsoleHistoryScreen extends StatefulWidget {
   const ConsoleHistoryScreen({super.key, required this.service});
@@ -33,7 +33,7 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
   Future<void> _reload() => load(() async {
         if (!widget.service.configured) return;
         _items = await widget.service.fetchOperations(limit: 100);
-        // 終わって 1 日たった案件（実行タブから移した物）。取れなくても記録は出す
+        // 終わって 1 日たった案件（最初の画面から移した物）。取れなくても記録は出す
         try {
           final r = await widget.service.fetchCases(includeArchived: true, limit: 120);
           _finished = r.cases.where((c) => c.archived).toList()..sort((a, b) => (b.updatedAt ?? DateTime(0)).compareTo(a.updatedAt ?? DateTime(0)));
@@ -101,7 +101,7 @@ class _ConsoleHistoryScreenState extends State<ConsoleHistoryScreen> with Loadab
   }
 
   void _openRun(String runId) {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConsoleRunDetailScreen(service: widget.service, runId: runId)));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => RunScreen(service: widget.service, runId: runId)));
   }
 
   Map<String, List<OperationItem>> _groups(List<OperationItem> items) {

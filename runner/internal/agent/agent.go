@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -126,6 +127,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		maxJobs, maxHeavy = 1, 1
 	}
 	a.Log.Printf("同時に %d 件まで実行します（重いジョブは %d 件まで）", maxJobs, maxHeavy)
+	// Mac の入れ替え専用の枠は、常駐の macOS の Runner だけが持つ
+	hasLane := !a.Once && slices.Contains(cfg.Labels, "macos")
+	maxLight, maxHeavyInstall := cfg.InstallSlots()
+	if hasLane {
+		a.Log.Printf("このほかに、Mac の入れ替えのジョブを専用の枠で実行します（重くない物は %d 件まで・重い物は %d 件まで）", maxLight, maxHeavyInstall)
+	}
 
 	var (
 		mu           sync.Mutex
@@ -134,7 +141,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		heavyRunning int
 		// 重さが分からないジョブ（古い Hub）の実行中は、ほかを受け取らない（重いジョブを並べないため）
 		exclusive int
-		wg        sync.WaitGroup
+		// Mac の入れ替え専用の枠で実行中の数（種類ごと。枠・重い枠の数には入れない）。
+		// 空の種類は、種類を返さない古い Hub のジョブ。その実行中は専用の枠をほかに使わない
+		installing = map[string]int{}
+		wg         sync.WaitGroup
 	)
 	// ジョブが終わって枠が空いた知らせ
 	freed := make(chan struct{}, 1)
@@ -160,14 +170,38 @@ func (a *Agent) Run(ctx context.Context) error {
 		mu.Lock()
 		full := running >= maxJobs || exclusive > 0
 		heavyOK := heavyRunning < maxHeavy
+		var free []string
+		if hasLane && exclusive == 0 && installing[""] == 0 {
+			if installing[hub.InstallLight] < maxLight {
+				free = append(free, hub.InstallLight)
+			}
+			if installing[hub.InstallHeavy] < maxHeavyInstall {
+				free = append(free, hub.InstallHeavy)
+			}
+		}
+		laneFree := len(free) > 0
 		mu.Unlock()
-		if full {
+		if full && !laneFree {
 			// 枠が空くまで受け取りに行かない（問い合わせを増やさない）
 			wait(ctx, freed, jitter(a.PollInterval))
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		j, err := a.Client.ClaimSlot(cctx, cfg.Labels, heavyOK)
+		var (
+			j          *hub.Job
+			err        error
+			lane       bool
+			laneFailed bool
+		)
+		if !full {
+			j, err = a.Client.ClaimSlot(cctx, cfg.Labels, heavyOK)
+		}
+		// 通常の枠で受け取れない（枠か重い枠が埋まっている）時は、Mac の入れ替えだけを専用の枠で受け取る
+		if err == nil && j == nil && laneFree && (full || !heavyOK) {
+			j, err = a.Client.ClaimInstall(cctx, cfg.Labels, free)
+			lane = j != nil
+			laneFailed = err != nil
+		}
 		cancel()
 		if err != nil {
 			if ctx.Err() != nil {
@@ -184,7 +218,12 @@ func (a *Agent) Run(ctx context.Context) error {
 				a.Log.Printf("ジョブを受け取れません（%v）。%s 後にもう一度試します", err, w.Round(time.Second))
 				backoff = min(backoff*2, time.Minute)
 			}
-			sleep(ctx, w)
+			if full || laneFailed {
+				// 専用の枠の失敗で、通常の枠が空いた時の受け取りを遅らせない
+				wait(ctx, freed, w)
+			} else {
+				sleep(ctx, w)
+			}
 			continue
 		}
 		backoff = time.Second
@@ -200,12 +239,17 @@ func (a *Agent) Run(ctx context.Context) error {
 		unknown := j.Job.Heavy == nil
 		name := logship.SpoolName(j.Job.ID, j.Job.Attempt)
 		mu.Lock()
-		running++
-		if heavy {
-			heavyRunning++
-		}
-		if unknown {
-			exclusive++
+		kind := j.Job.InstallLane
+		if lane {
+			installing[kind]++
+		} else {
+			running++
+			if heavy {
+				heavyRunning++
+			}
+			if unknown {
+				exclusive++
+			}
 		}
 		active[name] = true
 		mu.Unlock()
@@ -214,12 +258,16 @@ func (a *Agent) Run(ctx context.Context) error {
 			defer wg.Done()
 			a.runOne(ctx, j, spoolDir)
 			mu.Lock()
-			running--
-			if heavy {
-				heavyRunning--
-			}
-			if unknown {
-				exclusive--
+			if lane {
+				installing[kind]--
+			} else {
+				running--
+				if heavy {
+					heavyRunning--
+				}
+				if unknown {
+					exclusive--
+				}
 			}
 			delete(active, name)
 			mu.Unlock()

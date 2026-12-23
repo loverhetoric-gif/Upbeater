@@ -5,13 +5,21 @@ import 'package:flutter/material.dart';
 import '../core/case_logic.dart';
 import '../core/console_models.dart';
 import '../core/operation_labels.dart';
+import '../core/timeline_models.dart';
 import 'app_badge.dart';
+import 'run_actions.dart';
 
 /// 案件カード：見出し（アプリ・題名・PR 番号・枝）と、5 段のメーター（プッシュ → PR → マージ → 公開 → TestFlight）。
-/// 失敗の段を押すと理由を出す。実行のある段は「実行の詳細」へ進める
+/// 失敗・待ちがある時は、メーターのすぐ下に、理由と操作を置く。段を押すと理由を出し、実行のある段は「実行の詳細」へ進める
 class CaseCard extends StatelessWidget {
-  const CaseCard({super.key, required this.item, this.onOpenRun, this.now});
+  const CaseCard({super.key, required this.item, this.onOpenRun, this.actions, this.waitNotes = const {}, this.now});
   final CaseItem item;
+
+  /// やり直す・繰り上げる・取り消す。null なら操作を出さない（履歴）
+  final RunActions? actions;
+
+  /// 待っている実行（run_id）が、何の後に始まるか
+  final Map<String, String> waitNotes;
 
   /// 段の実行（run_id）を開く。null なら詳細へは進めない
   final void Function(String runId)? onOpenRun;
@@ -40,7 +48,7 @@ class CaseCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(repoDisplayName(item.repo), style: t.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, letterSpacing: 0.4), overflow: TextOverflow.ellipsis),
+                      Text(caseApp(item), style: t.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant, letterSpacing: 0.4), overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 2),
                       Text(caseTitle(item), style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600), maxLines: 2, overflow: TextOverflow.ellipsis),
                       if (subtitle.isNotEmpty) ...[
@@ -50,15 +58,48 @@ class CaseCard extends StatelessWidget {
                     ]),
                   ),
                   const SizedBox(width: 8),
-                  Text(formatRelative(item.updatedAt, now: now), style: t.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  Text(whenLabel(item.updatedAt, now ?? DateTime.now()), style: t.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                 ]),
                 const SizedBox(height: 14),
                 CaseMeter(stages: item.stages, now: now, onTapStage: (s) => _showStage(context, s)),
+                for (final s in item.stages)
+                  if (s.state == 'failed' && (s.reason?.isNotEmpty ?? false))
+                    _under(context, s, s.reason!, toneColor('error', scheme), s.runId == null ? null : actions?.retryButtons(s.runId!))
+                  else if (s.queued && s.runId != null && (s.key == 'deploy' || s.key == 'testflight'))
+                    _under(context, s, [if (s.top) '最優先', waitNotes[s.runId] ?? '順番を待っています'].join('・'), scheme.onSurfaceVariant, actions?.waitButtons(s.runId!, top: s.top)),
               ]),
             ),
           ),
         ]),
       ),
+    );
+  }
+
+  /// メーターのすぐ下：段の名前と 1 文、その操作。文を押すと経過を開く
+  Widget _under(BuildContext context, CaseStage s, String text, Color color, Widget? buttons) {
+    final t = Theme.of(context);
+    final open = s.runId != null && onOpenRun != null ? () => onOpenRun!(s.runId!) : null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: open,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: '${caseStageLabel(s.key)}：', style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+                TextSpan(text: text),
+              ]),
+              style: t.textTheme.bodyMedium,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        if (buttons != null) Padding(padding: const EdgeInsets.only(top: 6), child: buttons),
+      ]),
     );
   }
 
@@ -70,18 +111,18 @@ class CaseCard extends StatelessWidget {
       showDragHandle: true,
       builder: (ctx) {
         final t = Theme.of(ctx);
-        final color = toneColor(caseStateTone(s.state), t.colorScheme);
+        final color = toneColor(caseStateTone(s.shown), t.colorScheme);
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Icon(_iconOf(s.state), color: color, size: 20),
+                Icon(_iconOf(s.shown), color: color, size: 20),
                 const SizedBox(width: 8),
-                Text('${caseStageLabel(s.key)}：${caseStateLabel(s.state)}', style: t.textTheme.titleMedium?.copyWith(color: color)),
+                Text('${caseStageLabel(s.key)}：${caseStateLabel(s.shown)}', style: t.textTheme.titleMedium?.copyWith(color: color)),
               ]),
               const SizedBox(height: 4),
-              Text('${repoDisplayName(item.repo)}・${caseTitle(item)}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+              Text('${caseApp(item)}・${caseTitle(item)}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
               if (s.reason != null && s.reason!.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 SelectableText(s.reason!, style: t.textTheme.bodyMedium),
@@ -112,6 +153,33 @@ IconData _iconOf(String state) => switch (state) {
       'na' => Icons.remove_circle_outline,
       _ => Icons.radio_button_unchecked,
     };
+
+/// 案件カードを、画面の幅に合わせて 1〜3 列に並べる（スマホ 1 列・タブレット 2 列・広い Mac 3 列）
+class CaseGrid extends StatelessWidget {
+  const CaseGrid({super.key, required this.cases, required this.onOpenRun, this.actions, this.waitNotes = const {}});
+  final List<CaseItem> cases;
+  final void Function(String runId) onOpenRun;
+  final RunActions? actions;
+  final Map<String, String> waitNotes;
+
+  static int columnsFor(double width) => width >= 1400 ? 3 : (width >= 860 ? 2 : 1);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 12.0;
+      const side = 16.0;
+      final cols = columnsFor(c.maxWidth);
+      final w = (c.maxWidth - side * 2 - gap * (cols - 1)) / cols;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: side),
+        child: Wrap(spacing: gap, runSpacing: gap, children: [
+          for (final item in cases) SizedBox(width: w, child: CaseCard(item: item, onOpenRun: onOpenRun, actions: actions, waitNotes: waitNotes)),
+        ]),
+      );
+    });
+  }
+}
 
 /// 5 段のメーター。段は横に並び、間を線でつなぐ（済の段のあとは色付きの線）。
 /// 幅が狭い端末でも 5 段が 1 行に収まるよう、各段は同じ幅に分ける
@@ -157,7 +225,7 @@ class _StageCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final scheme = t.colorScheme;
-    final color = toneColor(caseStateTone(stage.state), scheme);
+    final color = toneColor(caseStateTone(stage.shown), scheme);
     final tappable = onTap != null && ((stage.reason?.isNotEmpty ?? false) || stage.runId != null);
     final caption = caseStageCaption(stage, now: now);
     final cell = Column(children: [
@@ -166,8 +234,8 @@ class _StageCell extends StatelessWidget {
         child: Row(children: [
           Expanded(child: leftLine == null ? const SizedBox() : Container(height: 2, color: leftLine)),
           Semantics(
-            label: '${caseStageLabel(stage.key)} ${caseStateLabel(stage.state)}',
-            child: SizedBox(width: dot, height: dot, child: CustomPaint(painter: StageDotPainter(state: stage.state, color: color, outline: scheme.outline, background: scheme.surfaceContainerLowest))),
+            label: '${caseStageLabel(stage.key)} ${caseStateLabel(stage.shown)}',
+            child: SizedBox(width: dot, height: dot, child: CustomPaint(painter: StageDotPainter(state: stage.shown, color: color, outline: scheme.outline, background: scheme.surfaceContainerLowest))),
           ),
           Expanded(child: rightLine == null ? const SizedBox() : Container(height: 2, color: rightLine)),
         ]),
@@ -177,14 +245,15 @@ class _StageCell extends StatelessWidget {
       const SizedBox(height: 1),
       Text(
         caption,
-        maxLines: 1,
+        maxLines: 2,
         overflow: TextOverflow.ellipsis,
         textAlign: TextAlign.center,
-        style: t.textTheme.labelSmall?.copyWith(color: stage.state == 'waiting' || stage.state == 'na' ? scheme.onSurfaceVariant : color, fontSize: 10.5, fontFeatures: const [FontFeature.tabularFigures()]),
+        style: t.textTheme.labelSmall?.copyWith(color: stage.shown == 'waiting' || stage.state == 'na' ? scheme.onSurfaceVariant : color, fontSize: 10.5, fontFeatures: const [FontFeature.tabularFigures()]),
       ),
     ]);
-    if (!tappable) return cell;
-    return InkWell(borderRadius: BorderRadius.circular(10), onTap: () => onTap!(stage), child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: cell));
+    // 押せる段と押せない段で、丸の高さをそろえる
+    final padded = Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: cell);
+    return tappable ? InkWell(borderRadius: BorderRadius.circular(10), onTap: () => onTap!(stage), child: padded) : padded;
   }
 }
 

@@ -10,8 +10,6 @@ export interface Env {
   GITHUB_API_BASE?: string;
   GITHUB_WEB_BASE?: string;
   GITHUB_APP_ID?: string;
-  /** TestFlight の待ち時間の設定を Mac へ渡す定義（.upbeater/testflight-settings.yml）を置くリポジトリ（owner/name） */
-  TESTFLIGHT_SETTINGS_REPO?: string;
   /** Upbeater 自身（GitHub App）のログイン名。自分のコミットをイベントとして扱わないために使う */
   UPBEATER_BOT_LOGIN?: string;
   MANIFEST_REVOKED_GENERATIONS?: string;
@@ -34,6 +32,14 @@ export interface Env {
    * オンの間は、PR と既定の枝以外への push では実行を作らず、既定の枝への push では枝の指定の無い push の定義だけを動かさない
    */
   LOCAL_CHECKS?: string;
+  /** マージをほかの仕組みに任せるリポジトリ（カンマ区切り。owner/name か owner/*）と、断る口（auto_merge・merge_pr・ship_change）。どちらかが空なら断らない。mergegate.ts */
+  MERGE_GATE_REPOS?: string;
+  MERGE_GATE_ENTRIES?: string;
+  /** 断る文に書く、任せた先の名前と、代わりの出し方 */
+  MERGE_GATE_BY?: string;
+  MERGE_GATE_GUIDE?: string;
+  /** HUB の受け口（hubin.ts）を受けるホスト名（カンマ区切り。内部の住所の upbeater.internal は書かなくても受ける） */
+  HUB_IN_HOSTS?: string;
   /** テスト用：Google の API への接続口と URL */
   GCP_API?: Fetcher;
   GCP_TOKEN_URL?: string;
@@ -169,4 +175,21 @@ export interface JobSpec {
   heavy?: boolean;
   /** プロジェクトごとの列（同じリポジトリで同じ列のジョブは 1 件ずつ受け取る）。公開・TestFlight の定義ファイルの名前 */
   lane?: string;
+  /** 公開・TestFlight の定義のジョブか（docs/DESIGN.md「手動・最優先の送信」）。null は、どちらでもないと決まった物。無いのは、この項目ができる前のジョブ */
+  kind?: SendKind | null;
+  /** 手動の送信（publish_now・send_testflight_now）で作った実行か。実行中の公開を中断しない */
+  forced?: boolean;
+  /** Mac の入れ替え専用の枠で受け取った時刻（claimed_at と同じ間は、重い枠に数えない） */
+  install_slot?: number;
+  /** 最優先を押した時刻。無ければ普通の順 */
+  top?: number;
+  /** 最優先のために中断してよいか（作成の時に、検査・ビルドと確かめられた物だけ） */
+  preemptible?: boolean;
+  /** 中断を指示した時刻（待ち行列へ戻すと消える） */
+  preempting?: number;
+  /** 最優先のために中断した回数（試行の上限に数えない） */
+  preempted?: number;
 }
+
+/** 送信の種類：公開・TestFlight */
+export type SendKind = "deploy" | "testflight";

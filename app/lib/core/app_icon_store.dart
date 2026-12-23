@@ -1,6 +1,6 @@
 /// 各アプリ（リポジトリ）のアイコンの取り寄せと置き場所。
 /// - Hub の GET /v1/console/icon?repo=owner/name から取る（管理の接続用トークンで認証）
-/// - 取れた画像は端末に 7 日置き、無かった・失敗した時は 1 時間は頼み直さない
+/// - 取れた画像は端末に 7 日置き、無かった時は 1 時間、通信できなかった時は 1 分は頼み直さない
 /// - 同じ repo を同時に頼まない。画面は notifierFor の値が変わると描き直す
 library;
 
@@ -28,6 +28,9 @@ class AppIconStore {
 
   static const hitTtl = Duration(days: 7);
   static const missTtl = Duration(hours: 1);
+
+  /// 通信できなかった時に、次に取り直すまで
+  static const retryAfter = Duration(minutes: 1);
   static const maxBytes = 2 * 1024 * 1024;
 
   final http.Client _http;
@@ -59,7 +62,15 @@ class AppIconStore {
   ValueListenable<Uint8List?> notifierFor(String repo) {
     final key = repo.trim().toLowerCase();
     final existing = _icons[key];
-    if (existing != null) return existing;
+    if (existing != null) {
+      // 取れなかった物は、期限が過ぎたら取り直す
+      final until = _missUntil[key];
+      if (enabled && existing.value == null && until != null && !_now().isBefore(until)) {
+        _missUntil.remove(key);
+        unawaited(_load(key));
+      }
+      return existing;
+    }
     final n = ValueNotifier<Uint8List?>(null);
     _icons[key] = n;
     if (enabled && key.contains('/')) unawaited(_load(key));
@@ -115,7 +126,8 @@ class AppIconStore {
         return;
       }
     } catch (_) {
-      // 通信の失敗は「無かった」と同じ扱い
+      _missUntil[key] = _now().add(retryAfter);
+      return;
     }
     _missUntil[key] = _now().add(missTtl);
   }

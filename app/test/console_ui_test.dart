@@ -240,7 +240,7 @@ void main() {
     });
   });
 
-  testWidgets('履歴タブ：マージと TestFlight が具体的に並び、日付でまとまる', (t) async {
+  testWidgets('履歴：マージと TestFlight が具体的に並び、日付でまとまる', (t) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final s = serviceWith({
       'list_operations': {
@@ -272,7 +272,7 @@ void main() {
     final s = serviceWith({});
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.light),
-      home: Scaffold(body: ConsoleSettingsScreen(service: s, notifications: settings, notificationSink: sink)),
+      home: ConsoleSettingsScreen(service: s, notifications: settings, notificationSink: sink),
     ));
     await t.pumpAndSettle();
     expect(find.text('実行の完了'), findsOneWidget);

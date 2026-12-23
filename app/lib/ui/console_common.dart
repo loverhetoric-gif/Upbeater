@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/operation_labels.dart';
+import '../core/timeline_models.dart';
 import 'app_badge.dart';
 
-/// 管理画面の共通モジュール。色・言い方は受け手の画面（theme.dart の StatusStyle）に揃える
+/// 共通の部品。色・言い方は受け手の画面（theme.dart の StatusStyle）に揃える
 
 /// 状態チップ（色の帯＋アイコン＋ラベル）
 class StatusChip extends StatelessWidget {
@@ -30,8 +31,11 @@ class StatusChip extends StatelessWidget {
 
 /// アプリ（repo）での絞り込みチップ列。「全て」＋各 repo（バッジ付き）
 class RepoFilterChips extends StatelessWidget {
-  const RepoFilterChips({super.key, required this.repos, required this.selected, required this.onSelected});
+  const RepoFilterChips({super.key, required this.repos, required this.selected, required this.onSelected, this.names = const {}});
   final List<String> repos;
+
+  /// アプリの名前（無い物はリポジトリの名前）
+  final Map<String, String> names;
 
   /// 選択中の repo。null は「全て」
   final String? selected;
@@ -49,7 +53,7 @@ class RepoFilterChips extends StatelessWidget {
           const SizedBox(width: 8),
           ChoiceChip(
             avatar: AppBadge(repo: repo, size: 20),
-            label: Text(repoDisplayName(repo)),
+            label: Text(names[repo] ?? repoDisplayName(repo)),
             selected: selected == repo,
             onSelected: (_) => onSelected(repo),
           ),
@@ -78,12 +82,25 @@ class RunStatusStyle {
     };
   }
 
+  /// 時系列の行（待ち・実行中・終わった物）の状態
+  static RunStatusStyle ofItem(TimelineItem i) => switch (i.state) {
+        ItemState.waiting => of('queued', null),
+        ItemState.running => of('running', null),
+        ItemState.done => of('completed', 'success'),
+        ItemState.failed when i.resolved != null => const RunStatusStyle('解消済み', Icons.check_circle_outline, 'neutral'),
+        ItemState.failed => of('completed', 'failure'),
+        ItemState.cancelled => of('completed', 'cancelled'),
+      };
+
   Color color(ColorScheme s) => toneColor(tone, s);
 }
 
 /// 読み込み・失敗・未設定の表示つきで一覧画面を作るための共通部品
 class LoadView extends StatelessWidget {
-  const LoadView({super.key, required this.loading, required this.error, required this.configured, required this.onRetry, required this.child});
+  const LoadView({super.key, required this.loading, required this.error, required this.configured, required this.onRetry, required this.child, this.onConnect});
+
+  /// まだつないでいない時に、設定を開く
+  final VoidCallback? onConnect;
   final bool loading;
   final String? error;
   final bool configured;
@@ -93,10 +110,13 @@ class LoadView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!configured) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text('まだ接続設定がありません。\n「設定」タブで Hub の URL と接続コードを入れてください。', textAlign: TextAlign.center),
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('まだ接続設定がありません。\n設定で Hub の URL と接続コードを入れてください。', textAlign: TextAlign.center),
+            if (onConnect != null) ...[const SizedBox(height: 12), FilledButton.tonal(onPressed: onConnect, child: const Text('設定を開く'))],
+          ]),
         ),
       );
     }

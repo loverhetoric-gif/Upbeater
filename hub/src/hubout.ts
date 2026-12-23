@@ -9,7 +9,8 @@
  * - 送り損ねても失わない：封筒を作って保存し（hub_outbox）、Cron で送る。再送は同じ封筒（番号・時刻・署名）のまま。エンドポイントが DUPLICATE を返したら届いたとみなす
  * - 本文は最小：repo・workflow・run・reason・at。ログの本文は入れない
  */
-import type { Env } from "./env";
+import type { Env, JobRow, RunRow } from "./env";
+import { failureSentence } from "./failure-store";
 import * as hub from "./vendor/love-connect-hub.mjs";
 
 export const HUB_ID = "upbeater";
@@ -67,18 +68,11 @@ interface FailedRun {
   repo: string;
 }
 
-/** 失敗の理由（短く。ログの本文は使わない）：失敗したジョブの理由、無ければ定義ファイルの誤りなど */
+/** 失敗の理由（画面・通知と同じ規則の文。ログの行の引用は入れない） */
 async function reasonOf(env: Env, r: FailedRun): Promise<string> {
-  if (r.conclusion === "definition_error") {
-    try {
-      const p = JSON.parse(r.problems ?? "[]") as { message?: string }[];
-      return oneLine(`定義ファイルの誤り：${p[0]?.message ?? ""}`, 200);
-    } catch {
-      return "定義ファイルの誤り";
-    }
-  }
-  const j = await env.DB.prepare("SELECT name, reason FROM jobs WHERE run_id = ? AND status = 'failed' ORDER BY COALESCE(finished_at, updated_at) LIMIT 1").bind(r.id).first<{ name: string; reason: string | null }>();
-  return oneLine(j ? `${j.name}：${j.reason ?? "失敗"}` : "失敗", 200);
+  const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(r.id).first<RunRow>();
+  const jobs = (await env.DB.prepare("SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id").bind(r.id).all<JobRow>()).results;
+  return oneLine(run ? await failureSentence(env, run, jobs, { quote: false }) : "失敗", 200);
 }
 
 /** 封筒を作る（at は作った時刻。再送でも変えない） */

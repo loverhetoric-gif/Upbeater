@@ -40,6 +40,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o upbea
 | --- | --- |
 | `max_jobs`（`register --max-jobs`・環境変数 `UPBEATER_RUNNER_MAX_JOBS`） | 同時に動かすジョブの数。0・省略は自動：物理メモリ 12 GB ごとに 1 枠、CPU のコア数の 1/4 まで、最大 4、最少 1（48 GB・15 コアの Mac は 3） |
 | `max_heavy_jobs`（`register --max-heavy-jobs`・環境変数 `UPBEATER_RUNNER_MAX_HEAVY_JOBS`） | そのうち重いジョブ（TestFlight・`xcodebuild`・`gradle` など。Hub が判定）の数。既定 1 |
+| `max_light_install_jobs`（`register --max-light-install-jobs`・環境変数 `UPBEATER_RUNNER_MAX_LIGHT_INSTALL_JOBS`） | 上の 2 つとは別の、Mac の入れ替え専用の枠のうち重くない物の数。既定 3。常駐の macOS の Runner だけ |
+| `max_heavy_install_jobs`（`register --max-heavy-install-jobs`・環境変数 `UPBEATER_RUNNER_MAX_HEAVY_INSTALL_JOBS`） | 同じく専用の枠のうち重い物（`xcodebuild`・`flutter build` など）の数。既定 2 |
 
 - 変えた後は常駐を入れ直す（`service install`）か、Runner を再起動する。起動時のログに「同時に N 件まで実行します」と出る
 - 枠が埋まっている間は Hub に受け取りに行かない（問い合わせは増えない）

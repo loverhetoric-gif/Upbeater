@@ -2,13 +2,13 @@
  * マージ後の Mac・iPhone の組み立てと入れ替え（docs/DESIGN.md「マージ後の Mac・iPhone の組み立てと入れ替え」）。
  * 2026-12-08：WORLD-rulers. の PR 211・212 で、iPhone の TestFlight は動いたが、Mac の install.yml が manual だけのため動かなかった
  */
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { planAfterMerge, isMacInstallJob } from "../src/apptargets";
+import { planAfterMerge, isLocalMacInstallJob, isScriptMacInstallJob, isMacInstallJob } from "../src/apptargets";
 import type { Env } from "../src/env";
 import { queueMissingNotice, runHubOut } from "../src/hubout";
 import { parseWorkflow, type Workflow } from "../src/workflow";
-import { claim, commit, finish, jobsOf, push, registerRepo, registerRunner, runs, webhook } from "./helpers";
+import { claim, commit, finish, jobsOf, ORIGIN, push, pushAndRun, registerRepo, registerRunner, runs, webhook } from "./helpers";
 import { connectWithRepo, mockCall, tool } from "./mcp-helpers";
 
 // 実際の定義（WORLD-rulers.・WARPHOLE・Rhetoric-Studio の install.yml、testflight.yml、check.yml）の形を短くした物
@@ -154,16 +154,6 @@ describe("マージ後に Upbeater が Mac と iPhone の両方を起こす", ()
     expect(f[".upbeater/testflight.yml"]).toEqual({ n: 1, jobs: [["iphone"]] });
   });
 
-  it("自分で定期実行を持つ TestFlight（まとめ送り）は、マージごとには起こさない。Mac の入れ替えは今までどおり", async () => {
-    await registerRepo();
-    await merge("m3", { ".upbeater/install.yml": INSTALL, ".upbeater/testflight.yml": TESTFLIGHT('{ schedule: ["*/30 * * * *"], manual: {} }') });
-    const f = await byFile();
-    expect(f[".upbeater/install.yml"]).toEqual({ n: 1, jobs: [["mac"]] });
-    expect(f[".upbeater/testflight.yml"]).toBeUndefined();
-    // 入れる定義が無い扱いにもしない（知らせを出さない）
-    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM operations WHERE stage = 'missing'").first<{ n: number }>())!.n).toBe(0);
-  });
-
   it("push で既に動いた定義は重ねて起こさない（install.yml が push を聞いていれば全体が 1 件だけ）", async () => {
     await registerRepo();
     await merge("m3", { ".upbeater/install.yml": INSTALL.replace("  manual: {}", "  manual: {}\n  push: { branches: [main] }"), ".upbeater/testflight.yml": TESTFLIGHT() });
@@ -305,3 +295,230 @@ describe("やり直し（MCP after_merge）：取りこぼし・ハブの公開�
     expect((await runs()).map((x) => x.workflow_file).sort()).toEqual([".upbeater/install.yml", ".upbeater/testflight.yml"]);
   });
 });
+
+describe("Mac の入れ替え専用の枠（install_only の受け取り）", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return { status: r.status, body: r.status === 204 ? null : ((await r.json()) as any) };
+  };
+
+  it("Mac の入れ替えのジョブだけを渡し、ほかのジョブは古くても渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/ci.yml": "on: { push: { branches: [main] } }\njobs:\n  build:\n    runs-on: linux\n    steps: [{ run: make }]\n" });
+    expect((await claimInstall(t)).status).toBe(204);
+    await pushAndRun("b", { ".upbeater/install.yml": INSTALL });
+    const c = await claimInstall(t);
+    expect(c.status).toBe(200);
+    expect(c.body.job.job_key).toBe("mac");
+    expect((await claimInstall(t)).status).toBe(204);
+  });
+
+  it("Xcode を指すだけの組み立てや iPhone に入れるジョブは、専用の枠に渡さない", () => {
+    const job = (run: string) => ({ steps: [{ kind: "run" as const, run }] });
+    const w = { file: ".upbeater/ci.yml", name: "ci" };
+    const xcode = job("DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer\ncp a.plist b.plist\nxcodebuild test") as any;
+    expect(isLocalMacInstallJob(w, xcode)).toBe(false);
+    const ok = job("flutter build macos\nditto build/App.app /Applications/App.app") as any;
+    expect(isLocalMacInstallJob(w, ok)).toBe(true);
+    expect(isLocalMacInstallJob({ file: ".upbeater/testflight.yml", name: "testflight" }, ok)).toBe(false);
+  });
+});
+
+describe("専用の枠：組の先頭と、スクリプトで入れ替えるジョブ", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return r.status === 204 ? null : ((await r.json()) as any);
+  };
+  const grouped = (name: string, job: string, run: string) => `name: ${name}
+on: { push: { branches: [main] } }
+jobs:
+  ${job}:
+    runs-on: linux
+    concurrency: { group: component, cancel-in-progress: false }
+    steps: [{ run: "${run}" }]
+`;
+  const INSTALL_RUN = "xcodebuild -scheme A build && ditto build/A.app /Applications/A.app";
+
+  it("後ろに入れ替えを待たせている見張りを渡し、続けて入れ替えを渡す。見張りだけなら渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    expect(await claimInstall(t)).toBeNull();
+    await pushAndRun("b", { ".upbeater/put.yml": grouped("put", "put", INSTALL_RUN) });
+    const watch = await claimInstall(t);
+    expect(watch.job.job_key).toBe("watch");
+    await finish(t, watch);
+    expect((await claimInstall(t)).job.job_key).toBe("put");
+  });
+
+  it("組の後ろが入れ替えでなければ渡さない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    await pushAndRun("b", { ".upbeater/other.yml": grouped("other", "other", "make") });
+    expect(await claimInstall(t)).toBeNull();
+  });
+
+  it("入れ替えのジョブがあれば、古い組の先頭より先に渡す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/watch.yml": grouped("watch", "watch", "bash watch.sh") });
+    await pushAndRun("b", { ".upbeater/put.yml": grouped("put", "put", INSTALL_RUN) });
+    await pushAndRun("c", { ".upbeater/direct.yml": grouped("direct", "direct", INSTALL_RUN).replace("group: component", "group: direct") });
+    expect((await claimInstall(t)).job.job_key).toBe("direct");
+  });
+
+  it("固定の一覧のジョブは、同じ定義の別のジョブが受け取り済みでも渡す", async () => {
+    const repo = "loverhetoric-gif/lovers-factory.";
+    await registerRepo({ repo });
+    const t = await registerRunner(["linux"]);
+    const files = { ".upbeater/update.yml": "name: update\non: { push: { branches: [main] } }\njobs:\n  check:\n    runs-on: linux\n    steps: [{ run: make }]\n  update:\n    runs-on: linux\n    steps: [{ run: bash scripts/install-mac.sh }]\n" };
+    const merged = async (label: string) => {
+      const s = await commit(label, files, { repo });
+      await webhook("push", push(s, { repo }));
+    };
+    await merged("a");
+    const first = [(await claim(t)).body, (await claim(t)).body];
+    await finish(t, first.find((c) => c.job.job_key === "update"));
+    // 前の実行の check は受け取り済みのまま、次の実行の update を渡す
+    await merged("b");
+    expect((await claimInstall(t)).job.job_key).toBe("update");
+  });
+
+  it("固定の一覧はリポジトリ・定義・ジョブがそろった時だけ", () => {
+    expect(isScriptMacInstallJob("loverhetoric-gif/upbeater", ".upbeater/hub-local.yml", "install")).toBe(true);
+    expect(isScriptMacInstallJob("loverhetoric-gif/lovers-factory.", ".upbeater/update.yml", "update")).toBe(true);
+    expect(isScriptMacInstallJob("loverhetoric-gif/lovers-factory.", ".upbeater/update.yml", "check")).toBe(false);
+    expect(isScriptMacInstallJob("acme/widget", ".upbeater/update.yml", "update")).toBe(false);
+  });
+});
+
+describe("専用の枠：種類（重くない・重い）と、入れ替えの前段の検査", () => {
+  const claimInstall = async (token: string, lanes?: string[]) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true, install_lanes: lanes }) });
+    return r.status === 204 ? null : ((await r.json()) as any);
+  };
+  const install = (name: string, heavy: string) => `name: ${name}
+on: { push: { branches: [main] } }
+jobs:
+  ${name}:
+    runs-on: linux
+${heavy}    steps: [{ run: "xcodebuild -scheme A build && ditto build/A.app /Applications/A.app" }]
+`;
+  const LF = "loverhetoric-gif/lovers-factory.";
+  const UPDATE = `name: update
+on: { push: { branches: [main] }, pull_request: {} }
+jobs:
+  check:
+    runs-on: linux
+    steps: [{ run: make }]
+  update:
+    needs: check
+    if: event != 'pull_request'
+    runs-on: linux
+    steps: [{ run: bash scripts/install-mac.sh }]
+`;
+
+  it("heavy: false でも xcodebuild の入れ替えは重い枠。空いていない種類は飛ばして、後ろの軽い入れ替えを渡す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/big.yml": install("big", "    heavy: false\n") });
+    await pushAndRun("b", { ".upbeater/small.yml": "name: small\non: { push: { branches: [main] } }\njobs:\n  small:\n    runs-on: linux\n    steps: [{ run: \"ditto A.app /Applications/A.app\" }]\n" });
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.top', 1) WHERE job_key = 'big'").run();
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.steps', json(?)) WHERE job_key = 'small'").bind(JSON.stringify([{ kind: "distribute", platform: "macos" }])).run();
+    const small = await claimInstall(t, ["light"]);
+    expect(small.job).toMatchObject({ job_key: "small", install_lane: "light" });
+    expect(await claimInstall(t, ["light"])).toBeNull();
+    const big = await claimInstall(t, ["light", "heavy"]);
+    expect(big.job).toMatchObject({ job_key: "big", install_lane: "heavy", heavy: false });
+  });
+
+  it("種類を送らない古い Runner には、今までどおり渡して install_lane を付けない", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/big.yml": install("big", "") });
+    const c = await claimInstall(t);
+    expect(c.job.job_key).toBe("big");
+    expect(c.job.install_lane).toBeUndefined();
+  });
+
+  it("Lovers-Factory. の check は、push の実行だけを、種類を送る Runner の重くない枠に渡す", async () => {
+    await registerRepo({ repo: LF });
+    const t = await registerRunner(["linux"]);
+    const s = await commit("a", { ".upbeater/update.yml": UPDATE }, { repo: LF });
+    await webhook("push", push(s, { repo: LF }));
+    expect(await claimInstall(t)).toBeNull();
+    expect(await claimInstall(t, ["heavy"])).toBeNull();
+    await env.DB.prepare("UPDATE runs SET event = 'pull_request'").run();
+    expect(await claimInstall(t, ["light", "heavy"])).toBeNull();
+    await env.DB.prepare("UPDATE runs SET event = 'push'").run();
+    const check = await claimInstall(t, ["light", "heavy"]);
+    expect(check.job).toMatchObject({ job_key: "check", install_lane: "light" });
+  });
+});
+
+describe("専用の枠と最優先の送信", () => {
+  const claimInstall = async (token: string) => {
+    const r = await SELF.fetch(`${ORIGIN}/v1/runners/claim`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ install_only: true }) });
+    return (await r.json()) as any;
+  };
+
+  it("最優先の入れ替えを先に渡し、専用の枠で受け取った印を残す", async () => {
+    await registerRepo();
+    const t = await registerRunner(["linux"]);
+    await pushAndRun("a", { ".upbeater/install.yml": INSTALL });
+    await pushAndRun("b", { ".upbeater/install-2.yml": INSTALL.replace("name: install", "name: install-2").replaceAll("install-mac", "install-mac-2") });
+    const newest = (await env.DB.prepare("SELECT id FROM jobs WHERE job_key = 'mac' AND status = 'queued' ORDER BY created_at DESC, id DESC LIMIT 1").first<{ id: string }>())!.id;
+    await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.top', 1) WHERE id = ?").bind(newest).run();
+    expect((await claimInstall(t)).job.id).toBe(newest);
+    const row = (await env.DB.prepare("SELECT claimed_at, json_extract(spec, '$.install_slot') AS slot FROM jobs WHERE id = ?").bind(newest).first<{ claimed_at: number; slot: number }>())!;
+    expect(row.slot).toBe(row.claimed_at);
+  });
+});
+
+describe("ほかのリポジトリで起こす入れ替え（HeavyWorker.・Sweeper.）", () => {
+  const YML = ".upbeater/commons-component-update.yml";
+  const DEF = `name: commons-component-update
+on:
+  manual:
+    inputs:
+      mode: { description: update }
+jobs:
+  update:
+    runs-on: linux
+    steps: [{ run: bash scripts/commons-component.sh update }]
+`;
+  const followed = async () => (await env.DB.prepare("SELECT r.actor, r.inputs FROM runs r JOIN repos p ON p.id = r.repo_id WHERE p.full_name = 'loverhetoric-gif/world-rulers.' AND r.workflow_file = ?").bind(YML).all<{ actor: string; inputs: string | null }>()).results;
+  async function setup() {
+    for (const repo of ["loverhetoric-gif/world-rulers.", "loverhetoric-gif/heavyworker.", "loverhetoric-gif/sweeper.", "loverhetoric-gif/heavyworker"]) {
+      await mockCall("seed", { repo, branch: "main", files: repo.endsWith("world-rulers.") ? { [YML]: DEF } : {}, default: true });
+      await registerRepo({ repo });
+    }
+  }
+  const merged = (repo: string, label: string, opts: { branch?: string; sender?: string } = {}) => push(commit_sha(label), { repo, ...opts });
+  const commit_sha = (label: string) => label.repeat(40).slice(0, 40);
+
+  it("2 つのリポジトリの既定の枝への push で、mode を渡さずに起こす（Upbeater 自身のコミットでも）", async () => {
+    await setup();
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "a"));
+    await webhook("push", merged("loverhetoric-gif/sweeper.", "b", { sender: "upbeater[bot]" }));
+    const got = await followed();
+    expect(got.length).toBe(2);
+    for (const r of got) {
+      expect(r.actor).toBe("hub:push");
+      expect(JSON.parse(r.inputs ?? "{}")).toEqual({});
+    }
+  });
+
+  it("ほかの枝・一覧に無いリポジトリ・同じ配信の再送では起こさない", async () => {
+    await setup();
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "c", { branch: "feature" }));
+    await webhook("push", merged("loverhetoric-gif/heavyworker", "d"));
+    expect((await followed()).length).toBe(0);
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "e"), { delivery: "same-delivery" });
+    await webhook("push", merged("loverhetoric-gif/heavyworker.", "e"), { delivery: "same-delivery" });
+    expect((await followed()).length).toBe(1);
+  });
+});
+

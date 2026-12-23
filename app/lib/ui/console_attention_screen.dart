@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/operation_labels.dart';
+import '../core/timeline_models.dart';
 import 'app_badge.dart';
 import 'console_common.dart';
 
@@ -133,7 +134,7 @@ class _ConsoleAttentionScreenState extends State<ConsoleAttentionScreen> with Lo
                   Row(children: [
                     Icon(Icons.schedule, size: 14, color: t.colorScheme.onSurfaceVariant),
                     const SizedBox(width: 4),
-                    Text('${formatTime(o.createdAt)}（${formatRelative(o.createdAt)}）${_countLabel(o)}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+                    Text('${whenLabel(o.createdAt, DateTime.now())}${_countLabel(o)}', style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
                     if (o.retryable) ...[
                       const SizedBox(width: 12),
                       Icon(Icons.refresh, size: 14, color: t.colorScheme.onSurfaceVariant),

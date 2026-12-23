@@ -1,8 +1,9 @@
-/// 案件カード（実行タブ）の表示を決める純粋ロジック。段の名前・状態の言い方・並び・集計をここに集め、単体テストする
+/// 案件カードの表示を決める純粋ロジック。段の名前・状態の言い方・並び・集計をここに集め、単体テストする
 library;
 
 import 'console_models.dart';
 import 'operation_labels.dart';
+import 'timeline_models.dart';
 
 /// 段の順番（Hub の list_cases と同じ）
 const caseStageKeys = ['push', 'pr', 'merge', 'deploy', 'testflight'];
@@ -35,27 +36,27 @@ String caseStateTone(String state) => switch (state) {
       _ => 'neutral',
     };
 
-/// 段の下に出す短い補足（実行中は経過時間、済は相対時刻）
+/// 段の下に出す短い補足（実行中は経過時間、済・失敗は時刻）
 String caseStageCaption(CaseStage s, {DateTime? now}) {
   final n = now ?? DateTime.now();
-  return switch (s.state) {
+  return switch (s.shown) {
     'running' => s.startedAt == null ? '実行中' : formatDuration(n.difference(s.startedAt!)),
-    'done' => s.at == null ? '済' : formatRelative(s.at, now: n),
-    'failed' => '失敗',
+    'done' => s.at == null ? '済' : whenLabel(s.at, n),
+    'failed' => s.at == null ? '失敗' : '失敗 ${whenLabel(s.at, n)}',
     'na' => '対象外',
     _ => '待ち',
   };
 }
 
-/// 並べる順：失敗 → 実行中 → 待ち → 済
+/// 並べる順：実行中 → 未解消の失敗 → 待ち → 終わった物（Hub の caseRank と同じ）
 int caseRank(CaseItem c) {
-  if (c.hasFailure) return 0;
-  if (c.isRunning) return 1;
+  if (c.isRunning) return 0;
+  if (c.hasFailure) return 1;
   if (!c.finished) return 2;
   return 3;
 }
 
-/// 失敗 → 実行中 → 待ち → 済、同じ中では新しい順
+/// 実行中 → 未解消の失敗 → 待ち → 終わった物、同じ中では新しい順
 List<CaseItem> sortCases(Iterable<CaseItem> cases) {
   final list = cases.toList();
   list.sort((a, b) {
@@ -65,6 +66,9 @@ List<CaseItem> sortCases(Iterable<CaseItem> cases) {
   });
   return list;
 }
+
+/// アプリの名前
+String caseApp(CaseItem c) => c.app ?? repoDisplayName(c.repo);
 
 /// 案件の見出し（PR の題名、無ければ枝の名前）
 String caseTitle(CaseItem c) {

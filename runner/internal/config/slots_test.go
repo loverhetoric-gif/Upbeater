@@ -46,3 +46,19 @@ func TestSlotsOverride(t *testing.T) {
 		t.Fatalf("自動では 1 枠以上・重いジョブは 1：%d %d", j, h)
 	}
 }
+
+func TestInstallSlots(t *testing.T) {
+	t.Setenv("UPBEATER_RUNNER_MAX_LIGHT_INSTALL_JOBS", "")
+	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_INSTALL_JOBS", "")
+	if l, h := (&Config{}).InstallSlots(); l != 3 || h != 2 {
+		t.Fatalf("既定は重くない 3・重い 2：%d %d", l, h)
+	}
+	c := &Config{MaxLightInstallJobs: 1, MaxHeavyInstallJobs: 999}
+	if l, h := c.InstallSlots(); l != 1 || h != MaxJobsLimit {
+		t.Fatalf("設定の値を使い、上限を超えないべき：%d %d", l, h)
+	}
+	t.Setenv("UPBEATER_RUNNER_MAX_HEAVY_INSTALL_JOBS", "1")
+	if _, h := c.InstallSlots(); h != 1 {
+		t.Fatalf("環境変数を優先するべき：%d", h)
+	}
+}

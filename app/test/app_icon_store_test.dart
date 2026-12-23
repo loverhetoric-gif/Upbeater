@@ -57,6 +57,27 @@ void main() {
     expect(calls, 1);
   });
 
+  test('通信できなかった時は、1 分たってから取り直す', () async {
+    var now = DateTime(2026, 12, 22, 12);
+    var calls = 0;
+    final store = AppIconStore(
+      httpClient: MockClient((_) async => ++calls == 1 ? throw Exception('圏外') : http.Response.bytes([1, 2, 3], 200, headers: {'content-type': 'image/png'})),
+      dirProvider: () async => null,
+      now: () => now,
+    )..configure(hubUrl: 'https://hub.example', token: 't');
+    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+    final icon = store.notifierFor('acme/widget');
+    await settle();
+    store.notifierFor('acme/widget');
+    await settle();
+    expect((calls, icon.value), (1, null));
+    now = now.add(const Duration(minutes: 2));
+    store.notifierFor('acme/widget');
+    await settle();
+    expect(calls, 2);
+    expect(icon.value, isNotNull);
+  });
+
   test('接続していない・取り寄せ無効の時は問い合わせない', () async {
     var calls = 0;
     final client = MockClient((req) async {

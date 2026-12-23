@@ -58,6 +58,10 @@ class RunItem {
         branch = _s(j['branch']),
         status = _s(j['status']),
         conclusion = j['conclusion'] as String?,
+        failure = j['failure'] as String?,
+        skipped = j['skipped'] == true,
+        hasKind = j.containsKey('kind'),
+        kind = j['kind'] as String?,
         createdAt = timeOf(j['created_at']),
         updatedAt = timeOf(j['updated_at']);
   final String runId;
@@ -72,6 +76,16 @@ class RunItem {
 
   /// success / failure / cancelled / definition_error
   final String? conclusion;
+
+  /// 公開（deploy）・TestFlight（testflight）のどちらか。hasKind が false の時は、Hub が種類を返していない
+  final bool hasKind;
+
+  /// 見送り（成功で終わったが、送っていない）
+  final bool skipped;
+  final String? kind;
+
+  /// 何で失敗したか（Hub が作る 1 文）
+  final String? failure;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -84,65 +98,6 @@ class RunItem {
     final d = updatedAt!.difference(createdAt!);
     return d.isNegative ? null : d;
   }
-}
-
-/// get_run の手順
-class StepItem {
-  StepItem.fromJson(Map<String, dynamic> j)
-      : name = _s(j['name']),
-        status = _s(j['status']),
-        exitCode = j['exit_code'] is num ? (j['exit_code'] as num).toInt() : null,
-        startedAt = timeOf(j['started_at']),
-        finishedAt = timeOf(j['finished_at']);
-  final String name;
-  final String status;
-  final int? exitCode;
-  final DateTime? startedAt;
-  final DateTime? finishedAt;
-
-  Duration? get duration {
-    if (startedAt == null || finishedAt == null) return null;
-    final d = finishedAt!.difference(startedAt!);
-    return d.isNegative ? null : d;
-  }
-}
-
-/// get_run のジョブ
-class JobItem {
-  JobItem.fromJson(Map<String, dynamic> j)
-      : jobId = _s(j['job_id']),
-        name = _s(j['name']),
-        status = _s(j['status']),
-        reason = j['reason'] as String?,
-        attempt = _n(j['attempt']),
-        runner = j['runner'] as String?,
-        claimedAt = timeOf(j['claimed_at']),
-        finishedAt = timeOf(j['finished_at']),
-        steps = _list(j['steps'], StepItem.fromJson);
-  final String jobId;
-  final String name;
-  final String status;
-  final String? reason;
-  final int attempt;
-  final String? runner;
-  final DateTime? claimedAt;
-  final DateTime? finishedAt;
-  final List<StepItem> steps;
-
-  Duration? get duration {
-    if (claimedAt == null || finishedAt == null) return null;
-    final d = finishedAt!.difference(claimedAt!);
-    return d.isNegative ? null : d;
-  }
-}
-
-/// get_run の全体
-class RunDetail {
-  RunDetail.fromJson(Map<String, dynamic> payload)
-      : run = RunItem.fromJson(payload['run'] as Map<String, dynamic>? ?? const {}),
-        jobs = _list(payload['jobs'], JobItem.fromJson);
-  final RunItem run;
-  final List<JobItem> jobs;
 }
 
 /// list_devices の1件
@@ -314,8 +269,11 @@ class CaseStage {
         startedAt = timeOf(j['started_at']),
         at = timeOf(j['at']),
         reason = j['reason'] as String?,
-        runId = j['run_id'] as String?;
-  const CaseStage({required this.key, required this.state, this.startedAt, this.at, this.reason, this.runId});
+        runId = j['run_id'] as String?,
+        queued = j['queued'] == true,
+        top = j['top'] == true,
+        relatedRunIds = ((j['related_run_ids'] as List?) ?? const []).whereType<String>().toList();
+  const CaseStage({required this.key, required this.state, this.startedAt, this.at, this.reason, this.runId, this.queued = false, this.top = false, this.relatedRunIds = const []});
 
   /// push・pr・merge・deploy・testflight
   final String key;
@@ -326,6 +284,18 @@ class CaseStage {
   final DateTime? at;
   final String? reason;
   final String? runId;
+
+  /// state は running だが、まだ始まっていない（順番待ち）
+  final bool queued;
+
+  /// 最優先
+  final bool top;
+
+  /// この段に当たる、ほかの実行
+  final List<String> relatedRunIds;
+
+  /// 画面に出す状態（順番待ちは「待ち」）
+  String get shown => queued ? 'waiting' : state;
 }
 
 /// list_cases の 1 件（1 本の枝・1 件の PR）
@@ -333,6 +303,7 @@ class CaseItem {
   CaseItem.fromJson(Map<String, dynamic> j)
       : id = _n(j['id']),
         repo = _s(j['repo']),
+        app = j['app'] as String?,
         branch = j['branch'] as String?,
         prNumber = j['pr_number'] is num ? (j['pr_number'] as num).toInt() : null,
         title = j['title'] as String?,
@@ -345,6 +316,9 @@ class CaseItem {
         archived = j['archived'] == true;
   final int id;
   final String repo;
+
+  /// アプリの名前（更新前の Hub は返さない）
+  final String? app;
   final String? branch;
   final int? prNumber;
   final String? title;
@@ -359,7 +333,7 @@ class CaseItem {
   final bool archived;
 
   bool get hasFailure => stages.any((s) => s.state == 'failed');
-  bool get isRunning => stages.any((s) => s.state == 'running');
+  bool get isRunning => stages.any((s) => s.shown == 'running');
 }
 
 /// list_cases の答え（案件と、要対応の未解決の総数）

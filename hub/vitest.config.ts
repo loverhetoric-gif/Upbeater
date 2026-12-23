@@ -35,7 +35,8 @@ export default defineConfig(async () => {
       }),
     ],
     test: {
-      setupFiles: ["./test/setup.ts"],
+      // Mac が混んでいる時に、中身は正しい試験が既定の 5 秒で時間切れになり、Hub の入れ替えが止まった（2026-12-24）。上限だけを長くする
+      setupFiles: ["./test/setup.ts"], testTimeout: 60_000, hookTimeout: 60_000,
       // test/node は Mac のローカルの Hub の部品の試験（Node.js の上だけで動かす。vitest.node.config.ts）
       exclude: ["test/node/**", "**/node_modules/**"],
     },

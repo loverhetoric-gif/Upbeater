@@ -32,6 +32,10 @@ type Config struct {
 	MaxJobs int `json:"max_jobs,omitempty"`
 	// MaxHeavyJobs は同時に動かす重いジョブ（xcodebuild など）の数（0 なら 1）。環境変数 UPBEATER_RUNNER_MAX_HEAVY_JOBS が優先
 	MaxHeavyJobs int `json:"max_heavy_jobs,omitempty"`
+	// MaxLightInstallJobs は Mac の入れ替え専用の枠のうち重くない物の数（0 なら 3）。環境変数 UPBEATER_RUNNER_MAX_LIGHT_INSTALL_JOBS が優先
+	MaxLightInstallJobs int `json:"max_light_install_jobs,omitempty"`
+	// MaxHeavyInstallJobs は Mac の入れ替え専用の枠のうち重い物の数（0 なら 2）。環境変数 UPBEATER_RUNNER_MAX_HEAVY_INSTALL_JOBS が優先
+	MaxHeavyInstallJobs int `json:"max_heavy_install_jobs,omitempty"`
 }
 
 // DefaultImage はコンテナの既定のイメージ。

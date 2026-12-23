@@ -1,19 +1,26 @@
 import 'package:flutter/material.dart';
 
+import '../app_service.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/notification_logic.dart';
 import '../natural_tune_service.dart';
 import '../notification_service.dart';
 import '../push_service.dart';
-import 'testflight_section.dart';
+import 'app_badge.dart';
+import 'console_attention_screen.dart';
+import 'console_distribution_screen.dart';
+import 'home_screen.dart';
 
 /// 管理の設定：Hub の URL と接続コード（一回限り・15 分）。
 /// コードは Claude（MCP のツール create_console_code）か管理 API で発行する。
 /// 引き換えで得た接続トークンは端末の安全な保管場所に保存され、画面には出ない。
 /// 通知の設定（分類ごとのオン／オフ、テスト通知）もここに置く
 class ConsoleSettingsScreen extends StatefulWidget {
-  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink, this.push});
+  const ConsoleSettingsScreen({super.key, required this.service, this.notifications, this.notificationSink, this.push, this.receiver});
+
+  /// この端末への配布（iOS には無い）
+  final AppService? receiver;
 
   /// プッシュ通知（APNs）の登録役（テスト用に差し替えられる）
   final PushRegistrar? push;
@@ -153,6 +160,7 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
           _message = '接続できました（リポジトリ ${repos.length} 件）';
           _messageIsError = false;
         });
+        await _loadServerNotify();
       }
     } catch (e) {
       if (mounted) {
@@ -170,7 +178,21 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final configured = widget.service.configured;
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    final receiver = widget.receiver;
+    final links = [
+      if (configured) ...[
+        _link(Icons.warning_amber_outlined, '要対応', '人の判断が要る失敗の残り', _page('要対応', ConsoleAttentionScreen(service: widget.service))),
+        _link(Icons.system_update, '配布', 'アプリごとの最新のバージョンと、端末に入っているバージョン', _page('配布', ConsoleDistributionScreen(service: widget.service))),
+      ],
+      if (receiver != null) _link(Icons.install_desktop, 'この端末への配布', 'この端末に入れるアプリの更新', ReceiverScreen(service: receiver)),
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text('設定')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+      if (links.isNotEmpty) ...[
+        Card(clipBehavior: Clip.antiAlias, child: Column(children: links)),
+        const SizedBox(height: 24),
+      ],
       Text('Hub への接続', style: t.textTheme.titleMedium),
       const SizedBox(height: 12),
       if (configured) ...[
@@ -312,10 +334,6 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
             ]);
           }),
       ],
-      if (configured && _repos.isNotEmpty) ...[
-        const SizedBox(height: 32),
-        TestflightSection(service: widget.service, repos: [for (final r in _repos) r.fullName]),
-      ],
       const SizedBox(height: 32),
       Text('動作の最適化（NATURAL TUNE.）', style: t.textTheme.titleMedium),
       const SizedBox(height: 8),
@@ -324,8 +342,19 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
         '「省」と、端末の「視差効果を減らす」「アニメーションを削除」が有効な時は、起動の演出と画面の切り替えの動きを止めます。端末の情報は外に送りません。',
         style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
       ),
-    ]);
+      ]),
+    );
   }
+
+  static Widget _page(String title, Widget body) => Scaffold(appBar: AppBar(title: Text(title)), body: SafeArea(top: false, child: body));
+
+  Widget _link(IconData icon, String title, String sub, Widget page) => ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(sub),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page)),
+      );
 
   Widget _repoNotifyCard(BuildContext context, String repo) {
     final t = Theme.of(context);
@@ -346,7 +375,7 @@ class _ConsoleSettingsScreenState extends State<ConsoleSettingsScreen> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(repo, style: t.textTheme.titleSmall, overflow: TextOverflow.ellipsis),
+          RepoTitle(repo: repo, size: 32),
           row('マージ', 'merge', n.merge),
           row('公開', 'deploy', n.deploy),
           row('TestFlight', 'testflight', n.testflight),

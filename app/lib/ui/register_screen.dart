@@ -49,6 +49,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Scaffold(
+      appBar: AppBar(title: const Text('この端末への配布')),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

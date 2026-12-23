@@ -8,13 +8,17 @@
  * - POST /v1/runners/jobs/:id/complete    終了の報告（手順の状態を含む）
  * ジョブごとの報告は、受け取った時に渡したジョブトークンが必要（再実行に移った古い実行の報告は受け付けない）。
  */
+import { isInstallPrecheck, isIphoneInstallJob, isLocalMacInstallJob, isScriptMacInstallJob } from "../apptargets";
 import { settleReleases } from "../distribute";
 import { coordinatorCall } from "../coordinator";
 import { normalizeCode, randomToken, sha256Hex } from "../crypto";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "../env";
 import { createGitHubTokenProvider, GitHubError, parseRepo } from "../github";
+import type { Job } from "../workflow";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { operationStatement } from "../operations";
+import { isHeavyJob } from "../runs";
+import { PREEMPT_REASON, preemptOnHeartbeat, requeuePreempted } from "../preempt";
 import { Masker, resolveSecrets } from "../secrets";
 
 export const RUNNER_TOKEN_PREFIX = "upb_r_";
@@ -95,21 +99,75 @@ export async function handleRegisterRunner(req: Request, env: Env): Promise<Resp
 
 // 判定は読み取りだけで行う（D1 の書き込みは増やさない）。受け取り済みの行は jobs_claimed の部分索引だけで読み、終わったジョブの履歴は読まない
 /** 受け取りの SQL の候補の選び方 */
-const pick = (extra: string) => `SELECT j.id FROM jobs j WHERE j.owner_id = ?1 AND j.status = 'queued' AND (?2 IS NULL OR j.id = ?2)
+const pick = (extra: string, order = "j.created_at, j.id") => `SELECT j.id FROM jobs j WHERE j.owner_id = ?1 AND j.status = 'queued' AND (?2 IS NULL OR j.id = ?2)
          AND NOT EXISTS (SELECT 1 FROM json_each(j.runs_on) l WHERE l.value NOT IN (SELECT value FROM json_each(?3)))
          AND (?4 = 1 OR json_extract(j.spec, '$.heavy') IS NOT 1)
          AND (json_extract(j.spec, '$.lane') IS NULL OR NOT EXISTS (
            SELECT 1 FROM busy b WHERE b.repo_id = j.repo_id AND b.run_id != j.run_id AND b.lane = json_extract(j.spec, '$.lane')))
          ${extra}
-       ORDER BY j.created_at, j.id LIMIT 1`;
+       ORDER BY ${order} LIMIT 1`;
 export const CLAIM_SQL = `UPDATE jobs SET status = 'claimed', runner_id = ?5, job_token_hash = ?6, attempt = attempt + 1, claimed_at = ?7, heartbeat_at = ?7, cancel_requested = 0, steps_json = NULL, updated_at = ?7
      WHERE id = (
        WITH busy AS (SELECT c.repo_id, c.run_id, json_extract(c.spec, '$.lane') AS lane FROM jobs c WHERE c.status = 'claimed')
        SELECT COALESCE(
+         (${pick("AND json_extract(j.spec, '$.top') IS NOT NULL", "json_extract(j.spec, '$.top'), j.created_at, j.id")}),
          (${pick("AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.repo_id = j.repo_id)")}),
          (${pick("")})))
        AND status = 'queued'
      RETURNING *`;
+
+/** Mac の入れ替え専用の枠の種類（重くない・重い） */
+type InstallLane = "light" | "heavy";
+
+/**
+ * Mac の入れ替え専用の枠で渡すジョブ：待ち行列の中の 1 件（最優先が先。同じ中では入れ替えのジョブを先に、古い順）。
+ * - この Mac のアプリを置き換えるジョブ（見分けは isLocalMacInstallJob と固定の一覧 isScriptMacInstallJob）
+ * - 同じ concurrency の組で、そういうジョブを後ろに待たせているジョブ（例：入れ替えの後の見張り）。
+ *   組は 1 件ずつ順に動くので、これが通常の枠を待つと、後ろの入れ替えは専用の枠があっても始められない。重いジョブと iPhone に入れるジョブは除く
+ * 同じリポジトリ・同じ定義の別の実行の、同じジョブが受け取り済みの間は選ばない（同じアプリを同時に入れ替えない）。
+ * 公開の定義（lane あり）はどのジョブが受け取り済みでも選ばない（受け取りの SQL が断る 1 件が、後ろの入れ替えを止めないため）
+ *
+ * free は Runner の専用の枠の空き。空いていない種類は飛ばして、後ろの空いている種類のジョブを選ぶ。
+ * null は種類を送らない古い Runner（専用の枠は 1 件だけ）で、種類を分けず、入れ替えの前段の検査も渡さない
+ */
+async function nextMacInstallJob(env: Env, ownerId: string, labels: string[], free: Set<InstallLane> | null): Promise<{ id: string; lane: InstallLane } | null> {
+  type Row = Pick<JobRow, "id" | "repo_id" | "job_key" | "runs_on" | "spec" | "concurrency_group"> & Pick<RunRow, "workflow_file" | "workflow_name" | "event" | "branch"> & Pick<RepoRow, "full_name" | "default_branch">;
+  const select = `SELECT j.id, j.repo_id, j.job_key, j.runs_on, j.spec, j.concurrency_group, r.workflow_file, r.workflow_name, r.event, r.branch, p.full_name, p.default_branch
+     FROM jobs j JOIN runs r ON r.id = j.run_id JOIN repos p ON p.id = j.repo_id`;
+  const fits = (r: Row) => (JSON.parse(r.runs_on) as string[]).every((l) => labels.includes(l));
+  const installs = (r: Row) =>
+    fits(r) && (isScriptMacInstallJob(r.full_name, r.workflow_file, r.job_key) || isLocalMacInstallJob({ file: r.workflow_file, name: r.workflow_name }, JSON.parse(r.spec) as Pick<Job, "steps">));
+  const rows = await env.DB.prepare(
+    `${select}
+     WHERE j.owner_id = ? AND j.status = 'queued'
+       AND NOT EXISTS (SELECT 1 FROM jobs c JOIN runs cr ON cr.id = c.run_id
+         WHERE c.status = 'claimed' AND c.repo_id = j.repo_id AND c.run_id != j.run_id AND cr.workflow_file = r.workflow_file
+           AND (c.job_key = j.job_key OR json_extract(j.spec, '$.lane') IS NOT NULL))
+     ORDER BY json_extract(j.spec, '$.top') IS NULL, json_extract(j.spec, '$.top'), j.created_at, j.id`,
+  ).bind(ownerId).all<Row>();
+  // 入れ替えのジョブが無い時に渡すもの（組の先頭・入れ替えの前段の検査）
+  let fallback: { id: string; lane: InstallLane } | null = null;
+  for (const r of rows.results) {
+    if (!fits(r)) continue;
+    const spec = JSON.parse(r.spec) as JobSpec & Pick<Job, "steps">;
+    // 専用の枠の重さは手順の中身で決める。定義の heavy: false は通常の重い枠を待たないための指定で、
+    // xcodebuild・flutter build を重くない枠に数えると、重い組み立てがその数だけ重なる
+    const lane: InstallLane = spec.heavy || isHeavyJob({ file: r.workflow_file, name: r.workflow_name }, { steps: spec.steps }) ? "heavy" : "light";
+    if (free && !free.has(lane)) continue;
+    // 入れ替えのジョブが見つかれば渡す（最優先の行は並びの先頭にある）
+    if (installs(r)) return { id: r.id, lane };
+    if (fallback) continue;
+    const precheck = free !== null && r.event === "push" && r.branch === r.default_branch && isInstallPrecheck(r.full_name, r.workflow_file, r.job_key);
+    if (!precheck) {
+      if (!r.concurrency_group || spec.heavy || isIphoneInstallJob({ file: r.workflow_file, name: r.workflow_name }, spec)) continue;
+      const behind = await env.DB.prepare(`${select} WHERE j.repo_id = ? AND j.concurrency_group = ? AND j.status = 'blocked'`).bind(r.repo_id, r.concurrency_group).all<Row>();
+      if (!behind.results.some(installs)) continue;
+    }
+    if (spec.top) return { id: r.id, lane };
+    fallback = { id: r.id, lane };
+  }
+  return fallback;
+}
 
 export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const runner = await authRunner(req, env);
@@ -118,16 +176,31 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const now = Date.now();
   await touchRunner(env, runner.id, now, JSON.stringify(labels)).run();
   // 重い枠が埋まっている Runner は heavy_ok: false を付ける（付けない古い Runner には今までどおり渡す）
-  const heavyOk = b.heavy_ok === false ? 0 : 1;
+  let heavyOk = b.heavy_ok === false ? 0 : 1;
+  // install_only: true は Mac の入れ替え専用の枠からの受け取り。Mac の入れ替えのジョブだけを、重い枠に数えずに渡す
+  let jobId = runner.job_id;
+  // install_lanes は専用の枠の空いている種類（付けない古い Runner は 1 件だけの枠）
+  const free = Array.isArray(b.install_lanes) ? new Set(b.install_lanes.filter((l): l is InstallLane => l === "light" || l === "heavy")) : null;
+  let installLane: InstallLane | undefined;
+  if (b.install_only === true) {
+    const next = runner.job_id ? null : await nextMacInstallJob(env, runner.owner_id, labels, free);
+    if (!next) return new Response(null, { status: 204 });
+    jobId = next.id;
+    if (free) installLane = next.lane;
+    heavyOk = 1;
+  }
   const token = randomToken("upb_j_");
   // runs-on のラベルがすべてこの Runner にあるジョブを 1 件だけ受け取る（UPDATE は 1 件ずつ直列に実行される）。
   // ・重い枠が埋まっていれば重いジョブを渡さない
   // ・プロジェクトごとの列：同じリポジトリで同じ列（公開・TestFlight の定義）の別の実行のジョブが受け取り済みなら渡さない（同じ実行の中は並べて動かす）
+  // ・最優先のジョブを、押した順に先頭で渡す（ほかの条件は同じ）
   // ・受け取り済みのジョブが無いリポジトリのジョブを先に（1 つのプロジェクトが枠を占めない）。どちらも古い順で、見つかった所で読むのをやめる
   const job = await env.DB.prepare(CLAIM_SQL)
-    .bind(runner.owner_id, runner.job_id, JSON.stringify(labels), heavyOk, runner.id, await sha256Hex(token), now)
+    .bind(runner.owner_id, jobId, JSON.stringify(labels), heavyOk, runner.id, await sha256Hex(token), now)
     .first<JobRow>();
   if (!job) return new Response(null, { status: 204 });
+  // 専用の枠で渡した印（受け取った時刻。待ち行列へ戻って通常の枠で受け取り直すと時刻が合わなくなる）。最優先の割り込みは、このジョブを重い枠に数えない
+  if (b.install_only === true) await env.DB.prepare("UPDATE jobs SET spec = json_set(spec, '$.install_slot', claimed_at) WHERE id = ?").bind(job.id).run();
 
   const run = (await env.DB.prepare("SELECT * FROM runs WHERE id = ?").bind(job.run_id).first<RunRow>())!;
   const repo = (await env.DB.prepare("SELECT * FROM repos WHERE id = ?").bind(job.repo_id).first<RepoRow>())!;
@@ -174,6 +247,8 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
       rerunnable: job.rerunnable === 1,
       // Runner が重い枠を数えるのに使う
       heavy: spec.heavy === true,
+      // 専用の枠で渡した時の種類。Runner はこの種類の枠に数える
+      ...(installLane ? { install_lane: installLane } : {}),
     },
     job_token: token,
     repo: { full_name: repo.full_name, clone_url: `${web}/${repo.full_name}.git`, sha: run.sha, ref: run.ref, auth_header: authHeader },
@@ -208,6 +283,8 @@ export async function handleHeartbeat(req: Request, env: Env, id: string): Promi
     writes.unshift(env.DB.prepare(HEARTBEAT_SQL).bind(now, now, steps, id));
   }
   await env.DB.batch(writes);
+  // 枠が埋まっていて最優先のジョブが待っている：中断してよいジョブなら止めて枠を空ける
+  if (await preemptOnHeartbeat(env, runner, job, now)) return json({ continue: false, cancel: true, reason: PREEMPT_REASON });
   return json({ continue: job.cancel_requested === 0, cancel: job.cancel_requested === 1 });
 }
 
@@ -367,6 +444,12 @@ export async function handleComplete(req: Request, env: Env, id: string): Promis
   const conclusion = str(b.conclusion, "conclusion", { pattern: /^(success|failure|cancelled|skipped)$/ });
   const reason = typeof b.reason === "string" ? (await maskerFor(env, job)).mask(b.reason).slice(0, 1000) : null;
   const lastSeq = typeof b.last_seq === "number" ? b.last_seq : 0;
+  // 最優先のための中断：失敗にせず待ち行列へ戻す（中断が届く前に終わった成功・失敗は、その結果のまま）
+  if (job.status === "claimed" && conclusion === "cancelled" && (await requeuePreempted(env, id, Date.now()))) {
+    await operationStatement(env, { owner_id: job.owner_id, repo_id: job.repo_id, run_id: job.run_id, job_id: id, kind: "job", stage: "preempted", status: "ok", reason: PREEMPT_REASON }).run();
+    await coordinatorCall(env, job.repo_id, "/advance", { job_id: id });
+    return json({ ok: true, status: "requeued", missing: [] });
+  }
   if (job.status === "claimed") {
     const now = Date.now();
     const status = conclusion === "success" ? "succeeded" : conclusion === "cancelled" ? "cancelled" : conclusion === "skipped" ? "skipped" : "failed";

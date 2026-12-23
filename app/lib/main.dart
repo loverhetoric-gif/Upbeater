@@ -7,10 +7,9 @@ import 'natural_tune_service.dart';
 import 'console_service.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
+import 'ui/case_home.dart';
 import 'ui/console_home.dart';
-import 'ui/home_screen.dart';
 import 'ui/launch_shell.dart';
-import 'ui/register_screen.dart';
 import 'ui/theme.dart';
 
 /// 管理画面の完了通知の確認役をビルドする
@@ -36,13 +35,14 @@ Future<void> main() async {
   await tune.init();
   // iOS では受け手の導入処理が対象外（OS の仕組みで他のアプリを入れられない）ため、
   // 管理画面だけのアプリとして起動する。AppService は iOS 用のモジュールが無く作れない
+  final opened = await listenOpenedRuns();
   if (Platform.isIOS) {
     final console = ConsoleService(secrets: SecureSecretStore());
     await console.init();
     // バックグラウンド更新（BGAppRefresh）でも完了を確認する。
     // 実行間隔は OS が決めるため保証されない（ポーリングの補助と位置づける）
     await registerConsoleBackgroundRefresh();
-    runApp(NaturalTuneScope(notifier: tune, child: UpbeaterConsoleApp(service: console, notifier: buildConsoleNotifier(console))));
+    runApp(NaturalTuneScope(notifier: tune, child: UpbeaterApp(consoleService: console, consoleNotifier: buildConsoleNotifier(console), opened: opened)));
     return;
   }
   final service = await AppService.create();
@@ -54,34 +54,17 @@ Future<void> main() async {
   await console.init();
   runApp(NaturalTuneScope(
     notifier: tune,
-    child: UpbeaterApp(service: service, consoleService: console, consoleNotifier: buildConsoleNotifier(console)),
+    child: UpbeaterApp(service: service, consoleService: console, consoleNotifier: buildConsoleNotifier(console), opened: opened),
   ));
 }
 
-/// iOS 用：管理画面だけのアプリ
-class UpbeaterConsoleApp extends StatelessWidget {
-  const UpbeaterConsoleApp({super.key, required this.service, this.notifier});
-  final ConsoleService service;
-  final ConsoleNotifier? notifier;
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Upbeater',
-      debugShowCheckedModeBanner: false,
-      theme: buildConsoleTheme(),
-      darkTheme: buildConsoleTheme(),
-      builder: (context, child) => RhetoricShell(child: child!),
-      home: ConsoleLockGate(service: service, notifier: notifier),
-    );
-  }
-}
-
+/// アプリ全体。最初の画面は案件カード。[service] はこの端末への配布で、iOS には無い
 class UpbeaterApp extends StatefulWidget {
-  const UpbeaterApp({super.key, required this.service, required this.consoleService, this.consoleNotifier});
-  final AppService service;
+  const UpbeaterApp({super.key, this.service, required this.consoleService, this.consoleNotifier, this.opened});
+  final AppService? service;
   final ConsoleService consoleService;
   final ConsoleNotifier? consoleNotifier;
+  final ValueNotifier<String?>? opened;
 
   @override
   State<UpbeaterApp> createState() => _UpbeaterAppState();
@@ -103,7 +86,7 @@ class _UpbeaterAppState extends State<UpbeaterApp> with WidgetsBindingObserver {
   /// 復帰時に照合する（通知が届かなかった場合の保険）
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.resumed) widget.service.checkNow();
+    if (s == AppLifecycleState.resumed && (widget.service?.registered ?? false)) widget.service!.checkNow();
   }
 
   @override
@@ -111,15 +94,9 @@ class _UpbeaterAppState extends State<UpbeaterApp> with WidgetsBindingObserver {
     return MaterialApp(
       title: 'Upbeater',
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildConsoleTheme(),
       builder: (context, child) => RhetoricShell(child: child!),
-      home: ListenableBuilder(
-        listenable: widget.service,
-        builder: (context, _) => widget.service.registered
-            ? HomeScreen(service: widget.service, consoleService: widget.consoleService, consoleNotifier: widget.consoleNotifier)
-            : RegisterScreen(service: widget.service, defaultName: Platform.localHostname),
-      ),
+      home: ConsoleLockGate(service: widget.consoleService, notifier: widget.consoleNotifier, receiver: widget.service, opened: widget.opened),
     );
   }
 }

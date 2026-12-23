@@ -4,13 +4,13 @@
 /// 端末のトークンとは別キーで、同じ SecretStore（OS の安全な保管場所）に置く
 library;
 
-import 'core/testflight_settings.dart';
 import 'package:flutter/foundation.dart';
 
 import 'core/app_icon_store.dart';
 import 'core/console_models.dart';
 import 'core/mcp_client.dart';
 import 'core/state.dart';
+import 'core/timeline_models.dart';
 
 const _hubUrlKey = 'upbeater.console_hub_url';
 const _tokenKey = 'upbeater.console_mcp_token';
@@ -19,7 +19,7 @@ class ConsoleService extends ChangeNotifier {
   ConsoleService({required this.secrets, this.defaultHubUrl = defaultConsoleHubUrl, this.clientFactory, this.redeemFn, AppIconStore? iconStore})
       : iconStore = iconStore ?? AppIconStore.instance;
 
-  /// 一覧に出す各アプリのアイコンの取り寄せ役（接続の設定をここから渡す）
+  /// 各アプリのアイコンの取り寄せ役（接続の設定をここから渡す）
   final AppIconStore iconStore;
 
   final McpClient Function(String hubUrl, String token)? clientFactory;
@@ -66,18 +66,18 @@ class ConsoleService extends ChangeNotifier {
     this.token = token.trim();
     await secrets.write(_hubUrlKey, this.hubUrl);
     await secrets.write(_tokenKey, this.token);
-    iconStore.configure(hubUrl: this.hubUrl, token: this.token);
     _client?.close();
     _client = null;
+    iconStore.configure(hubUrl: this.hubUrl, token: this.token);
     notifyListeners();
   }
 
   Future<void> clearToken() async {
     token = '';
-    iconStore.configure(hubUrl: hubUrl, token: '');
     await secrets.delete(_tokenKey);
     _client?.close();
     _client = null;
+    iconStore.configure(hubUrl: hubUrl, token: '');
     notifyListeners();
   }
 
@@ -102,21 +102,40 @@ class ConsoleService extends ChangeNotifier {
     await client.callTool('set_notify_settings', {'repo': repo, kind: enabled});
   }
 
-  /// TestFlight のまとめ送りの待ち時間（全体の既定とアプリごとの上書き）
-  Future<TestflightSettings> fetchTestflightSettings() async => TestflightSettings.fromJson(await client.callTool('get_testflight_settings'));
+  static int get _tz => DateTime.now().timeZoneOffset.inMinutes;
 
-  /// 待ち時間を保存する。repo を渡すとそのアプリだけの上書き、省くと全体の既定。範囲外は Hub が理由を返して断る
-  Future<TestflightSettings> setTestflightWait(TestflightWait w, {String? repo}) async {
-    final args = repo == null ? {'default': w.toJson()} : {'apps': {appKey(repo): w.toJson()}};
-    return TestflightSettings.fromJson(await client.callTool('set_testflight_settings', args));
+  /// 案件（最初の画面のカード）。includeArchived で、終わって 1 日たった物（履歴）も返す
+  Future<CasesResult> fetchCases({String? repo, bool includeArchived = false, int limit = 60}) async {
+    final args = {'limit': limit, 'repo': ?repo, if (includeArchived) 'include_archived': true};
+    try {
+      return CasesResult.fromJson(await client.callTool('list_cases', {...args, 'tz_minutes': _tz}));
+    } on McpException catch (e) {
+      // 更新前の Hub は tz_minutes を知らず、断る。アプリが先に更新されてもカードを出す
+      if (!e.message.contains('tz_minutes')) rethrow;
+      return CasesResult.fromJson(await client.callTool('list_cases', args));
+    }
   }
 
-  /// アプリだけの上書きを外す（全体の既定に戻す）
-  Future<TestflightSettings> clearTestflightWait(String repo) async =>
-      TestflightSettings.fromJson(await client.callTool('set_testflight_settings', {'remove_apps': [appKey(repo)]}));
+  /// 送るアプリの一覧と、公開・TestFlight の待ち・実行中・終わった物
+  Future<Timeline> fetchTimeline({String? repo, int limit = 30}) async =>
+      Timeline.fromJson(await client.callTool('list_timeline', {'limit': limit, 'tz_minutes': _tz, 'repo': ?repo}));
 
-  /// 今すぐ TestFlight へ送る（すでに待ち・実行中なら 2 本目を起こさない）
-  Future<Map<String, dynamic>> sendTestflightNow(String repo) => client.callTool('send_testflight_now', {'repo': repo});
+  /// 公開・TestFlight を main の最新で送る。答えは画面に出す文
+  Future<String> send(SendKind kind, String repo, {bool top = false, List<String>? files}) async => _message(await client.callTool(
+        kind == SendKind.deploy ? 'publish_now' : 'send_testflight_now',
+        {'repo': repo, 'priority': top ? 'top' : 'normal', 'workflows': ?files},
+      ));
+
+  /// 待っている送信を先頭にする
+  Future<String> promote(String runId) async => _message(await client.callTool('promote_run', {'run_id': runId}));
+
+  /// 失敗した物をやり直す（公開・TestFlight は main の最新で新しく送る）
+  Future<String> retry(String runId, {required bool top}) async => _message(await client.callTool('retry_run', {'run_id': runId, 'priority': top ? 'top' : 'normal'}));
+
+  static String _message(Map<String, dynamic> r) => r['message'] as String? ?? '受け付けました';
+
+  /// 1 件の経過と失敗の理由
+  Future<RunProgress> fetchProgress(String runId) async => RunProgress.fromJson(await client.callTool('get_run', {'run_id': runId, 'tz_minutes': _tz}));
 
   /// この端末（iPhone・Mac）を、完了通知（APNs）を受ける端末として Hub に登録する
   Future<void> registerPushDevice({required String token, required String platform, required String environment, String bundleId = 'com.upbeater.upbeater'}) async {
@@ -132,16 +151,10 @@ class ConsoleService extends ChangeNotifier {
     return ((r['runs'] as List?) ?? const []).whereType<Map<String, dynamic>>().map(RunItem.fromJson).toList();
   }
 
-  Future<RunDetail> fetchRun(String runId) async => RunDetail.fromJson(await client.callTool('get_run', {'run_id': runId}));
-
   Future<String> fetchLogs(String jobId, {int lines = 500}) async {
     final r = await client.callTool('get_logs', {'job_id': jobId, 'lines': lines});
     final text = r['log'] as String? ?? '';
     return r['truncated'] == true ? '…（末尾のみ表示）\n$text' : text;
-  }
-
-  Future<void> rerun(String runId) async {
-    await client.callTool('rerun', {'run_id': runId});
   }
 
   Future<void> cancel(String runId) async {
@@ -174,10 +187,6 @@ class ConsoleService extends ChangeNotifier {
     final n = r['open_total'];
     return n is num ? n.toInt() : ((r['operations'] as List?)?.length ?? 0);
   }
-
-  /// 案件（実行タブのカード）。includeArchived で、終わって 1 日たった物（履歴）も返す
-  Future<CasesResult> fetchCases({bool includeArchived = false, int limit = 60}) async =>
-      CasesResult.fromJson(await client.callTool('list_cases', {'limit': limit, if (includeArchived) 'include_archived': true}));
 
   /// 要対応を解決済みにして外す（消さない。Hub の reopen_operations で戻せる）
   Future<void> resolveOperation(int id, {String reason = '管理アプリで解決済みにしました'}) async {

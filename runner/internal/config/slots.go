@@ -21,6 +21,9 @@ const (
 	MaxJobsLimit = 16
 	// DefaultMaxHeavyJobs は重いジョブの既定の同時実行数
 	DefaultMaxHeavyJobs = 1
+	// Mac の入れ替え専用の枠（通常の枠とは別）の既定の数：重くない入れ替えと、重い入れ替え（xcodebuild・flutter build）
+	DefaultMaxLightInstallJobs = 3
+	DefaultMaxHeavyInstallJobs = 2
 )
 
 // AutoMaxJobs は物理メモリ（バイト）と CPU のコア数から枠の数を決める。分からない時（0）は 1。
@@ -46,6 +49,19 @@ func (c *Config) Slots() (jobs, heavy int) {
 		heavy = DefaultMaxHeavyJobs
 	}
 	return jobs, min(heavy, jobs)
+}
+
+// InstallSlots は Mac の入れ替え専用の枠の数（重くない・重い）を返す。優先の順は Slots と同じで、0 以下は既定。
+func (c *Config) InstallSlots() (light, heavy int) {
+	slots := func(env string, set, def int) int {
+		n := envInt(env, set)
+		if n <= 0 {
+			n = def
+		}
+		return min(n, MaxJobsLimit)
+	}
+	return slots("UPBEATER_RUNNER_MAX_LIGHT_INSTALL_JOBS", c.MaxLightInstallJobs, DefaultMaxLightInstallJobs),
+		slots("UPBEATER_RUNNER_MAX_HEAVY_INSTALL_JOBS", c.MaxHeavyInstallJobs, DefaultMaxHeavyInstallJobs)
 }
 
 func envInt(name string, def int) int {

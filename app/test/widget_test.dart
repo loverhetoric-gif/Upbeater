@@ -55,7 +55,7 @@ void main() {
         await pump(t, HomeScreen(service: s), e.value, b);
         expect(find.text('Widget'), findsOneWidget);
         expect(find.text('保留'), findsOneWidget);
-        expect(find.text('11・12'.split('・').reversed.join('・')), findsOneWidget);
+        expect(find.text('12・11'), findsOneWidget);
         expect(t.takeException(), isNull);
       });
     }

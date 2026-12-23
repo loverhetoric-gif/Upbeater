@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../console_service.dart';
 import '../core/console_models.dart';
 import '../core/operation_labels.dart';
+import '../core/timeline_models.dart';
 import 'app_badge.dart';
 import 'console_common.dart';
 import 'theme.dart';
@@ -67,7 +68,7 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
               child: ListTile(
                 leading: Icon(d.os == 'ios' || d.os == 'android' ? Icons.smartphone : Icons.computer),
                 title: Text(d.name),
-                subtitle: Text('${d.os}・最終照合 ${formatRelative(d.lastSeenAt)}'),
+                subtitle: Text('${d.os}・最終照合 ${whenLabel(d.lastSeenAt, DateTime.now())}'),
               ),
             ),
         ]),
@@ -133,7 +134,7 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(platform, style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             Text(
-              latest == null ? '配布できるバージョンがありません' : '最新のバージョン：通番 ${latest.seq}（${latest.filename}）・${formatRelative(latest.createdAt)}',
+              latest == null ? '配布できるバージョンがありません' : '最新のバージョン：通番 ${latest.seq}（${latest.filename}）・${whenLabel(latest.createdAt, DateTime.now())}',
               style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant),
             ),
             if (notes.isNotEmpty) Text(notes.join('・'), style: t.textTheme.bodySmall?.copyWith(color: toneColor('warn', t.colorScheme))),
@@ -164,7 +165,7 @@ class _ConsoleDistributionScreenState extends State<ConsoleDistributionScreen> w
         ),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
           Text(st.label, style: t.textTheme.bodySmall?.copyWith(color: color, fontWeight: FontWeight.w600)),
-          Text(formatRelative(d.updatedAt), style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+          Text(whenLabel(d.updatedAt, DateTime.now()), style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.onSurfaceVariant)),
         ]),
       ]),
     );

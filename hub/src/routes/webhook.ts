@@ -6,6 +6,7 @@ import { onPullRequestEvent, type PullEventPayload } from "../automerge";
 import { coordinatorCall, type EventOutcome } from "../coordinator";
 import { createGitHubClient, parseRepo, type GitHubClient } from "../github";
 import { verifyGitHubSignature } from "../crypto";
+import { startFollowers } from "../follow";
 import { forwardToLifelive } from "../lifelive";
 import type { Env, RepoRow } from "../env";
 import { json } from "../http";
@@ -158,6 +159,8 @@ export async function handleGitHubWebhook(req: Request, env: Env): Promise<Respo
   const full = (payload.repository?.full_name ?? "").toLowerCase();
   const repos = (await env.DB.prepare("SELECT * FROM repos WHERE full_name = ?").bind(full).all<RepoRow>()).results;
   if (repos.length === 0) return json({ ok: true, ignored: "not_registered" }, 202);
+  // ほかのリポジトリで起こす実行（Upbeater 自身のコミットの扱いや、手元の検査の絞り込みより前）
+  if (ev.info.kind === "push") await startFollowers(env, repos, payload.ref ?? "");
   // 検査は手元で行う：PR と、名指しの無い枝への push では実行を作らない。Durable Object を呼ばず、GitHub も読まず、D1 にも書かない（docs/DESIGN.md「検査は手元で行う」）。
   // 既定の枝以外への push は、既定の枝の定義の写しにその枝を名指しした定義がある時だけ通す
   const targets: RepoRow[] = [];

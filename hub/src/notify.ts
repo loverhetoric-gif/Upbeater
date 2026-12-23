@@ -9,7 +9,7 @@
  * - 本文は最小：リポジトリ名・種類・題名（ログや秘密の値は入れない）
  */
 import { apnsConfigured, sendApns, type ApnsSend } from "./apns";
-import type { Env } from "./env";
+import type { Env, SendKind } from "./env";
 
 export const NOTIFY_KINDS = ["merge", "deploy", "testflight"] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
@@ -23,7 +23,7 @@ export const KIND_TITLES: Record<NotifyKind, string> = {
   testflight: "TestFlight への提出が完了しました",
 };
 /** 失敗の通知（エラー）の種類と見出し。オン・オフの設定は持たない（エラーは必ず知らせる） */
-export const FAILURE_KINDS = { testflight_failed: "TestFlight への送信に失敗しました" } as const;
+export const FAILURE_KINDS = { testflight_failed: "TestFlight へ送れませんでした", deploy_failed: "公開できませんでした" } as const;
 export type FailureKind = keyof typeof FAILURE_KINDS;
 const TITLES: Record<string, string> = { ...KIND_TITLES, ...FAILURE_KINDS };
 
@@ -42,10 +42,21 @@ export function oneLine(v: string | null | undefined, max: number): string {
 /** ワークフローが TestFlight か公開（デプロイ）かを、名前の語で見分ける（TestFlight を先に見る） */
 export function classifyWorkflow(file: string, name: string): "testflight" | "deploy" | null {
   const s = `${file} ${name}`.toLowerCase().replace(/[-_\s]/g, "");
-  if (s.includes("testflightsettings")) return null; // 待ち時間の設定の反映は、TestFlight への送信ではない（完了・失敗の通知を出さない）
+  if (s.includes("testflightsettings")) return null; // 廃止した待ち時間の設定の定義。残っている過去の実行の記録を、TestFlight への送信と数えない
   if (s.includes("testflight")) return "testflight";
   if (/(deploy|release|publish|公開|配信|デプロイ)/.test(s)) return "deploy";
   return null;
+}
+
+/** 公開に含めない定義の名前（構造の変更・バックアップ・検査・設定・戻し・見回り） */
+const NOT_PUBLISH = /migrat|backup|restore|rollback|settings|probe|(^|[^a-z])(check|audit)([^a-z]|$)|バックアップ|検査|設定|見回り/;
+
+/** 手動の送信・時系列で使う種類。定義の publish（true・false）を先に見て、省かれていれば名前で見分ける */
+export function sendKind(file: string, name: string, publish?: boolean): SendKind | null {
+  const k = classifyWorkflow(file, name);
+  if (k === "testflight") return k;
+  if (publish !== undefined) return publish ? "deploy" : null;
+  return k === "deploy" && !NOT_PUBLISH.test(`${file.replace(/^\.upbeater\//, "")} ${name}`.toLowerCase()) ? k : null;
 }
 
 export async function getNotifySettings(env: Env, repoFullName: string): Promise<NotifySettings> {
@@ -102,11 +113,15 @@ export async function unregisterPushDevice(env: Env, owner_id: string, token: st
 }
 
 /** 端末へ送る。送り直しが要る端末が 1 台でもあれば true */
+/** 出来事の ID の末尾にある実行の ID（通知から、その失敗を開くため）。実行の ID でない物（PR の番号など）は null */
+const runIdOf = (id: string): string | null => /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.exec(id)?.[0] ?? null;
+
 async function deliver(env: Env, e: { id: string; repo_full_name: string; kind: NotifyKind | FailureKind; title: string }, now: number, send?: ApnsSend): Promise<{ retry: boolean }> {
   const devices = (await env.DB.prepare("SELECT token, bundle_id, environment FROM push_devices WHERE disabled_at IS NULL LIMIT 50").all<DeviceRow>()).results;
   let retry = false;
+  const runId = runIdOf(e.id);
   for (const d of devices) {
-    const r = await sendApns(env, d, { title: TITLES[e.kind] ?? "Upbeater", body: `${e.repo_full_name}・${e.title}`, collapseId: e.id, data: { kind: e.kind, repo: e.repo_full_name } }, { now, send });
+    const r = await sendApns(env, d, { title: TITLES[e.kind] ?? "Upbeater", body: `${e.repo_full_name}・${e.title}`, collapseId: e.id, data: { kind: e.kind, repo: e.repo_full_name, ...(runId ? { run_id: runId } : {}) } }, { now, send });
     if (r === "invalid") await env.DB.prepare("UPDATE push_devices SET disabled_at = ? WHERE token = ?").bind(now, d.token).run();
     else if (r === "retry") retry = true;
   }
@@ -149,7 +164,7 @@ export async function enqueueFailure(env: Env, a: { repo: string; kind: FailureK
     if (!apnsConfigured(env)) return false;
     const repo = a.repo.toLowerCase();
     const id = `${a.kind}-${repo}-${a.key}`.replace(/[^A-Za-z0-9_.\/-]/g, "-");
-    const title = oneLine(a.title, 100);
+    const title = oneLine(a.title, 180);
     const ins = await env.DB.prepare("INSERT OR IGNORE INTO notify_events (id, repo_full_name, kind, title, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, repo, a.kind, title, now, now).run();
     if ((ins.meta.changes ?? 0) === 0) return false;
     const { retry } = await deliver(env, { id, repo_full_name: repo, kind: a.kind, title }, now, send);

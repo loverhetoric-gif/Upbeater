@@ -8,9 +8,12 @@ import 'package:upbeater/console_service.dart';
 import 'package:upbeater/core/console_models.dart';
 import 'package:upbeater/core/mcp_client.dart';
 import 'package:upbeater/core/state.dart';
+import 'package:upbeater/ui/case_card.dart';
 import 'package:upbeater/ui/console_home.dart';
 import 'package:upbeater/ui/console_settings_screen.dart';
 import 'package:upbeater/ui/theme.dart';
+
+import 'support/scene.dart';
 
 http.Response jsonResponse(Object? payload) =>
     http.Response.bytes(utf8.encode(jsonEncode(payload)), 200, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -61,9 +64,9 @@ void main() {
 
   test('MCP：ツールの失敗（ok: false）は ToolException になる', () async {
     final s = serviceWith({
-      'rerun': {'ok': false, 'code': 'nothing_to_rerun', 'reason': '再実行するジョブがありません', 'retryable': false, 'needs_human': false},
+      'retry_run': {'ok': false, 'code': 'nothing_to_rerun', 'reason': '再実行するジョブがありません', 'retryable': false, 'needs_human': false},
     });
-    await expectLater(s.rerun('11111111-1111-1111-1111-111111111111'), throwsA(isA<ToolException>().having((e) => e.code, 'code', 'nothing_to_rerun')));
+    await expectLater(s.retry('11111111-1111-1111-1111-111111111111', top: true), throwsA(isA<ToolException>().having((e) => e.code, 'code', 'nothing_to_rerun')));
   });
 
   test('MCP：401 は認証エラーになる', () async {
@@ -94,54 +97,23 @@ void main() {
     expect(st.devices.single.targeted, isTrue);
   });
 
-  testWidgets('管理画面：認証を通るとタブが出て、実行タブに案件カード（5 段）と失敗が出る', (t) async {
-    t.view.physicalSize = const Size(360, 740);
-    t.view.devicePixelRatio = 1;
-    addTearDown(t.view.reset);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final s = serviceWith({
-      'list_cases': {
-        'ok': true,
-        'open_attention': 3,
-        'cases': [
-          {
-            'id': 1, 'repo': 'o/r', 'branch': 'feat/a', 'pr_number': 12, 'title': '機能 A', 'state': 'merged', 'draft': false,
-            'created_at': now - 3600000, 'updated_at': now - 60000, 'finished': false, 'archived': false,
-            'stages': [
-              {'key': 'push', 'state': 'done', 'at': now - 3600000},
-              {'key': 'pr', 'state': 'done', 'at': now - 3000000},
-              {'key': 'merge', 'state': 'done', 'at': now - 2000000},
-              {'key': 'deploy', 'state': 'failed', 'reason': '「deploy」が失敗しました', 'run_id': '11111111-1111-1111-1111-111111111111'},
-              {'key': 'testflight', 'state': 'na', 'reason': 'このリポジトリに TestFlight の定義がありません'},
-            ],
-          },
-        ],
-      },
-      'list_runs': {'ok': true, 'runs': []},
-      'list_repos': {'ok': true, 'repos': []},
-      'list_devices': {'ok': true, 'devices': []},
-      'list_operations': {'ok': true, 'operations': [], 'open_total': 3},
-    });
+  testWidgets('入口：認証を通ると、案件カードが最初に出る', (t) async {
+    addTearDown(() => t.pumpWidget(const SizedBox()));
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleLockGate(service: sceneService([]), authenticator: () async => true)));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(CaseCard), findsWidgets);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('入口：まだつないでいなければ、設定への道を出す', (t) async {
+    final s = ConsoleService(secrets: MemorySecretStore());
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleLockGate(service: s, authenticator: () async => true)));
     await t.pumpAndSettle();
-    expect(find.text('実行'), findsOneWidget);
-    expect(find.text('配布'), findsOneWidget);
-    expect(find.text('要対応'), findsOneWidget);
-    expect(find.text('機能 A'), findsOneWidget);
-    expect(find.text('PR #12・feat/a'), findsOneWidget);
-    for (final l in ['プッシュ', 'PR', 'マージ', '公開', 'TestFlight']) {
-      expect(find.text(l), findsOneWidget, reason: l);
-    }
-    expect(find.text('失敗'), findsOneWidget);
-    expect(find.text('対象外'), findsOneWidget);
-    // 上の集計：直近の失敗 1 件・対応待ちは Hub の総数（3 件）
-    expect(find.text('3件'), findsOneWidget);
-    // 失敗の段を押すと理由が出る
-    await t.tap(find.text('公開'));
+    await t.tap(find.text('設定を開く'));
     await t.pumpAndSettle();
-    expect(find.text('「deploy」が失敗しました'), findsOneWidget);
-    expect(find.text('実行の詳細を見る'), findsOneWidget);
-    expect(t.takeException(), isNull);
+    expect(find.text('接続コード'), findsOneWidget);
   });
 
   test('引き換え：201 で接続トークンを返し、400 はコードの文言になる', () async {
@@ -209,7 +181,7 @@ void main() {
             'list_repos': {'ok': true, 'repos': []},
           })),
     );
-    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: Scaffold(body: ConsoleSettingsScreen(service: s))));
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleSettingsScreen(service: s)));
     await t.pumpAndSettle();
     expect(find.textContaining('トークン'), findsNothing);
     expect(find.text('接続コード'), findsOneWidget);
@@ -219,6 +191,8 @@ void main() {
     expect(find.textContaining('接続できました'), findsOneWidget);
     expect(find.textContaining('接続済み'), findsOneWidget);
     expect(s.configured, isTrue);
+    await t.ensureVisible(find.text('接続を解除'));
+    await t.pumpAndSettle();
     await t.tap(find.text('接続を解除'));
     await t.pumpAndSettle();
     expect(find.text('接続を解除しました'), findsOneWidget);
@@ -231,7 +205,7 @@ void main() {
       secrets: MemorySecretStore(),
       redeemFn: (url, code) async => throw McpException('接続コードが無効か、期限切れか、使用済みです'),
     );
-    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: Scaffold(body: ConsoleSettingsScreen(service: s))));
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleSettingsScreen(service: s)));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField).at(1), 'XXXXX-XXXXX');
     await t.tap(find.text('接続する'));
@@ -246,8 +220,8 @@ void main() {
     final s = serviceWith({});
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: ConsoleLockGate(service: s, authenticator: () async => false)));
     await t.pumpAndSettle();
-    expect(find.text('管理画面はロックされています'), findsOneWidget);
-    expect(find.text('実行'), findsNothing);
+    expect(find.text('ロックされています'), findsOneWidget);
+    expect(find.text('公開する'), findsNothing);
     expect(t.takeException(), isNull);
   });
 }

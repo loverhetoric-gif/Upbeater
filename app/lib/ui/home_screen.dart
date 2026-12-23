@@ -1,10 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../app_service.dart';
-import '../console_service.dart';
 import '../core/state.dart';
-import '../notification_service.dart';
-import 'console_home.dart';
+import 'register_screen.dart';
 import 'theme.dart';
 
 String _time(int? ms) {
@@ -14,15 +14,22 @@ String _time(int? ms) {
   return '${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
 }
 
-class HomeScreen extends StatelessWidget {
-  const HomeScreen({super.key, required this.service, this.consoleService, this.consoleNotifier});
+/// この端末への配布（設定から開く。iOS には無い）。登録がまだなら登録の画面を出す
+class ReceiverScreen extends StatelessWidget {
+  const ReceiverScreen({super.key, required this.service});
   final AppService service;
 
-  /// 管理画面（任意。渡された時だけヘッダーから開ける）
-  final ConsoleService? consoleService;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: service,
+        builder: (context, _) => service.registered ? HomeScreen(service: service) : RegisterScreen(service: service, defaultName: Platform.localHostname),
+      );
+}
 
-  /// 管理画面の完了通知の確認役（任意）
-  final ConsoleNotifier? consoleNotifier;
+/// この端末に入れているアプリと、最後に照合した時刻
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key, required this.service});
+  final AppService service;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +44,7 @@ class HomeScreen extends StatelessWidget {
             return p != 0 ? p : a.value.name.compareTo(b.value.name);
           });
         return Scaffold(
+          appBar: AppBar(title: const Text('この端末への配布')),
           body: SafeArea(
             child: LayoutBuilder(builder: (context, c) {
               final columns = c.maxWidth >= 1200 ? 3 : (c.maxWidth >= 760 ? 2 : 1);
@@ -50,7 +58,7 @@ class HomeScreen extends StatelessWidget {
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 1160),
-                          child: _Header(service: service, consoleService: consoleService, consoleNotifier: consoleNotifier),
+                          child: _Header(service: service),
                         ),
                       ),
                     ),
@@ -90,10 +98,8 @@ class HomeScreen extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.service, this.consoleService, this.consoleNotifier});
+  const _Header({required this.service});
   final AppService service;
-  final ConsoleService? consoleService;
-  final ConsoleNotifier? consoleNotifier;
 
   @override
   Widget build(BuildContext context) {
@@ -115,13 +121,6 @@ class _Header extends StatelessWidget {
       const SizedBox(width: 8),
       Switch(value: s.wifiOnly, onChanged: service.setWifiOnly),
     ]);
-    final console = consoleService == null
-        ? null
-        : TextButton.icon(
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ConsoleLockGate(service: consoleService!, notifier: consoleNotifier))),
-            icon: const Icon(Icons.admin_panel_settings_outlined),
-            label: const Text('管理'),
-          );
     if (narrow) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         title,
@@ -129,10 +128,9 @@ class _Header extends StatelessWidget {
         button,
         const SizedBox(height: 8),
         Align(alignment: Alignment.centerLeft, child: wifi),
-        if (console != null) Align(alignment: Alignment.centerLeft, child: console),
       ]);
     }
-    return Row(children: [Expanded(child: title), wifi, const SizedBox(width: 16), button, if (console != null) ...[const SizedBox(width: 8), console]]);
+    return Row(children: [Expanded(child: title), wifi, const SizedBox(width: 16), button]);
   }
 }
 

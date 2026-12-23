@@ -1,5 +1,5 @@
 /// 履歴（操作の記録）と実行の表示文言を決める純粋ロジック。
-/// kind→ラベル変換、TestFlight 判定、相対時刻・所要時間・日付グループはここに集約し、単体テストする
+/// kind→ラベル変換、TestFlight 判定、所要時間・日付グループはここに集約し、単体テストする
 library;
 
 import 'package:flutter/material.dart';
@@ -142,22 +142,6 @@ String operationDetailLine(OperationItem o) {
     });
   }
   return parts.join('・');
-}
-
-/// 相対時刻（例：たった今／3分前／2時間前／昨日／3日前、それより前は日付）
-String formatRelative(DateTime? t, {DateTime? now}) {
-  if (t == null) return '—';
-  final n = now ?? DateTime.now();
-  final diff = n.difference(t);
-  if (diff.isNegative || diff.inSeconds < 60) return 'たった今';
-  if (diff.inMinutes < 60) return '${diff.inMinutes}分前';
-  if (diff.inHours < 24 && t.day == n.day && t.month == n.month && t.year == n.year) return '${diff.inHours}時間前';
-  final today = DateTime(n.year, n.month, n.day);
-  final day = DateTime(t.year, t.month, t.day);
-  final days = today.difference(day).inDays;
-  if (days == 1) return '昨日';
-  if (days < 7) return '$days日前';
-  return formatTime(t);
 }
 
 /// 所要時間（例：42秒／3分12秒／1時間5分）

@@ -1,8 +1,8 @@
-// 要対応の整理（束ねる・自動で外す・手で外す）と、案件（実行タブのカード）の試験。docs/DESIGN.md「案件」「要対応の整理」
+// 要対応の整理（束ねる・自動で外す・手で外す）と、案件（最初の画面のカード）の試験。docs/DESIGN.md「案件」「要対応の整理」
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { noteNoRunner, reopenOperations, resolveAfterFetchSuccess, resolveAfterGitHubSuccess, resolveClosedPull, resolveOperations, sweepAttention, openAttentionCount } from "../src/attention";
-import { ARCHIVE_AFTER_MS, listCases, noteCaseFromPull, noteCaseFromPush } from "../src/cases";
+import { ARCHIVE_AFTER_MS, caseRank, listCases, noteCaseFromPull, noteCaseFromPush } from "../src/cases";
 import { recordOperation } from "../src/operations";
 import { OWNER, REPO, registerRepo, sha, webhook } from "./helpers";
 
@@ -126,7 +126,7 @@ describe("要対応：手で外す・戻す", () => {
   });
 });
 
-describe("案件（実行タブのカード）", () => {
+describe("案件（最初の画面のカード）", () => {
   let repoId: string;
   const now = Date.now();
   beforeEach(async () => {
@@ -169,7 +169,7 @@ describe("案件（実行タブのカード）", () => {
     expect(await listCases(env, OWNER)).toHaveLength(0);
   });
 
-  it("PR の検査・マージ後の公開・手動の TestFlight の状態を組み立て、失敗を先に並べる", async () => {
+  it("PR の検査・マージ後の公開・手動の TestFlight の状態を組み立て、実行中・失敗の順に並べる", async () => {
     await addWorkflow("check.yml", "check", { pull_request: {} });
     await addWorkflow("deploy.yml", "deploy", { push: { branches: ["main"] } });
     await addWorkflow("testflight.yml", "testflight", { manual: {} });
@@ -184,9 +184,10 @@ describe("案件（実行タブのカード）", () => {
     // 案件 C：マージ済みで 4 日前（マージ後の実行を見る 3 日より前）。公開は push で動く定義だが動かなかった、TestFlight も 24 時間動かさなかった → 対象外で終わり・履歴へ
     await noteCaseFromPull(env, repo, "closed", { number: 3, title: "C", merged: true, merge_commit_sha: sha("mc"), head: { sha: sha("c"), ref: "c" } }, now - 4 * 86_400_000);
     const cases = await listCases(env, OWNER, { now });
-    expect(cases.map((c) => c.pr_number)).toEqual([2, 1]);
+    expect(cases.map((c) => c.pr_number)).toEqual([1, 2]);
+    cases.reverse();
     expect(stateOf(cases[0]!)).toEqual({ push: "done", pr: "done", merge: "done", deploy: "done", testflight: "failed" });
-    expect(cases[0]!.stages.find((s) => s.key === "testflight")!.reason).toContain("失敗");
+    expect(cases[0]!.stages.find((s) => s.key === "testflight")!.reason).toContain("原因を自動で特定できませんでした");
     expect(stateOf(cases[1]!)).toEqual({ push: "done", pr: "running", merge: "waiting", deploy: "waiting", testflight: "waiting" });
     expect(cases[1]!.stages.find((s) => s.key === "pr")!.started_at).toBe(now - 10 * 60_000);
     const all = await listCases(env, OWNER, { now, includeArchived: true });
@@ -194,6 +195,75 @@ describe("案件（実行タブのカード）", () => {
     expect(c.archived).toBe(true);
     expect(stateOf(c)).toEqual({ push: "done", pr: "done", merge: "done", deploy: "na", testflight: "na" });
     expect(now - c.updated_at).toBeGreaterThan(ARCHIVE_AFTER_MS);
+  });
+
+  describe("公開が失敗した後", () => {
+    const m = now - 2 * H;
+    beforeEach(async () => {
+      await addWorkflow("deploy.yml", "deploy", { push: { branches: ["main"] } });
+      await noteCaseFromPull(env, { id: repoId, owner_id: OWNER }, "closed", { number: 7, title: "F", merged: true, merge_commit_sha: sha("mf"), head: { sha: sha("f"), ref: "f" } }, m);
+      await addRun("f1", "deploy.yml", sha("mf"), "completed", "failure", m + 60_000);
+    });
+    const later = async (id: string, status: string, conclusion: string | null, min: number, event = "manual") => {
+      await addRun(id, "deploy.yml", sha("newer"), status, conclusion, m + min * 60_000);
+      await env.DB.prepare("UPDATE runs SET event = ? WHERE id = ?").bind(event, id).run();
+    };
+    const deploy = async () => {
+      const c = (await listCases(env, OWNER, { now }))[0]!;
+      return { c, s: c.stages.find((x) => x.key === "deploy")! };
+    };
+
+    it("やり直しが待ち・実行中なら、カードを失敗のまま残さない", async () => {
+      await later("f2", "queued", null, 10);
+      let r = await deploy();
+      expect(r.s).toMatchObject({ state: "running", queued: true, run_id: "f2", related_run_ids: ["f1"] });
+      expect(caseRank(r.c)).toBe(2);
+      expect(r.c.updated_at).toBeGreaterThanOrEqual(m + 10 * 60_000);
+      await env.DB.prepare("UPDATE runs SET status = 'running' WHERE id = 'f2'").run();
+      r = await deploy();
+      expect(r.s.queued).toBeUndefined();
+      expect(caseRank(r.c)).toBe(0);
+    });
+
+    it("やり直しも失敗したら、その新しい失敗を出す。別の変更の失敗には替えない", async () => {
+      await later("other", "completed", "failure", 5, "push");
+      expect((await deploy()).s).toMatchObject({ state: "failed", run_id: "f1" });
+      await later("f2", "completed", "failure", 10);
+      const r = await deploy();
+      expect(r.s).toMatchObject({ state: "failed", run_id: "f2" });
+      expect(caseRank(r.c)).toBe(1);
+    });
+
+    it("後の公開が成功していれば済にし、解消した時刻を書く。同じコミットのやり直しは、ただの済", async () => {
+      await later("f2", "completed", "success", 10, "push");
+      await later("f3", "completed", "failure", 20, "push");
+      const r = await deploy();
+      expect(r.s).toMatchObject({ state: "done", run_id: "f2" });
+      expect(r.s.reason).toMatch(/ に失敗し、.+ の公開で解消しました$/);
+      expect(r.c.finished).toBe(true);
+      await env.DB.prepare("UPDATE runs SET sha = ? WHERE id = 'f2'").bind(sha("mf")).run();
+      expect((await deploy()).s).toMatchObject({ state: "done", run_id: "f2", related_run_ids: ["f1"] });
+    });
+
+    it("新しい実行に置き換わって取り消された後、代わりの実行が失敗したら、その失敗を出す", async () => {
+      await env.DB.prepare("UPDATE runs SET conclusion = 'cancelled' WHERE id = 'f1'").run();
+      await later("f2", "completed", "failure", 10, "push");
+      const r = await deploy();
+      expect(r.s).toMatchObject({ state: "failed", run_id: "f2" });
+      expect(r.s.reason).not.toContain("取り消されました");
+    });
+
+    it("実行中の段の経過時間は、順番待ちの後に始まった時刻から数える", async () => {
+      await later("f2", "running", null, 10);
+      await env.DB.prepare("INSERT INTO jobs (id, run_id, repo_id, owner_id, job_key, name, needs, runs_on, spec, status, attempt, created_at, updated_at, claimed_at) VALUES ('j', 'f2', ?, ?, 'd', 'd', '[]', '[]', '{}', 'claimed', 1, 1, 1, ?)").bind(repoId, OWNER, m + 30 * 60_000).run();
+      expect((await deploy()).s).toMatchObject({ state: "running", run_id: "f2", started_at: m + 30 * 60_000 });
+    });
+
+    it("見送り（送るジョブが動かなかった実行）では、解消にしない", async () => {
+      await later("f2", "completed", "success", 10);
+      await env.DB.prepare("INSERT INTO jobs (id, run_id, repo_id, owner_id, job_key, name, needs, runs_on, spec, status, attempt, created_at, updated_at) VALUES ('j', 'f2', ?, ?, 'd', 'd', '[]', '[]', '{}', 'skipped', 1, 1, 1)").bind(repoId, OWNER).run();
+      expect((await deploy()).s).toMatchObject({ state: "failed", run_id: "f1" });
+    });
   });
 
   it("マージが止まった（要対応がある）PR は、マージの段を失敗にし理由を出す", async () => {

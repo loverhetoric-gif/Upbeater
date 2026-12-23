@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Label は launchd の名前・systemd の単位名。
@@ -113,6 +114,11 @@ func Install(s Spec, dryRun bool) (string, error) {
 	}
 	for i, c := range cmds {
 		out, err := exec.Command(c[0], c[1:]...).CombinedOutput()
+		// bootout は終わる前に戻るので、直後の bootstrap は断られることがある（Input/output error）。入れ直しで常駐が止まったままにならないようにやり直す
+		for n := 0; err != nil && runtime.GOOS == "darwin" && i == 1 && n < 10; n++ {
+			time.Sleep(time.Second)
+			out, err = exec.Command(c[0], c[1:]...).CombinedOutput()
+		}
 		// launchd の bootout は未登録なら失敗するが問題ない
 		if err != nil && !(runtime.GOOS == "darwin" && i == 0) {
 			return "", fmt.Errorf("%s が失敗しました：%s", strings.Join(c, " "), strings.TrimSpace(string(out)))
