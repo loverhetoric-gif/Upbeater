@@ -38,6 +38,8 @@ type Agent struct {
 	// Binary は自分の実行ファイル。中身が入れ替わったら、実行中のジョブが無くなった時に Run を終える
 	// （常駐の KeepAlive が新しい物で起こし直す）。空なら見ない
 	Binary string
+	// UnconfirmedTimeout は、入れ替えた直後の物がジョブを受け取りに行けないまま終わるまでの時間（既定 10 分）
+	UnconfirmedTimeout time.Duration
 
 	ws       *workspace.Manager
 	modeNote string
@@ -175,6 +177,15 @@ func (a *Agent) Run(ctx context.Context) error {
 		now, err := os.Stat(a.Binary)
 		return err == nil && (!os.SameFile(loaded, now) || !now.ModTime().Equal(loaded.ModTime()) || now.Size() != loaded.Size())
 	}
+	unconfirmed := false
+	if loaded != nil {
+		_, err := os.Stat(unconfirmedPath(a.Binary))
+		unconfirmed = err == nil
+	}
+	limit := a.UnconfirmedTimeout
+	if limit == 0 {
+		limit = 10 * time.Minute
+	}
 	for ctx.Err() == nil {
 		mu.Lock()
 		none := len(active) == 0
@@ -229,6 +240,13 @@ func (a *Agent) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
+			// 入れ替えた直後の物が受け取りに行けないままなら終わる（起こし直しを数え、直前の物に戻すため）
+			mu.Lock()
+			nothing := len(active) == 0
+			mu.Unlock()
+			if unconfirmed && nothing && !replaced() && time.Since(started) > limit {
+				return fmt.Errorf("入れ替えた後、ジョブを受け取りに行けません：%w", err)
+			}
 			w := backoff
 			if he, ok := err.(*hub.Error); ok && he.RetryAfter > 0 {
 				w = he.RetryAfter
@@ -249,6 +267,13 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = time.Second
+		// 受け取りに行けたので、入れ替えた物は確かめ済み（自分がもう入れ替えられた後なら、次の物の印は消さない）
+		if unconfirmed && !replaced() {
+			unconfirmed = false
+			if err := os.Remove(unconfirmedPath(a.Binary)); err != nil && !os.IsNotExist(err) {
+				a.Log.Printf("入れ替えの印を消せません：%v", err)
+			}
+		}
 		if j == nil {
 			if a.Once && time.Since(started) > idle {
 				a.Log.Printf("受け取るジョブがないため終わります")

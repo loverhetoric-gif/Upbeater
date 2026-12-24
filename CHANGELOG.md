@@ -2,7 +2,7 @@
 
 ## 2026-12-24 Runner もマージですぐ入れ替え、スクリプトの入れ替えを専用の枠に足す
 
-- `runner/**` が main に入ったら、この Mac の Runner を組み立て直して入れ替える（`.upbeater/runner-local.yml`）。Runner は実行ファイルが入れ替わると、実行中のジョブを終えてから起こし直す。起動できない時は直前の物に戻す
+- `runner/**` が main に入ったら、この Mac の Runner を組み立て直して入れ替える（`.upbeater/runner-local.yml`）。Runner は実行ファイルが入れ替わると、実行中のジョブを終えてから起こし直す。起動できない時は直前の物に戻る
 - materialMINT.・ChottoMatte.・LIFElive. の入れ替えと Runner の入れ替えを、Mac の入れ替え専用の枠で受け取る
 
 ## 2026-12-23 Mac の入れ替え専用の枠を、重くない 3 件・重い 2 件にする

@@ -124,6 +124,25 @@ func cmdRegister(args []string) error {
 }
 
 func cmdRun(args []string) error {
+	// 常駐（launchd は親が pid 1、systemd は INVOCATION_ID がある）で動く時だけ、実行ファイルの入れ替わりを扱う
+	binary := ""
+	if os.Getppid() == 1 || os.Getenv("INVOCATION_ID") != "" {
+		if exe, err := os.Executable(); err == nil {
+			if exe, err = filepath.EvalSymlinks(exe); err == nil {
+				binary = exe
+			}
+		}
+	}
+	// 設定を読むより前に確かめる（新しい物が起動の途中で落ちても、直前の物に戻れるように）
+	if binary != "" {
+		restored, err := agent.Guard(binary)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "入れ替えの確かめに失敗しました："+err.Error())
+		}
+		if restored {
+			return errors.New("新しい Runner を起動できないため、直前の物に戻しました")
+		}
+	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cfgPath := configFlag(fs)
 	once := fs.Bool("once", false, "ジョブを 1 件実行したら終わる")
@@ -144,10 +163,8 @@ func cmdRun(args []string) error {
 	defer stop()
 	a := agent.New(cfg, version, log.New(os.Stderr, "", log.LstdFlags))
 	a.Once = *once
-	if exe, err := os.Executable(); err == nil {
-		if exe, err = filepath.EvalSymlinks(exe); err == nil {
-			a.Binary = exe
-		}
+	if !*once {
+		a.Binary = binary
 	}
 	return a.Run(ctx)
 }

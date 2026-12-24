@@ -8,7 +8,6 @@ on:
       - "runner/**"
       - ".upbeater/runner-local.yml"
       - ".upbeater/scripts/install-runner.sh"
-      - ".upbeater/scripts/watch-runner.sh"
   manual: {}
 jobs:
   install:
@@ -20,5 +19,5 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: checkout
-      - name: 試験して組み立て、入れ替える
+      - name: 組み立てて入れ替える
         run: bash .upbeater/scripts/install-runner.sh
