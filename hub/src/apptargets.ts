@@ -60,6 +60,10 @@ export function isLocalMacInstallJob(w: Pick<Workflow, "file" | "name">, j: Pick
 const SCRIPT_MAC_INSTALLS = new Set([
   "loverhetoric-gif/upbeater .upbeater/hub-local.yml install",
   "loverhetoric-gif/lovers-factory. .upbeater/update.yml update",
+  "loverhetoric-gif/upbeater .upbeater/runner-local.yml install",
+  "loverhetoric-gif/materialmint. .upbeater/install-mac.yml mac",
+  "loverhetoric-gif/chottomatte. .upbeater/collector-install-mac.yml mac",
+  "loverhetoric-gif/lifelive. .upbeater/install-mac-tools.yml mac",
 ]);
 export const isScriptMacInstallJob = (repo: string, file: string, jobKey: string): boolean => SCRIPT_MAC_INSTALLS.has(`${repo} ${file} ${jobKey}`);
 

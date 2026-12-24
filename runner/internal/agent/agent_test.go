@@ -338,3 +338,51 @@ func TestInstallLanesByKind(t *testing.T) {
 		t.Fatalf("専用の枠の数をログに出していない：%s", logs.String())
 	}
 }
+
+// 実行ファイルが入れ替わったら、実行中のジョブを終えてから Run を終える（常駐が新しい物で起こし直す）
+func TestRestartsWhenBinaryReplaced(t *testing.T) {
+	h := fakehub.New()
+	t.Cleanup(h.Close)
+	cfg := &config.Config{HubURL: h.URL, Token: h.Token, Labels: []string{"linux"}, Isolation: "dir", StateDir: t.TempDir()}
+	remote, sha := gitRepo(t)
+	j := &hub.Job{}
+	j.Job.ID = "running"
+	j.Job.TimeoutMinutes = 5
+	j.Repo.CloneURL, j.Repo.SHA = remote, sha
+	j.Steps = []hub.Step{{Kind: "run", Run: "sleep 2"}}
+	j.HeartbeatIntervalMS = 200
+	h.Enqueue(j)
+	bin := filepath.Join(t.TempDir(), "upbeater-runner")
+	if err := os.WriteFile(bin, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	a := New(cfg, "test", log.New(&logs, "", 0))
+	a.PollInterval = 50 * time.Millisecond
+	a.Binary = bin
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- a.Run(ctx) }()
+	for ctx.Err() == nil {
+		if _, running, _ := h.Stats(); running > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := os.WriteFile(bin+".new", []byte("new one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(bin+".new", bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("入れ替わったのに終わらない：%s", logs.String())
+	}
+	if st := h.State("running"); st.Conclusion != "success" {
+		t.Fatalf("実行中のジョブは終えてから終わるはず：%+v\n%s", st, logs.String())
+	}
+}
