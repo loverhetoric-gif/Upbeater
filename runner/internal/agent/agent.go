@@ -35,6 +35,9 @@ type Agent struct {
 	Once bool
 	// OnceIdle は Once のとき、ジョブが来ないまま終わるまでの時間（既定 3 分。起動のもとのジョブが先に取り消された時など）
 	OnceIdle time.Duration
+	// Binary は自分の実行ファイル。中身が入れ替わったら、実行中のジョブが無くなった時に Run を終える
+	// （常駐の KeepAlive が新しい物で起こし直す）。空なら見ない
+	Binary string
 
 	ws       *workspace.Manager
 	modeNote string
@@ -161,7 +164,26 @@ func (a *Agent) Run(ctx context.Context) error {
 	if idle == 0 {
 		idle = 3 * time.Minute
 	}
+	var loaded os.FileInfo
+	if a.Binary != "" && !a.Once {
+		loaded, _ = os.Stat(a.Binary)
+	}
+	replaced := func() bool {
+		if loaded == nil {
+			return false
+		}
+		now, err := os.Stat(a.Binary)
+		return err == nil && (!os.SameFile(loaded, now) || !now.ModTime().Equal(loaded.ModTime()) || now.Size() != loaded.Size())
+	}
 	for ctx.Err() == nil {
+		mu.Lock()
+		none := len(active) == 0
+		mu.Unlock()
+		// ジョブを受け取るのはこの繰り返しだけなので、実行中が無ければ、ここで終わってもジョブは中断しない
+		if none && replaced() {
+			a.Log.Printf("実行ファイルが入れ替わったので、起こし直します")
+			break
+		}
 		if time.Since(lastRecover) > time.Minute {
 			// 実行中のジョブのログには触らない
 			logship.RecoverExcept(ctx, a.Client, spoolDir, isActive)

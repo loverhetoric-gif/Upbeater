@@ -31,3 +31,11 @@ jobs:
         working-directory: app
       - run: flutter test
         working-directory: app
+  runner:
+    name: Runner の型検査と試験
+    runs-on: macos
+    timeout: 15
+    steps:
+      - uses: checkout
+      - run: GO="$(command -v go || echo "$HOME/.upbeater/go/bin/go")"; cd runner && "$GO" vet ./... && "$GO" test ./...
+      - run: bash .upbeater/scripts/test-install-runner.sh

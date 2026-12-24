@@ -386,6 +386,15 @@ jobs:
     expect((await claimInstall(t)).job.job_key).toBe("update");
   });
 
+  it.each([
+    ["materialMINT. の常駐とメニューバー", "loverhetoric-gif/materialmint.", ".upbeater/install-mac.yml", "mac"],
+    ["ChottoMatte. の収集ツールの常駐", "loverhetoric-gif/chottomatte.", ".upbeater/collector-install-mac.yml", "mac"],
+    ["LIFElive. の Mac の道具", "loverhetoric-gif/lifelive.", ".upbeater/install-mac-tools.yml", "mac"],
+    ["Upbeater の Runner", "loverhetoric-gif/upbeater", ".upbeater/runner-local.yml", "install"],
+  ])("手順の文から分からない入れ替えは固定の一覧で専用の枠：%s", (_name, repo, file, job) => {
+    expect(isScriptMacInstallJob(repo, file, job)).toBe(true);
+  });
+
   it("固定の一覧はリポジトリ・定義・ジョブがそろった時だけ", () => {
     expect(isScriptMacInstallJob("loverhetoric-gif/upbeater", ".upbeater/hub-local.yml", "install")).toBe(true);
     expect(isScriptMacInstallJob("loverhetoric-gif/lovers-factory.", ".upbeater/update.yml", "update")).toBe(true);

@@ -144,6 +144,11 @@ func cmdRun(args []string) error {
 	defer stop()
 	a := agent.New(cfg, version, log.New(os.Stderr, "", log.LstdFlags))
 	a.Once = *once
+	if exe, err := os.Executable(); err == nil {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil {
+			a.Binary = exe
+		}
+	}
 	return a.Run(ctx)
 }
 
