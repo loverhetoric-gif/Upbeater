@@ -93,4 +93,17 @@ void main() {
     expect(r.ok, isTrue);
     expect(calls, contains('install'));
   });
+
+  test('保存先のフォルダーがまだ無くても、作ってから空き容量を調べる', () async {
+    final root = await Directory.systemTemp.createTemp('upbeater-free');
+    addTearDown(() => root.delete(recursive: true));
+    final dir = Directory('${root.path}/upbeater/versions');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      // 端末の StatFs と同じく、無いフォルダーは失敗にする
+      final path = (call.arguments as Map)['path'] as String;
+      if (!Directory(path).existsSync()) throw PlatformException(code: 'error', message: 'Invalid path: $path');
+      return 1234;
+    });
+    expect(await AndroidDiskSpace().freeBytes(dir), 1234);
+  });
 }
