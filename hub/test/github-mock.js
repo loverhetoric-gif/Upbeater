@@ -8,6 +8,7 @@ function reset() {
     commits: new Map(), // "repo@sha" → { parents }
     blobs: new Map(), // sha → text
     trees: new Map(), // treeId → { path: text }
+    treeIds: new Map(), // 中身 → treeId
     defaults: new Map(), // repo → 既定ブランチ
     pulls: new Map(), // repo → [PR]
     nextPr: 1,
@@ -295,8 +296,10 @@ export default {
       return json({ ref: body.ref, object: { sha: body.sha } }, 201);
     }
     if ((m = /^\/git\/commits\/([0-9a-f]{40})$/.exec(rest))) {
-      // 木の ID はコミットの中身をそのまま写したものにする
-      const id = randSha();
+      // 木の ID はコミットの中身をそのまま写したものにする（中身が同じなら、本物と同じく同じ ID）
+      const text = JSON.stringify(Object.entries(treeOf(repo, m[1])).sort(([x], [y]) => (x < y ? -1 : 1)));
+      const id = S.treeIds.get(text) ?? randSha();
+      S.treeIds.set(text, id);
       S.trees.set(id, treeOf(repo, m[1]));
       return json({ sha: m[1], tree: { sha: id } });
     }

@@ -14,12 +14,13 @@ import { coordinatorCall } from "../coordinator";
 import { normalizeCode, randomToken, sha256Hex } from "../crypto";
 import type { Env, JobRow, JobSpec, RepoRow, RunRow } from "../env";
 import { createGitHubTokenProvider, GitHubError, parseRepo } from "../github";
-import type { Job } from "../workflow";
+import type { Job, Step } from "../workflow";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { operationStatement } from "../operations";
 import { isHeavyJob } from "../runs";
 import { PREEMPT_REASON, preemptOnHeartbeat, requeuePreempted } from "../preempt";
 import { Masker, resolveSecrets } from "../secrets";
+import { hasTestedStep, skipTested, testedEvidence } from "../tested";
 
 export const RUNNER_TOKEN_PREFIX = "upb_r_";
 export const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -228,9 +229,13 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
   const secrets = run.is_fork ? {} : await resolveSecrets(env, repo.owner_id, repo.id, spec.secrets);
   // GITHUB_TOKEN：利用者が登録していなければ、Actions と同じように GitHub App のトークンを渡す（このリポジトリだけに効く短期トークン）
   if (!run.is_fork && spec.secrets.includes("GITHUB_TOKEN") && !secrets.GITHUB_TOKEN && appToken) secrets.GITHUB_TOKEN = appToken;
+  // 同じ中身が合格済みなら、試験の手順だけを省く。確かめられない時は、そのまま試験する（tested.ts）
+  const own = spec.steps as Step[];
+  const tested = !run.is_fork && run.branch === repo.default_branch && hasTestedStep(own) ? await testedEvidence(env, repo.full_name, repo.default_branch, run.sha) : null;
+  const steps = tested ? skipTested(own, tested) : own;
   await env.DB.batch([
     env.DB.prepare("UPDATE runs SET status = 'running', updated_at = ? WHERE id = ? AND status = 'queued'").bind(now, run.id),
-    operationStatement(env, { owner_id: repo.owner_id, repo_id: repo.id, run_id: run.id, job_id: job.id, kind: "job", stage: "claimed", status: "ok", detail: { runner: runner.name, attempt: job.attempt, secrets_withheld: run.is_fork === 1 && spec.secrets.length > 0 } }, now),
+    operationStatement(env, { owner_id: repo.owner_id, repo_id: repo.id, run_id: run.id, job_id: job.id, kind: "job", stage: "claimed", status: "ok", detail: { runner: runner.name, attempt: job.attempt, secrets_withheld: run.is_fork === 1 && spec.secrets.length > 0, ...(tested ? { tested } : {}) } }, now),
   ]);
   await coordinatorCall(env, repo.id, "/advance-run", { run_id: run.id }).catch(() => undefined);
   const web = (env.GITHUB_WEB_BASE || "https://github.com").replace(/\/$/, "");
@@ -253,7 +258,7 @@ export async function handleClaim(req: Request, env: Env): Promise<Response> {
     job_token: token,
     repo: { full_name: repo.full_name, clone_url: `${web}/${repo.full_name}.git`, sha: run.sha, ref: run.ref, auth_header: authHeader },
     event: { kind: run.event, branch: run.branch, actor: run.actor, inputs: run.inputs ? JSON.parse(run.inputs) : {} },
-    steps: spec.steps,
+    steps,
     env: { ...spec.env, CI: "true", UPBEATER: "true", UPBEATER_RUN_NUMBER: String(run.number), UPBEATER_SHA: run.sha, UPBEATER_REF: run.ref ?? "", UPBEATER_EVENT: run.event },
     secrets,
     secrets_withheld: run.is_fork === 1 && spec.secrets.length > 0,
