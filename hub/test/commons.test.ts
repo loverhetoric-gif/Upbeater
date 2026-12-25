@@ -431,7 +431,7 @@ describe("認可の流れ（Google → 本人照合 → Face ID → 認可コー
 
 describe("COMMONS. との口（封筒）", () => {
   it("許可表の形式だけを頼む。封筒は by=upbeater・会社 loverhetoric・署名つき。返事の署名が違えば信じない", async () => {
-    expect(Object.keys(CALLS).sort()).toEqual(["api.worldrulers.approval.request", "api.worldrulers.approval.state", "record.account.person.find"]);
+    expect(Object.keys(CALLS).sort()).toEqual(["api.worldrulers.approval.request", "api.worldrulers.approval.state", "api.worldrulers.test.state", "record.account.person.find"]);
     const e = ready();
     let sent: Record<string, any> | null = null;
     const ok = (async (_u: string, init: RequestInit) => {

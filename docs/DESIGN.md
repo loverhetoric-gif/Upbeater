@@ -59,7 +59,23 @@ jobs:
       - distribute: { platform: android, file: build/app/outputs/flutter-apk/app-release.apk }
 ```
 
-- 対応する要素：`on`・`jobs`・`needs`・`if`・`runs-on`・`env`・`secrets`・`steps`（`run`・組み込みアクション・`distribute`）・`timeout`・`concurrency`・`matrix`・`artifacts`・`cache`・`supersede`・`publish`（最上位）・`heavy`（ジョブ）
+- 対応する要素：`on`・`jobs`・`needs`・`if`・`runs-on`・`env`・`secrets`・`steps`（`run`・組み込みアクション・`distribute`・`tested-by`）・`timeout`・`concurrency`・`matrix`・`artifacts`・`cache`・`supersede`・`publish`（最上位）・`heavy`（ジョブ）
+
+### 合格の証拠がある試験をくり返さない（`tested-by`。2026-12-25）
+
+WORLD ruler. の正本 `world-rulers/SPEC-878`（公開する時、中身・試験・設定が同じ合格の証拠があれば、試験だけを省く。利用者の決定 `world-rulers/RECORD-484`）の、公開する側。部品は `hub/src/tested.ts`。
+
+- **書き方**：公開の定義の試験の手順に `tested-by: .upbeater/check.yml`（マージの前に同じ試験を流す検査の定義）を書く。`run` の手順にだけ書け、後の手順が値を読む手順（`id`）には書けない。書いていない手順は、今までどおり必ず動く
+- **省く条件**：Runner がジョブを受け取る時に、次の全部を確かめられた時だけ
+  1. 既定ブランチの実行で、そのコミットが、マージされた PR のマージのコミット
+  2. そのコミットの中身（git の tree）が、PR の先頭のコミットの中身と同じ。試験・検査の定義・ロックファイルも中身に入っているので、同じ物で試験した事になる。main が先に進んでいて中身が変わった時は省かない
+  3. その先頭のコミットに、`tested-by` と同じ検査の定義で合格した記録がある。記録は WORLD ruler. が持ち（作業した AI は書けない）、LOVE connect HUB の `api.worldrulers.test.state` で聞く
+- **確かめられない時は必ず試験する**：GitHub・中継に届かない、返事の形が違う、全部で 20 秒を超えた時は省かない。公開は止まらない
+- **省くのは試験の手順だけ**：手順を「省いた根拠（PR・コミット・記録の番号）を 1 行出す」に置き換える。型検査を含む 1 つの手順は、検査の定義も同じ事をしている時だけ印を付ける。移行を待つ手順・公開した後の確かめは残す。根拠は操作の記録（`operations` の `claimed`）にも残す
+- **道具の版の違いは見ない**：Node.js などの版は中身に入っていない。マージの前の合格の記録も版を問わずに使っているので、同じ基準にする
+- **印の付いた手順と検査の定義がずれない事**は、それぞれのリポジトリの試験で守る（Upbeater は手順の中身を比べない）
+- **順番**：Upbeater の公開が先、各リポジトリの定義に印を付けるのが後。逆だと、知らない項目として定義ごと受け付けない
+- **戻し方**：定義から `tested-by` を消せば、すぐに今までの動きに戻る
 
 ### 古い実行の自動取り消し（`supersede`。GitHub Actions の concurrency・cancel-in-progress と同じ考え）
 

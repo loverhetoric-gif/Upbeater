@@ -266,7 +266,7 @@ function steps(c: Ctx, n: Node | undefined, jobId: string): Step[] {
   (n.items as Node[]).forEach((it, i) => {
     const where = `jobs.${jobId}.steps[${i + 1}]`;
     if (!isMap(it)) return c.err(it, `${where} は設定の並びで書いてください`);
-    checkKeys(c, it, ["id", "name", "run", "uses", "with", "distribute", "env", "if", "working-directory", "timeout", "continue-on-error"], where);
+    checkKeys(c, it, ["id", "name", "run", "uses", "with", "distribute", "env", "if", "working-directory", "timeout", "continue-on-error", "tested-by"], where);
     const kinds = ["run", "uses", "distribute"].filter((k) => get(it, k) !== undefined);
     if (kinds.length !== 1) return c.err(it, `${where} には run・uses・distribute のどれか一つを書いてください`);
     const name = get(it, "name") ? str(c, get(it, "name"), "name") : undefined;
@@ -291,11 +291,19 @@ function steps(c: Ctx, n: Node | undefined, jobId: string): Step[] {
       if (id !== undefined) ids.add(id);
     }
     const common = { ...(name ? { name } : {}), ...(ifs ? { if: ifs } : {}) };
+    // マージの前に同じ試験を流す検査の定義。後の手順が読む値を出す手順には付けられない（省くと値が無くなるため）
+    const testedNode = get(it, "tested-by");
+    const testedBy = testedNode !== undefined ? str(c, testedNode, `${where}.tested-by`) : undefined;
+    if (testedBy !== undefined) {
+      if (kinds[0] !== "run") return c.err(testedNode, `${where}.tested-by は run の手順にだけ書けます`);
+      if (!/^\.upbeater\/[A-Za-z0-9_.-]+\.ya?ml$/.test(testedBy)) return c.err(testedNode, `${where}.tested-by は検査の定義の場所（例 .upbeater/check.yml）で書いてください`);
+      if (id !== undefined) return c.err(testedNode, `${where}.tested-by と id は一緒に書けません`);
+    }
     if (kinds[0] === "run") {
       const run = str(c, get(it, "run"), `${where}.run`);
       if (run === undefined || !run.trim()) return c.err(get(it, "run"), `${where}.run が空です`);
       const wd = get(it, "working-directory") ? str(c, get(it, "working-directory"), "working-directory") : undefined;
-      out.push({ kind: "run", run, ...(id ? { id } : {}), ...common, ...(Object.keys(env).length ? { env } : {}), ...(wd ? { workingDirectory: wd } : {}), ...(timeout ? { timeout } : {}), ...(continueOnError ? { continueOnError } : {}) });
+      out.push({ kind: "run", run, ...(id ? { id } : {}), ...common, ...(Object.keys(env).length ? { env } : {}), ...(wd ? { workingDirectory: wd } : {}), ...(timeout ? { timeout } : {}), ...(continueOnError ? { continueOnError } : {}), ...(testedBy ? { testedBy } : {}) });
     } else if (kinds[0] === "uses") {
       const uses = str(c, get(it, "uses"), `${where}.uses`);
       if (!uses) return;

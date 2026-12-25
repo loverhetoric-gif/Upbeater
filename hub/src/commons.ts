@@ -160,6 +160,8 @@ export const CALLS: Record<string, CallDef> = {
   "record.account.person.find": { lane: "record", to: "account", c: 1, max: 1024 },
   "api.worldrulers.approval.request": { lane: "api", to: "worldrulers", c: 2, max: 4 * 1024, ap: true },
   "api.worldrulers.approval.state": { lane: "api", to: "worldrulers", c: 1, max: 1024 },
+  // コミットの試験の合格の記録（公開の時に、同じ試験をくり返さないため。tested.ts）
+  "api.worldrulers.test.state": { lane: "api", to: "worldrulers", c: 1, max: 1024 },
 };
 
 /** ほかのハブに頼んで、返事の本文を受け取る。失敗（鍵が無い・届かない・返事の署名や形が違う）は null */
