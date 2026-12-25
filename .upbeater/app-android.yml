@@ -1,11 +1,16 @@
-# Upbeater アプリ（Android 向け）をビルドして署名し、登録した Android 端末へ配る。手動実行の時だけ動かす。
+# Upbeater アプリ（Android 向け）をビルドして署名し、登録した Android 端末へ配る。アプリの中身を変えて main にマージした時と、手動実行で動く。
 # - 自宅の Mac の Runner（macos）で動く。署名鍵は .upbeater/android-keygen.yml で作ったもの
 # - バージョン番号（versionCode）は Upbeater の実行番号（リポジトリの中で必ず増える）
 # - 端末に埋め込む公開鍵は、ビルドのたびに Hub の GET /v1/keys から取る（UPBEATER_ で始まる名前は GITHUB_ENV で渡せないため HUB_ の名前で渡す）
 # - ビルドした APK は Mac の ~/.upbeater/android/Upbeater.apk にも置く（最初の 1 回の導入 android-install.yml で使う）
 name: app-android
 on:
-  manual: {}
+  push:                        # main にマージされたら組み立てて配る。始まっていない古い実行は新しい実行に置き換わる
+    branches: [main]
+    paths:                     # アプリの中身に関わる物だけ（文書やサーバーだけの変更では配らない）
+      - "app/**"
+      - ".upbeater/app-android.yml"
+  manual: {}                   # 手動でも配れる
 env:
   FLUTTER_VERSION: 3.47.7
   HUB: https://upbeater.loverhetoric.com
