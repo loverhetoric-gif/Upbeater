@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { inject } from "vitest";
 import { applyMigrationFiles, expandNumbered, LocalD1Database } from "../../src/platform/node/d1";
 import { DurableObject, LocalDurableNamespace, type LocalDurableState } from "../../src/platform/node/durable";
@@ -14,6 +14,8 @@ import { decodeKeychainOutput, openHub, startServer } from "../../src/platform/n
 import { stripJsonc } from "../../src/platform/node/wrangler-vars";
 
 const HUB = join(import.meta.dirname, "..", "..");
+/** 決めた時間だけ待つと、Mac が混んだ時に間に合わず公開が止まる（2026-12-25）。そうなるまで待ち、なれば直ちに進む */
+const WAIT = { timeout: 30_000, interval: 5 };
 const dirs: string[] = [];
 const tmp = () => {
   const d = mkdtempSync(join(tmpdir(), "upbeater-node-"));
@@ -147,8 +149,7 @@ describe("Durable Object と同じ形の部品", () => {
     const db2 = new LocalD1Database(file);
     const ns2 = new LocalDurableNamespace(db2, "Counter", Counter as never, () => env);
     ns2.start();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(env.hits).toEqual(["repo-1"]);
+    await vi.waitFor(() => expect(env.hits).toEqual(["repo-1"]), WAIT);
     expect(await (await ns2.get(ns2.idFromName("repo-1")).fetch("https://do/x", { method: "POST" })).json()).toEqual({ n: 3 });
     ns2.stop();
     db2.close();
@@ -169,9 +170,10 @@ describe("Durable Object と同じ形の部品", () => {
     const db = new LocalD1Database(":memory:");
     const ns = new LocalDurableNamespace(db, "Flaky", Flaky as never, () => ({}), true, 5);
     await ns.get(ns.idFromName("r")).fetch("https://do/x", { method: "POST" });
-    await new Promise((r) => setTimeout(r, 200));
-    expect(calls).toBe(3);
-    expect(await ns.peek("r").state.storage.getAlarm()).toBeNull();
+    await vi.waitFor(async () => {
+      expect(calls).toBe(3);
+      expect(await ns.peek("r").state.storage.getAlarm()).toBeNull();
+    }, WAIT);
     ns.stop();
     db.close();
   });
