@@ -4,6 +4,8 @@
  * 管理用トークンは ~/.upbeater/hub-secrets.json（deploy.mjs が作る）から読み、画面に出さない。
  *
  *   node scripts/admin.mjs repo <owner/name> [--branch main]   リポジトリを登録する
+ *   node scripts/admin.mjs repos [--owner ログイン名]          登録の一覧（付いている物の件数と秘密の名前。値は出ない）
+ *   node scripts/admin.mjs repo-remove <owner/name> <登録の ID>  何も付いていない登録を外す
  *   node scripts/admin.mjs runner-code                          Runner の登録コード（15 分・一回限り）
  *   node scripts/admin.mjs secret <名前> [--repo owner/name]    秘密情報を登録する（値は伏せて入力）
  *   node scripts/admin.mjs secret-form [--repo owner/name] <名前>…   秘密情報の入力ページ（スマホで開ける・一回限り・期限なし。同じリポジトリの前のページは使えなくなる）を発行する
@@ -83,6 +85,20 @@ switch (cmd) {
     const repo = repoArg(rest[0]);
     const r = await call("POST", "/v1/admin/repos", { owner_id: await ownerId(repo.split("/")[0]), repo, default_branch: opt("branch") ?? "main" });
     console.log(`登録しました：${repo}（${r.id}）`);
+    break;
+  }
+  case "repos": {
+    const r = await call("GET", `/v1/admin/repos?owner_id=${encodeURIComponent(await ownerId(opt("owner") ?? "loverhetoric-gif"))}`);
+    console.log(JSON.stringify(r, null, 1));
+    break;
+  }
+  case "repo-remove": {
+    const repo = repoArg(rest[0]);
+    const id = rest[1];
+    if (!id || !/^[A-Za-z0-9-]+$/.test(id)) fail("登録の ID を指定してください（repos の一覧に出ます）");
+    const q = new URLSearchParams({ owner_id: await ownerId(repo.split("/")[0]), repo });
+    const r = await call("DELETE", `/v1/admin/repos/${id}?${q}`);
+    console.log(`登録を外しました：${r.repo}（${r.id}）`);
     break;
   }
   case "runner-code": {

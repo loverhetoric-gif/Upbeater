@@ -1,6 +1,8 @@
 /**
  * 管理 API（暫定。開発順序4で MCP から呼ぶ）
  * - POST /v1/admin/repos                      リポジトリの登録
+ * - GET  /v1/admin/repos                      持ち主の登録の一覧（付いている物の件数と秘密の名前。値は返さない）
+ * - DELETE /v1/admin/repos/:id                何も付いていない登録を外す（何かあれば件数を返して断る）
  * - PUT  /v1/admin/auto-merge                 検査通過後の自動マージの有効・無効とマージの方法（有効にできるのは持ち主＝管理トークンの持ち主だけ）
  * - PUT  /v1/admin/secrets                    秘密情報の登録（値は返さない）／GET で名前の一覧
  * - POST /v1/admin/runner-codes               Runner の一回限りの登録コード
@@ -20,6 +22,7 @@ import { createDeviceCode } from "../distribute";
 import { createConsoleCode } from "../console";
 import { createGitHubClient, GitHubError, parseRepo } from "../github";
 import { recordOperation } from "../operations";
+import { listRegistrations, removeEmptyRegistration } from "../registrations";
 import { putSecret } from "../secrets";
 import { createSecretForm } from "./secret-form";
 import { assembleLogs } from "./runner";
@@ -68,6 +71,22 @@ export async function handleAdmin(req: Request, env: Env, p: string): Promise<Re
       throw e;
     }
     return json({ id }, 201);
+  }
+  if (p === "/v1/admin/repos" && m === "GET") {
+    const owner = str(new URL(req.url).searchParams.get("owner_id"), "owner_id", { pattern: ID });
+    return json(await listRegistrations(env, owner));
+  }
+  const registration = /^\/v1\/admin\/repos\/([A-Za-z0-9-]{1,64})$/.exec(p);
+  if (registration && m === "DELETE") {
+    // 取り違えを防ぐため、登録の ID と名前の両方が一致する時だけ扱う
+    const q = new URL(req.url).searchParams;
+    const owner = str(q.get("owner_id"), "owner_id", { pattern: ID });
+    const repo = await repoOf(env, owner, str(q.get("repo"), "repo", { pattern: REPO }));
+    if (repo.id !== registration[1]) throw new HttpError(409, "repo_mismatch", "登録の ID と名前が一致しません");
+    const r = await removeEmptyRegistration(env, repo);
+    if (!r.removed) return json({ error: "repo_not_empty", message: `${repo.full_name} には付いている物があるため、外しません`, counts: r.counts }, 409);
+    await recordOperation(env, { owner_id: owner, repo_id: repo.id, kind: "repo", stage: "unregister", status: "ok", reason: `管理 API で何も付いていない登録 ${repo.full_name} を外しました`, detail: { repo: repo.full_name } });
+    return json({ removed: true, id: repo.id, repo: repo.full_name });
   }
   if (p === "/v1/admin/auto-merge" && m === "PUT") {
     const b = await readJson(req);
