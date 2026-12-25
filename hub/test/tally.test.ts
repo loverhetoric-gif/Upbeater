@@ -46,6 +46,14 @@ describe("自動処理の数の知らせ", () => {
     });
   });
 
+  it("一時停止中のリポジトリの予定は入れない（動かないのが正しい）。止めるまでの実行の数は残す", async () => {
+    await run(jst("2026-12-25T04:30"), "success");
+    await env.DB.prepare("UPDATE repos SET paused = 1 WHERE id = 'r1'").run();
+    const t = await buildTally(env as Env, NOW);
+    expect(t.schedules).toEqual([]);
+    expect(t.days).toMatchObject([{ day: "2026-12-25", ok: 1 }]);
+  });
+
   it("1 時間に 1 通だけ作り、署名した封筒で送る。送り損ねたら同じ封筒で送り直す", async () => {
     const e = wired();
     expect(await queueTally(e, NOW)).toBe(true);
