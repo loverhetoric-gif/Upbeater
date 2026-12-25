@@ -87,5 +87,9 @@ class AndroidDiskSpace implements DiskSpace {
   AndroidDiskSpace({MethodChannel? channel}) : _ch = channel ?? const MethodChannel('upbeater/android');
   final MethodChannel _ch;
   @override
-  Future<int?> freeBytes(Directory dir) async => (await _ch.invokeMethod<num>('freeBytes', {'path': dir.path}))?.toInt();
+  Future<int?> freeBytes(Directory dir) async {
+    // 入れたばかりの端末には保存先がまだ無い。無いフォルダーの空き容量は調べられず、照合ごと止まるので先に作る
+    await dir.create(recursive: true);
+    return (await _ch.invokeMethod<num>('freeBytes', {'path': dir.path}))?.toInt();
+  }
 }
