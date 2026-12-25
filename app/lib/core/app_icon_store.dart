@@ -77,7 +77,10 @@ class AppIconStore {
     return n;
   }
 
-  Future<void> _load(String key) => _pending[key] ??= _fetch(key).whenComplete(() => _pending.remove(key));
+  // 消した物を返さない（返すと自分自身を待ち、いつまでも終わらない）
+  Future<void> _load(String key) => _pending[key] ??= _fetch(key).whenComplete(() {
+        _pending.remove(key);
+      });
 
   /// 始めた取り寄せが全部終わるまで待つ（試験で、終わったかを時間で決めつけないため）
   @visibleForTesting
