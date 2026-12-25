@@ -40,11 +40,11 @@ export interface Tally {
   days: Row[];
 }
 
-/** 今の予定と、直近の日ごとの実行の数。大きすぎる時は、古い日から外して from を後ろへずらす */
+/** 今の予定（一時停止中のリポジトリは動かさないので入れない。入れると、受ける側が「回数が足りない」と知らせる）と、直近の日ごとの実行の数。大きすぎる時は、古い日から外して from を後ろへずらす */
 export async function buildTally(env: Env, now: number): Promise<Tally> {
   const schedules = (
     await env.DB.prepare(
-      `SELECT r.full_name AS repo, w.file AS workflow, s.cron FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id ORDER BY 1, 2, 3 LIMIT ?`,
+      `SELECT r.full_name AS repo, w.file AS workflow, s.cron FROM schedules s JOIN workflows w ON w.id = s.workflow_id JOIN repos r ON r.id = w.repo_id WHERE r.paused = 0 ORDER BY 1, 2, 3 LIMIT ?`,
     )
       .bind(MAX_SCHEDULES)
       .all<Tally["schedules"][number]>()
