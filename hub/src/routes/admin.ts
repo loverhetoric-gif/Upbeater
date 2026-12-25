@@ -18,6 +18,7 @@ import type { Env, JobRow, RepoRow, RunRow } from "../env";
 import { bearer, HttpError, int, json, readJson, str } from "../http";
 import { createDeviceCode } from "../distribute";
 import { createConsoleCode } from "../console";
+import { createGitHubClient, GitHubError, parseRepo } from "../github";
 import { recordOperation } from "../operations";
 import { putSecret } from "../secrets";
 import { createSecretForm } from "./secret-form";
@@ -29,6 +30,17 @@ const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 export async function requireAdmin(req: Request, env: Env): Promise<void> {
   const t = bearer(req);
   if (!env.ADMIN_TOKEN || !t || !timingSafeEqual(await sha256Hex(t), await sha256Hex(env.ADMIN_TOKEN))) throw new HttpError(401, "unauthorized");
+}
+
+async function assertRepoName(env: Env, full: string): Promise<void> {
+  let actual: string;
+  try {
+    actual = await createGitHubClient(env).getFullName(parseRepo(full));
+  } catch (e) {
+    if (e instanceof GitHubError && !e.retryable) throw new HttpError(400, "repo_unreachable", `${full} を読めません。名前（末尾の「.」まで）と GitHub App の対象を確かめてください`);
+    throw e;
+  }
+  if (actual.toLowerCase() !== full) throw new HttpError(400, "repo_name_mismatch", `GitHub の正式な名前は ${actual} です。この名前で登録してください`);
 }
 
 async function repoOf(env: Env, owner: string, full: string): Promise<RepoRow> {
@@ -44,6 +56,8 @@ export async function handleAdmin(req: Request, env: Env, p: string): Promise<Re
     const b = await readJson(req);
     const owner = str(b.owner_id, "owner_id", { pattern: ID });
     const full = str(b.repo, "repo", { pattern: REPO }).toLowerCase();
+    // 名前の誤り（末尾の「.」の抜けなど）を登録すると、通知が一致せず何も実行されないため、GitHub の正式な名前と照らす
+    await assertRepoName(env, full);
     const id = crypto.randomUUID();
     try {
       await env.DB.prepare("INSERT INTO repos (id, owner_id, full_name, default_branch, trigger_on_own_commits, created_at, auto_merge_enabled) VALUES (?, ?, ?, ?, ?, ?, 1)")

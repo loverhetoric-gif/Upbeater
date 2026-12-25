@@ -15,6 +15,7 @@ function reset() {
     app: null,
     tokens: new Set(),
     uninstalled: new Set(),
+    renamed: new Map(), // repo → GitHub の正式な名前
     checks: [], // { id, repo, created: payload, updates: [payload] }
     statuses: [], // { repo, sha, ...payload }
     nextCheck: 1,
@@ -168,6 +169,7 @@ function control(p, body) {
     case "/__mock/checks": return json(S.checks.filter((c) => !body.repo || c.repo === body.repo.toLowerCase()));
     case "/__mock/calls": return json(S.calls);
     case "/__mock/statuses": return json(S.statuses.filter((c) => !body.repo || c.repo === body.repo.toLowerCase()));
+    case "/__mock/rename": S.renamed.set(body.repo.toLowerCase(), body.to); return json({ ok: true });
     case "/__mock/uninstall": S.uninstalled.add(body.repo.toLowerCase()); return json({ ok: true });
     case "/__mock/revoke-tokens": S.tokens.clear(); return json({ ok: true });
     case "/__mock/oauth-user": S.oauthCodes.set(body.code, { id: body.id, login: body.login }); return json({ ok: true });
@@ -248,7 +250,7 @@ export default {
     const repo = `${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}`.toLowerCase();
     const rest = m[3] ?? "";
 
-    if (rest === "" && method === "GET") return json({ full_name: repo, default_branch: S.defaults.get(repo) ?? "main" });
+    if (rest === "" && method === "GET") return json({ full_name: S.renamed.get(repo) ?? repo, default_branch: S.defaults.get(repo) ?? "main" });
     if ((m = /^\/git\/ref\/heads\/(.+)$/.exec(rest)) && method === "GET") {
       S.calls.head++;
       const sha = S.branches.get(bkey(repo, m[1].split("/").map(decodeURIComponent).join("/")));

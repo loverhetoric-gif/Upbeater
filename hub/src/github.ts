@@ -107,6 +107,8 @@ export interface GitHubClient {
 
   // ── GitHub 操作（ブランチ → コミット → PR → マージ） ──
   getDefaultBranch(repo: RepoRef): Promise<string>;
+  /** GitHub の正式な名前（owner/name）。改名・転送の先が返る */
+  getFullName(repo: RepoRef): Promise<string>;
   createBranch(repo: RepoRef, branch: string, sha: string): Promise<"created" | "exists">;
   getCommitTree(repo: RepoRef, sha: string): Promise<string>;
   createBlob(repo: RepoRef, base64: string): Promise<string>;
@@ -241,6 +243,14 @@ export class HttpGitHubClient implements GitHubClient {
   async updateCheckRun(repo: RepoRef, id: number, input: CheckRunInput): Promise<void> {
     const { head_sha: _h, ...rest } = input;
     await this.request(repo, `${this.base(repo)}/check-runs/${id}`, { method: "PATCH", body: rest });
+  }
+
+  async getFullName(repo: RepoRef): Promise<string> {
+    const res = await this.request(repo, this.base(repo), { pass: [404] });
+    if (res.status === 404) throw new GitHubError("リポジトリが見つかりません（GitHub App が入っていない可能性）", 404, false, undefined, true);
+    const n = ((await res.json()) as { full_name?: unknown }).full_name;
+    if (typeof n !== "string") throw new GitHubError("GitHub の応答の形式が想定外です", 200, true);
+    return n;
   }
 
   async getDefaultBranch(repo: RepoRef): Promise<string> {

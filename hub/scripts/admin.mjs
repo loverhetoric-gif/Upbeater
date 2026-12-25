@@ -115,7 +115,7 @@ switch (cmd) {
     const repo = repoArg(rest[0]);
     if (!rest[1]) fail("定義ファイルを指定してください（例 .upbeater/ci.yml）");
     const r = await call("POST", "/v1/admin/runs", { owner_id: await ownerId(repo.split("/")[0]), repo, workflow: rest[1] });
-    console.log(`手動実行：${r.status}${r.runs ? `（実行 #${r.runs.map((x) => x.number).join("・#")}）` : ""}`);
+    console.log(`手動実行：${r.status}${r.runs ? `（実行 #${r.runs.map((x) => x.number).join("・#")}）` : ""}${r.reason ? `：${r.reason}` : ""}`);
     break;
   }
   case "mcp-approve": {
