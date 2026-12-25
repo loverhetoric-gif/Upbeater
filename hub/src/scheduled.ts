@@ -14,6 +14,7 @@ import { createGitHubClient, parseRepo, type GitHubClient } from "./github";
 import { operationStatement, recordOperation } from "./operations";
 import { HEARTBEAT_TIMEOUT_MS, MAX_ATTEMPTS, RUNNER_ONLINE_MS } from "./routes/runner";
 import { HAS_WAITER } from "./runs";
+import { queueTally } from "./tally";
 import { latestDue, parseCron, type Workflow } from "./workflow";
 
 /** 実行の上限を過ぎてから打ち切るまでの猶予（Runner 自身の打ち切りを待つ） */
@@ -224,6 +225,8 @@ export async function runCron(env: Env, now = Date.now()): Promise<void> {
     ["reconcile", () => (env.RECONCILE_GITHUB === "1" ? reconcile(env, { now }) : Promise.resolve(0))],
     ["cloud", () => (env.HUB_URL ? dispatchCloudRunners(env, env.HUB_URL, now) : Promise.resolve(0))],
     ["checks", () => flushChecks(env, { now })],
+    // 自動処理の予定と実行の数を 1 時間に 1 通ためる（送るのは次の hub-out。tally.ts）
+    ["tally", () => (env.HUB_KEY_LOVERHETORIC && env.HUB_WORLDRULERS_URL ? queueTally(env, now) : Promise.resolve(false))],
     // 失敗した実行を LOVE connect HUB（WORLD ruler.）へ知らせる（署名鍵と送り先がそろっている時だけ。hubout.ts）
     ["hub-out", () => runHubOut(env, now)],
     // 完了通知（APNs）の送り直し（送る物が無ければ索引を見るだけ）
