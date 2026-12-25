@@ -76,8 +76,12 @@ wait`
 	}
 	pids := readPids(t, pidfile)
 	g.KillAll()
-	time.Sleep(200 * time.Millisecond)
+	// 止める合図が届くまでの時間は Mac の混み方で変わるので、決めた時間だけ待たず、消えるまで見る
+	gone := time.Now().Add(10 * time.Second)
 	for _, p := range pids {
+		for alive(p) && time.Now().Before(gone) {
+			<-time.After(20 * time.Millisecond)
+		}
 		if alive(p) {
 			syscall.Kill(p, syscall.SIGKILL)
 			t.Fatalf("子プロセス %d が残っている", p)

@@ -79,6 +79,14 @@ class AppIconStore {
 
   Future<void> _load(String key) => _pending[key] ??= _fetch(key).whenComplete(() => _pending.remove(key));
 
+  /// 始めた取り寄せが全部終わるまで待つ（試験で、終わったかを時間で決めつけないため）
+  @visibleForTesting
+  Future<void> settled() async {
+    while (_pending.isNotEmpty) {
+      await Future.wait(_pending.values.toList());
+    }
+  }
+
   static Future<Directory?> _defaultDir() async {
     try {
       final base = await getApplicationSupportDirectory();

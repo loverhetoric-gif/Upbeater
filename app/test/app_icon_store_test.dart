@@ -8,12 +8,6 @@ import 'package:upbeater/core/app_icon_store.dart';
 
 final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 
-Future<void> settle(AppIconStore s, String repo) async {
-  for (var i = 0; i < 50 && s.notifierFor(repo).value == null; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-}
-
 void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('icons'));
@@ -31,14 +25,14 @@ void main() {
     });
     final a = AppIconStore(httpClient: client, dirProvider: () async => dir)..configure(hubUrl: 'https://hub.test/', token: 'upb_m_x');
     a.notifierFor('Acme/Widget');
-    await settle(a, 'acme/widget');
+    await a.settled();
     expect(a.notifierFor('acme/widget').value, png);
     expect(auth, 'Bearer upb_m_x');
     expect(repoParam, 'acme/widget');
     // 新しい取り寄せ役（アプリの再起動に相当）でも、端末の物を使う
     final b = AppIconStore(httpClient: client, dirProvider: () async => dir)..configure(hubUrl: 'https://hub.test', token: 'upb_m_x');
     b.notifierFor('acme/widget');
-    await settle(b, 'acme/widget');
+    await b.settled();
     expect(b.notifierFor('acme/widget').value, png);
     expect(calls, 1);
   });
@@ -52,7 +46,7 @@ void main() {
     var now = DateTime(2026, 12, 2, 12);
     final s = AppIconStore(httpClient: client, dirProvider: () async => dir, now: () => now)..configure(hubUrl: 'https://hub.test', token: 't');
     s.notifierFor('a/b');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await s.settled();
     expect(s.notifierFor('a/b').value, isNull);
     expect(calls, 1);
   });
@@ -65,15 +59,14 @@ void main() {
       dirProvider: () async => null,
       now: () => now,
     )..configure(hubUrl: 'https://hub.example', token: 't');
-    Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
     final icon = store.notifierFor('acme/widget');
-    await settle();
+    await store.settled();
     store.notifierFor('acme/widget');
-    await settle();
+    await store.settled();
     expect((calls, icon.value), (1, null));
     now = now.add(const Duration(minutes: 2));
     store.notifierFor('acme/widget');
-    await settle();
+    await store.settled();
     expect(calls, 2);
     expect(icon.value, isNotNull);
   });
@@ -88,7 +81,8 @@ void main() {
     s.notifierFor('a/b');
     final off = AppIconStore(httpClient: client, dirProvider: () async => dir, enabled: false)..configure(hubUrl: 'https://hub.test', token: 't');
     off.notifierFor('a/b');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await s.settled();
+    await off.settled();
     expect(calls, 0);
   });
 
@@ -96,7 +90,7 @@ void main() {
     final client = MockClient((req) async => http.Response('<html>', 200, headers: {'content-type': 'text/html'}));
     final s = AppIconStore(httpClient: client, dirProvider: () async => dir)..configure(hubUrl: 'https://hub.test', token: 't');
     s.notifierFor('a/b');
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await s.settled();
     expect(s.notifierFor('a/b').value, isNull);
   });
 }
