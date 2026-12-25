@@ -59,6 +59,12 @@ jobs:
           [ -f "$KEY_PATH" ] || { echo "App Store Connect API の .p8 ファイルがこの Mac にありません：$KEY_PATH"; exit 1; }
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
           echo "ビルド番号：$GITHUB_RUN_NUMBER"
+          # 送信の後で中断（Mac の再起動など）してやり直した時は、同じ番号をもう一度送らずに処理完了の待ちへ進む。
+          # 調べられない時は、そのまま送る
+          sent=0
+          KEY_ID="$KEY_ID" ISSUER_ID="$ISSUER_ID" KEY_PATH="$KEY_PATH" BUNDLE_ID=com.upbeater.upbeater BUILD_NO="$GITHUB_RUN_NUMBER" \
+            python3 "$GITHUB_WORKSPACE/.upbeater/scripts/wait-testflight.py" --exists || sent=$?
+          if [ "$sent" -eq 0 ]; then echo "このビルド番号は送信済みです。組み立てと送信は行いません"; exit 0; fi
           flutter build ios --release --config-only --build-number="$GITHUB_RUN_NUMBER" \
             --dart-define=UPBEATER_PUBLIC_KEYS="$HUB_PUBLIC_KEYS" \
             --dart-define=UPBEATER_REVOKED_GENERATIONS="$HUB_REVOKED_GENERATIONS"

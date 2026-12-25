@@ -39,3 +39,4 @@ jobs:
       - uses: checkout
       - run: GO="$(command -v go || echo "$HOME/.upbeater/go/bin/go")"; cd runner && "$GO" vet ./... && "$GO" test ./...
       - run: bash .upbeater/scripts/test-install-runner.sh
+      - run: bash .upbeater/scripts/test-testflight-retry.sh

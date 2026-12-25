@@ -20,8 +20,13 @@ def get(path, q):
         raise SystemExit(1)
     return json.loads(r.stdout)
 app = get("/v1/apps", {"filter[bundleId]": os.environ["BUNDLE_ID"]})["data"][0]["id"]
+def builds():
+    return get("/v1/builds", {"filter[app]": app, "filter[version]": os.environ["BUILD_NO"], "limit": "1"}).get("data", [])
+# --exists：この番号が送信済みかを 1 回だけ調べる（0＝送信済み、3＝まだ無い、1＝問い合わせの失敗）
+if "--exists" in sys.argv[1:]:
+    sys.exit(0 if builds() else 3)
 for n in range(40):
-    d = get("/v1/builds", {"filter[app]": app, "filter[version]": os.environ["BUILD_NO"], "limit": "1"}).get("data", [])
+    d = builds()
     st = d[0]["attributes"]["processingState"] if d else "未反映"
     print(f"{n + 1} 回目：{st}")
     if st == "VALID": print("配信可能になりました"); sys.exit(0)
