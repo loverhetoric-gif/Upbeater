@@ -118,7 +118,7 @@ WORLD ruler. の正本 `world-rulers/SPEC-878`（公開する時、中身・試�
 - 成果物を R2 に置き、Hub が Ed25519 で署名したマニフェストを発行し、各端末の Upbeater アプリへ通知する（Android：FCM、iOS・macOS：APNs、Linux：WebSocket）
 - 端末は署名と SHA-256 を検証してからインストールし、結果を報告する
 - **Android**：PackageInstaller。Android 12 以降、Upbeater が導入元なら確認なしで更新できる
-  - Upbeater アプリ自身の Android 向けアプリは、自宅の Mac でビルドして固定の署名鍵で署名し（`.upbeater/android-keygen.yml` で一度だけ作る。署名鍵は Mac の `~/.upbeater/android-signing` に置き、バックアップを取る）、`.upbeater/app-android.yml` で配る。versionCode は実行番号
+  - Upbeater アプリ自身の Android 向けアプリは、自宅の Mac でビルドして固定の署名鍵で署名し（`.upbeater/android-keygen.yml` で一度だけ作る。署名鍵は Mac の `~/.upbeater/android-signing` に置き、バックアップを取る）、`.upbeater/app-android.yml` で配る。versionCode は実行番号。アプリの中身（`app/**`）か定義を変えて main にマージしたら自動で組み立てて配り、手動でも実行できる（2026-12-26 利用者の指示）
   - 最初の 1 回だけは、同じ Wi-Fi の端末へ Mac から直接入れる（`.upbeater/android-install.yml`。端末のワイヤレス デバッグの接続先と、初回はペア設定のコードを入力で渡す）。配布と同じファイルを入れるため、端末は導入済みの APK の SHA-256 が配布のバージョンと同じなら導入済みとして扱う（自分自身の更新でアプリが入れ替え中に終了した後も同じ）
 - **macOS**：`.app` を差し替えて再起動
 - **Linux**：AppImage を差し替えて再起動

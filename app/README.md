@@ -53,7 +53,7 @@ macOS 向けは `/Applications` を書き換え、他のアプリを起動する
 ## Android アプリを端末に入れる（最初の 1 回）
 
 1. 署名鍵を作る（一度だけ）：`.upbeater/android-keygen.yml` を手動実行。Mac の `~/.upbeater/android-signing` のバックアップを取る
-2. ビルドして配る：`.upbeater/app-android.yml` を手動実行
+2. ビルドして配る：`.upbeater/app-android.yml` を手動実行（以後は、`app/` を変えて main にマージするたびに自動で動く）
 3. 端末で「開発者向けオプション → ワイヤレス デバッグ」を有効にし、Mac と同じ Wi-Fi につなぐ
 4. `.upbeater/android-install.yml` を手動実行する。入力は `connect_address`（ワイヤレス デバッグの画面の IP アドレスとポート）、初めての時だけ `pair_address`・`pair_code`（「ペア設定コードによるデバイスのペア設定」の画面。開いたまま実行する）
 5. 端末の Upbeater を開き、Claude で発行した登録コードで登録する。以後は Upbeater が自分で更新する（初回の更新だけ、導入元の確認が 1 回出ることがある）
