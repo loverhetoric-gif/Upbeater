@@ -1,4 +1,4 @@
-// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.21.0（3c47ebd）の src/。
+// 自動生成（tools/build-love-connect-hub.sh）。手で編集しない。元は loverhetoric-gif/love-connect-hub 2.24.0（45050c4）の src/。
 // love-connect-hub/src/lanes.ts
 var SPEC_VERSION = 2;
 var SPEC_VERSIONS = [1, 2];
@@ -1235,6 +1235,8 @@ var APP_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 var CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/;
 var VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 var OPAQUE_RE = /^[A-Za-z0-9_-]{43}$/;
+var CODE_RE = /^[A-Za-z0-9_-]{43}(?:\.([1-9][0-9]{0,10}))?$/;
+var AUTH_TIME_SKEW = 5;
 var STATE_MAX = 512;
 var BODY_MAX = 4096;
 var MAX_CLIENTS = 50;
@@ -1291,8 +1293,9 @@ function checkClients(a) {
     if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS || !uris.every(validRedirectUri)) return null;
     const scopes = it.scopes === void 0 ? [] : it.scopes;
     if (!Array.isArray(scopes) || !scopes.every((x) => typeof x === "string" && KNOWN_SCOPES.includes(x))) return null;
+    if (it.auth_time !== void 0 && typeof it.auth_time !== "boolean") return null;
     if (out.some((c) => c.id === it.client_id)) return null;
-    out.push({ id: it.client_id, app: it.app, aud: it.aud, redirectUris: [...uris], ...scopes.length ? { scopes: [...new Set(scopes)] } : {} });
+    out.push({ id: it.client_id, app: it.app, aud: it.aud, redirectUris: [...uris], ...scopes.length ? { scopes: [...new Set(scopes)] } : {}, ...it.auth_time === true ? { authTime: true } : {} });
   }
   return out;
 }
@@ -1316,7 +1319,7 @@ var APP_TOKEN_PATHS = {
 };
 function createAppTokenServer(opts) {
   if (!/^https:\/\/[^/]+$/.test(opts.issuer)) throw new AppTokenConfigError("issuer \u306F https:// \uFF0B \u30DB\u30B9\u30C8\uFF08\u672B\u5C3E\u306E / \u306A\u3057\uFF09\u306B\u3057\u3066\u304F\u3060\u3055\u3044");
-  const clients = checkClients(opts.clients.map((c) => ({ client_id: c.id, app: c.app, aud: c.aud, redirect_uris: c.redirectUris, ...c.scopes ? { scopes: c.scopes } : {} })));
+  const clients = checkClients(opts.clients.map((c) => ({ client_id: c.id, app: c.app, aud: c.aud, redirect_uris: c.redirectUris, ...c.scopes ? { scopes: c.scopes } : {}, ...c.authTime !== void 0 ? { auth_time: c.authTime } : {} })));
   if (!clients) throw new AppTokenConfigError("\u30A2\u30D7\u30EA\u306E\u767B\u9332\u306E\u5F62\u304C\u6B63\u3057\u304F\u3042\u308A\u307E\u305B\u3093");
   const access = parseTtl(opts.ttl?.access, DEFAULT_ACCESS_TTL, ACCESS_TTL_MIN, ACCESS_TTL_MAX);
   const refresh = parseTtl(opts.ttl?.refresh, DEFAULT_REFRESH_TTL, REFRESH_TTL_MIN, REFRESH_TTL_MAX);
@@ -1374,7 +1377,9 @@ function createAppTokenServer(opts) {
       if (resume) return back({ error: "access_denied" }, "denied");
       return hooks.startLogin(flow, { request, reason: "login" });
     }
-    const code = randomToken(32);
+    const at = client.authTime && got0 && typeof got0 === "object" ? got0.authTime : null;
+    const authTime = typeof at === "number" && Number.isInteger(at) && at > 0 && at <= Math.floor(now() / 1e3) + AUTH_TIME_SKEW ? at : null;
+    const code = randomToken(32) + (authTime !== null ? `.${authTime}` : "");
     const got = await store.issueCode({ person, client: client.id, redirect: redirectUri, challenge: flow.challenge, codeSha: await sha256Hex(code), ttl: codeTtl, ...emailSha256 ? { emailSha256 } : {} });
     if (got.code === "ok") return back({ code }, "issued");
     if (got.code === "no_person") {
@@ -1397,8 +1402,8 @@ function createAppTokenServer(opts) {
     }
     return f;
   }
-  async function mint(client, person, grant, nowSec, emailSha256) {
-    return signJwt(opts.signingKey, { iss: issuer, sub: person, aud: client.aud, exp: nowSec + access, iat: nowSec, jti: randomToken(12), client_id: client.id, gid: grant, ...emailSha256 ? { email_sha256: emailSha256 } : {} });
+  async function mint(client, person, grant, nowSec, once = {}) {
+    return signJwt(opts.signingKey, { iss: issuer, sub: person, aud: client.aud, exp: nowSec + access, iat: nowSec, jti: randomToken(12), client_id: client.id, gid: grant, ...once.emailSha256 ? { email_sha256: once.emailSha256 } : {}, ...once.authTime !== void 0 ? { auth_time: once.authTime } : {} });
   }
   async function token(request) {
     if (request.method !== "POST") return oauthError(405, "invalid_request");
@@ -1410,10 +1415,12 @@ function createAppTokenServer(opts) {
     const grantType = f.get("grant_type");
     const refreshToken = randomToken(32);
     let got;
+    let authTime;
     if (grantType === "authorization_code") {
       const code = f.get("code"), verifier = f.get("code_verifier"), redirectUri = f.get("redirect_uri");
       if (!code || !verifier || !redirectUri) return oauthError(400, "invalid_request");
-      if (!OPAQUE_RE.test(code) || !isCodeVerifier(verifier) || !client.redirectUris.includes(redirectUri)) return oauthError(400, "invalid_grant");
+      const shape = CODE_RE.exec(code);
+      if (!shape || !isCodeVerifier(verifier) || !client.redirectUris.includes(redirectUri)) return oauthError(400, "invalid_grant");
       got = await store.redeemCode({
         codeSha: await sha256Hex(code),
         client: client.id,
@@ -1423,6 +1430,7 @@ function createAppTokenServer(opts) {
         refreshSha: await sha256Hex(refreshToken),
         ttl: refresh
       });
+      if (client.authTime && shape[1] !== void 0) authTime = Number(shape[1]);
     } else if (grantType === "refresh_token") {
       const old = f.get("refresh_token");
       if (!old) return oauthError(400, "invalid_request");
@@ -1437,7 +1445,7 @@ function createAppTokenServer(opts) {
       return oauthError(400, got.code === "bad_input" ? "invalid_request" : "invalid_grant");
     }
     const emailSha256 = grantType === "authorization_code" && typeof got.emailSha256 === "string" && SHA256_HEX_RE.test(got.emailSha256) && (client.scopes ?? []).includes(APP_SCOPES.INVITE_ACCEPT) ? got.emailSha256 : void 0;
-    const accessToken = await mint(client, got.person, got.grant, nowSec, emailSha256);
+    const accessToken = await mint(client, got.person, got.grant, nowSec, { emailSha256, authTime });
     return noStore(json3(200, { access_token: accessToken, token_type: "Bearer", expires_in: access, refresh_token: refreshToken }));
   }
   async function revoke(request) {
@@ -1746,7 +1754,7 @@ var enc2 = new TextEncoder();
 var PUB_RE = /^[A-Za-z0-9_-]{87}$/;
 var SIG_RE2 = /^[A-Za-z0-9_-]{86}$/;
 var NONCE_RE = /^[A-Za-z0-9_-]{22}$/;
-var CODE_RE = /^[A-Za-z0-9_-]{43}$/;
+var CODE_RE2 = /^[A-Za-z0-9_-]{43}$/;
 var TS_RE = /^[0-9]{1,16}$/;
 var ECDSA = { name: "ECDSA", hash: "SHA-256" };
 var subtle3 = globalThis.crypto.subtle;
@@ -1878,7 +1886,7 @@ function createDeviceEnrollment(opts) {
       return refuse("PAIR_BAD_REQUEST", "\u767B\u9332\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
     }
     const { pub, use, code, sig, att } = o;
-    if (typeof pub !== "string" || !PUB_RE.test(pub) || use !== "device" && use !== "approve" || typeof code !== "string" || !CODE_RE.test(code) || typeof sig !== "string") {
+    if (typeof pub !== "string" || !PUB_RE.test(pub) || use !== "device" && use !== "approve" || typeof code !== "string" || !CODE_RE2.test(code) || typeof sig !== "string") {
       return refuse("PAIR_BAD_REQUEST", "\u767B\u9332\u306E\u5F62\u304C\u9055\u3044\u307E\u3059");
     }
     const codeHash = await sha256Hex(code);
